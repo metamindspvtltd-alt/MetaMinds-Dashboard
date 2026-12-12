@@ -202,6 +202,12 @@ async function submitVerifiedApplication({ jar, csrf, name, email, employmentTyp
   });
   assert.equal(emailVerified.status, 200, JSON.stringify(emailVerified.payload));
   const payloadBody = {
+    phone: "+91 98765 43210",
+    address: "123 Innovation Park, Hyderabad, Telangana 500081",
+    emergencyName: "Suresh Kumar",
+    emergencyRelationship: "Father",
+    emergencyPhone: "+91 98765 43211",
+    discussedSalary: "60000",
     employmentType,
     position,
     department: "Quality",
@@ -283,7 +289,7 @@ before(async () => {
     .run("ceo@example.test", hashPassword("Test-only CEO password 9876!"));
 assert.deepEqual(
   adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version),
-[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29,30]);  
+[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29,30,31]);  
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("test@example.test").status, "sending");
 });
@@ -549,7 +555,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal((await request(`/api/applications/${application.payload.id}/documents/panFront`, { jar: employeeJar })).status, 401);
   const applicationRow = adminDb.prepare("SELECT status, mobile, password_hash, email_verified_at, phone_verified_at FROM employee_applications WHERE id = ?").get(application.payload.id);
   assert.equal(applicationRow.status, "pending");
-  assert.equal(applicationRow.mobile, "");
+assert.equal(applicationRow.mobile, "+91 98765 43210");
   assert.ok(applicationRow.password_hash);
   assert.notEqual(applicationRow.password_hash, "Synthetic strong password 4321!");
   assert.ok(applicationRow.email_verified_at);
@@ -577,11 +583,11 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   const forbidden = await request("/api/applications", { jar: employeeJar });
   assert.equal(forbidden.status, 401);
 
-  const approved = await request(`/api/applications/${application.payload.id}/approve`, {
+ const approved = await request(`/api/applications/${application.payload.id}/approve`, {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
-    body: {},
+    body: { employeeId: "MM-2026-0001" },
   });
   assert.equal(approved.status, 200, JSON.stringify(approved.payload));
   const idYear = new Intl.DateTimeFormat("en", { timeZone: "Asia/Kolkata", year: "numeric" }).format(new Date());
@@ -614,7 +620,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
-    body: {},
+    body: { employeeId: "MM-2026-0002" },
   });
   assert.equal(duplicateApproval.status, 409);
 
@@ -817,7 +823,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
-    body: {},
+    body: { employeeId: "MM-2026-0002" },
   });
   assert.equal(approvedLead.status, 200);
   assert.equal(approvedLead.payload.emailQueued, true);

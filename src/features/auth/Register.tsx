@@ -221,6 +221,10 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     firstName: "",
     lastName: "",
     phone: "",
+    address: "",
+    emergencyName: "",
+    emergencyRelationship: "",
+    emergencyPhone: "",
     photoUrl: "",
     email: "",
     employmentType: "employee",
@@ -349,6 +353,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState("");
   const cameraVideoRef = useRef<HTMLVideoElement>(null);
+  const mobileCameraInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!showCamera || !cameraStream || !cameraVideoRef.current) return;
@@ -365,8 +370,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   async function openRegistrationCamera() {
     setCameraError("");
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Camera access is unavailable. Open this portal on localhost or HTTPS and use a supported browser.");
-      setShowCamera(true);
+      mobileCameraInputRef.current?.click();
       return;
     }
     try {
@@ -446,6 +450,12 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         if (!form.phone.trim()) {
           throw new Error("Please enter your mobile phone number.");
         }
+        if (form.address.trim().length < 5) {
+          throw new Error("Please enter your current residential address.");
+        }
+        if (!form.emergencyName.trim() || !form.emergencyRelationship.trim() || !form.emergencyPhone.trim()) {
+          throw new Error("Please complete all emergency contact details.");
+        }
         await api("/api/applications/verification/start", {
           method: "POST",
           body: JSON.stringify({ firstName: form.firstName, lastName: form.lastName, invitationToken: inviteToken }),
@@ -489,6 +499,10 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           firstName: form.firstName,
           lastName: form.lastName,
           phone: form.phone,
+          address: form.address,
+          emergencyName: form.emergencyName,
+          emergencyRelationship: form.emergencyRelationship,
+          emergencyPhone: form.emergencyPhone,
           employmentType: form.employmentType,
           position: form.position,
           department: form.department,
@@ -622,6 +636,58 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 <input required type="tel" minLength={10} maxLength={20} autoComplete="tel" value={form.phone} onChange={(event) => update("phone", event.target.value)} placeholder="e.g. +91 98765 43210" />
                 <small className="field-help">Your primary mobile number for employment communications and WhatsApp notices.</small>
               </label>
+              <label className="full-width">
+                <span>Current Residential Address <b>*</b></span>
+                <textarea
+                  required
+                  rows={2}
+                  minLength={5}
+                  maxLength={600}
+                  autoComplete="street-address"
+                  value={form.address}
+                  onChange={(event) => update("address", event.target.value)}
+                  placeholder="House/Flat no., Street, Area, City, State, PIN code"
+                />
+              </label>
+
+              <div className="full-width" style={{ marginTop: 4 }}>
+                <h3 className="doc-section-heading">Emergency Contact Details</h3>
+              </div>
+
+              <label>
+                <span>Emergency Contact Name <b>*</b></span>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  value={form.emergencyName}
+                  onChange={(event) => update("emergencyName", event.target.value)}
+                  placeholder="e.g. Suresh Sharma"
+                />
+              </label>
+              <label>
+                <span>Relationship <b>*</b></span>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={60}
+                  value={form.emergencyRelationship}
+                  onChange={(event) => update("emergencyRelationship", event.target.value)}
+                  placeholder="e.g. Father, Mother, Spouse"
+                />
+              </label>
+              <label className="full-width">
+                <span>Emergency Contact Phone <b>*</b></span>
+                <input
+                  required
+                  type="tel"
+                  minLength={10}
+                  maxLength={20}
+                  value={form.emergencyPhone}
+                  onChange={(event) => update("emergencyPhone", event.target.value)}
+                  placeholder="e.g. +91 98765 43211"
+                />
+              </label>
               <div
                 className={`photo-card-box full-width ${photoDragOver ? "photo-card-dragover" : ""} ${form.photoUrl ? "photo-card-filled" : ""}`}
                 onDragOver={(e) => { e.preventDefault(); setPhotoDragOver(true); }}
@@ -676,6 +742,28 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                       onChange={(event) => {
                         const file = event.target.files?.[0];
                         if (file) handlePhotoFile(file);
+                      }}
+                    />
+                    <input
+                      ref={mobileCameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="user"
+                      style={{ display: "none" }}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (!file) return;
+                        const img = new Image();
+                        img.onload = () => {
+                          const scale = Math.min(1, 960 / Math.max(img.width, img.height));
+                          const canvas = document.createElement("canvas");
+                          canvas.width = Math.round(img.width * scale);
+                          canvas.height = Math.round(img.height * scale);
+                          canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+                          update("photoUrl", canvas.toDataURL("image/jpeg", 0.85));
+                        };
+                        img.src = URL.createObjectURL(file);
                       }}
                     />
                     <div className="photo-action-buttons">

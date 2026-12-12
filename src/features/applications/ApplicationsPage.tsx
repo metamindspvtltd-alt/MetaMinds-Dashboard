@@ -156,9 +156,15 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   async function decide(decision: "approve" | "reject") {
     if (!selected) return;
     const manualEmployeeId = customEmployeeId.trim().toUpperCase();
-    if (decision === "approve" && manualEmployeeId && !/^[A-Z0-9][A-Z0-9_-]{1,22}[A-Z0-9]$/.test(manualEmployeeId)) {
-      notify("Employee ID must be 3 to 24 characters using letters, numbers, hyphens, or underscores.", "error");
-      return;
+    if (decision === "approve") {
+      if (!manualEmployeeId) {
+        notify("Employee ID is required before approving an application.", "error");
+        return;
+      }
+      if (!/^[A-Z0-9][A-Z0-9_-]{1,22}[A-Z0-9]$/.test(manualEmployeeId)) {
+        notify("Employee ID must be 3 to 24 characters using letters, numbers, hyphens, or underscores.", "error");
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -167,7 +173,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
           `/api/applications/${selected.id}/approve`,
           {
             method: "POST",
-            body: JSON.stringify(manualEmployeeId ? { employeeId: manualEmployeeId } : {}),
+            body: JSON.stringify({ employeeId: manualEmployeeId }),
           }
         );
         setSelected({
@@ -693,17 +699,18 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
             {selected.status === "pending" && (
               <div className="modal-footer">
                 <label className="full-width">
-                  <span>Custom Employee ID (optional — leave blank to auto-generate)</span>
+                  <span>Employee ID <b>*</b></span>
                   <input
                     type="text"
+                    required
                     maxLength={24}
                     value={customEmployeeId}
                     onChange={(event) => setCustomEmployeeId(event.target.value.toUpperCase())}
-                    placeholder="e.g. MM-2026-0105 (blank = auto-generated)"
+                    placeholder="e.g. MM-INTN-010 or MM-2026-0105"
                     autoComplete="off"
                   />
                   <small className="modal-field-hint">
-                    3–24 characters using letters, numbers, hyphens, or underscores. Leave blank to auto-assign MM-YYYY-NNNN.
+                    Required. Enter 3–24 characters using letters, numbers, hyphens, or underscores.
                   </small>
                 </label>
                 <label className="full-width">
@@ -723,7 +730,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                 >
                   Reject Application
                 </Button>
-                <Button disabled={busy} onClick={() => void decide("approve")}>
+                <Button disabled={busy || !customEmployeeId.trim()} onClick={() => void decide("approve")}>
                   <Check size={16} /> Approve &amp; Provision Employee ID
                 </Button>
               </div>

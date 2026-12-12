@@ -13072,3 +13072,1079 @@ dialog::backdrop {
     align-items: stretch;
   }
 }
+
+
+
+
+
+/* ==========================================================================
+   Employee Profile Template Layout
+   ========================================================================== */
+.profile-template-page {
+  width: 100%;
+  max-width: 1520px;
+  margin: 0 auto;
+}
+
+.profile-template-header {
+  margin-bottom: 18px;
+}
+
+.profile-template-header h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 750;
+  color: #1e293b;
+  letter-spacing: -0.02em;
+}
+
+.profile-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.profile-breadcrumb .is-current {
+  color: #475569;
+  font-weight: 500;
+}
+
+.profile-main-card {
+  background: #ffffff;
+  border: 1px solid #e6eaf0;
+  border-radius: 14px;
+  padding: 24px 28px 32px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.profile-main-card.is-dragover {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14);
+}
+
+.profile-card-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.profile-card-topbar h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.profile-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #6366f1 0%, #7c69ef 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.25);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.profile-edit-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(99, 102, 241, 0.32);
+}
+
+.profile-edit-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Centered Identity Section */
+.profile-hero-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 10px 0 28px;
+}
+
+.profile-hero-avatar-wrap {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  cursor: pointer;
+  margin-bottom: 14px;
+  transition: transform 0.18s ease;
+}
+
+.profile-hero-avatar-wrap:hover {
+  transform: scale(1.03);
+}
+
+.profile-hero-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid #f1f5f9;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  display: block;
+}
+
+.profile-hero-avatar-fallback {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: #f1f5f9;
+  border: 2px dashed #cbd5e1;
+  color: #64748b;
+  display: grid;
+  place-items: center;
+}
+
+.profile-hero-cam-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #6366f1;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+}
+
+.profile-hero-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 750;
+  color: #0f172a;
+}
+
+.profile-hero-role {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.profile-approved-pill {
+  display: inline-block;
+  padding: 3px 11px;
+  border-radius: 6px;
+  background: #dcfce7;
+  color: #15803d;
+  font-size: 10.5px;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.profile-photo-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* Inner Card: All Employee Information */
+.profile-info-subcard {
+  border: 1px solid #eef1f6;
+  border-radius: 12px;
+  padding: 22px 26px 26px;
+  background: #ffffff;
+}
+
+.profile-subcard-header {
+  margin-bottom: 20px;
+}
+
+.profile-subcard-header h3 {
+  display: inline-block;
+  margin: 0;
+  padding-bottom: 8px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #1e293b;
+  border-bottom: 2px solid #6366f1;
+}
+
+.profile-two-col-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 48px;
+  margin: 0;
+}
+
+.profile-info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.profile-info-item dt {
+  font-size: 12px;
+  font-weight: 500;
+  color: #7c8798;
+}
+
+.profile-info-item dd {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: #1e293b;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* Edit Mode Form inside Subcard */
+.profile-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+
+.profile-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.profile-edit-field.is-wide,
+.profile-edit-note.is-wide {
+  grid-column: 1 / -1;
+}
+
+.profile-edit-field span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.profile-edit-field input[readonly] {
+  background: #f8fafc;
+  color: #64748b;
+  border-color: #e2e8f0;
+  cursor: default;
+}
+
+.profile-edit-field.is-editable input,
+.profile-edit-field.is-editable textarea {
+  border-color: #c7d2fe;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.profile-edit-field.is-editable input:focus,
+.profile-edit-field.is-editable textarea:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14);
+}
+
+.profile-edit-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+@media (max-width: 768px) {
+  .profile-main-card {
+    padding: 18px;
+  }
+  .profile-info-subcard {
+    padding: 18px;
+  }
+  .profile-two-col-grid,
+  .profile-edit-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .profile-card-topbar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+
+/* ==========================================================================
+   Clean & Attractive Sidenav Bar Theme
+   ========================================================================== */
+.sidebar {
+  background: linear-gradient(180deg, #0f172a 0%, #162036 100%) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 4px 0 24px rgba(15, 23, 42, 0.08);
+}
+
+.sidebar .brand-name {
+  color: #f8fafc !important;
+}
+
+.sidebar .brand-legal {
+  color: #94a3b8 !important;
+}
+
+.sidebar .brand-logo-tile {
+  background: #ffffff;
+  border-color: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.25);
+}
+
+.sidebar-collapse-btn {
+  background: #1e293b !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  color: #cbd5e1 !important;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28) !important;
+}
+
+.sidebar-collapse-btn:hover {
+  background: #2563eb !important;
+  border-color: #3b82f6 !important;
+  color: #ffffff !important;
+}
+
+.sidebar .nav-caption {
+  color: #64748b !important;
+}
+
+.sidebar .nav-item {
+  color: #cbd5e1 !important;
+  font-weight: 600;
+  transition: background 0.18s ease, color 0.18s ease, transform 0.15s ease;
+}
+
+.sidebar .nav-item svg {
+  color: #94a3b8;
+  transition: color 0.18s ease;
+}
+
+.sidebar .nav-item:hover {
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: #ffffff !important;
+}
+
+.sidebar .nav-item:hover svg {
+  color: #38bdf8;
+}
+
+.sidebar .nav-item.nav-active {
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%) !important;
+  color: #ffffff !important;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
+}
+
+.sidebar .nav-item.nav-active svg {
+  color: #ffffff !important;
+}
+
+.sidebar-footer {
+  background: transparent !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.09) !important;
+}
+
+.sidebar .sidebar-action {
+  color: #cbd5e1 !important;
+}
+
+.sidebar .sidebar-action svg {
+  color: #94a3b8;
+}
+
+.sidebar .sidebar-action:hover,
+.sidebar .sidebar-action-active {
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: #ffffff !important;
+}
+
+.sidebar .sidebar-action:hover svg,
+.sidebar .sidebar-action-active svg {
+  color: #38bdf8;
+}
+
+.sidebar .sidebar-logout {
+  color: #fca5a5 !important;
+}
+
+.sidebar .sidebar-logout svg {
+  color: #f87171 !important;
+}
+
+.sidebar .sidebar-logout:hover {
+  background: rgba(239, 68, 68, 0.16) !important;
+  color: #fecaca !important;
+}
+
+.sidebar .mobile-close {
+  color: #cbd5e1 !important;
+}
+
+.sidebar .mobile-close:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+   Consistent Sidenav Spacing & Brand Visibility
+   ========================================================================== */
+.sidebar {
+  padding: 20px 16px 18px !important;
+}
+
+.sidebar-top {
+  padding: 0 6px 18px !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 16px;
+}
+
+.sidebar .brand-title-bold,
+.sidebar .brand-name {
+  color: #ffffff !important;
+}
+
+.sidebar .brand-title-sub,
+.sidebar .brand-legal {
+  color: #94a3b8 !important;
+}
+
+.sidebar-scroll {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start !important;
+  padding: 0 !important;
+}
+
+.side-nav {
+  display: flex !important;
+  flex-direction: column;
+  gap: 15px !important;
+  margin-top: 0 !important;
+}
+
+.sidebar .nav-caption {
+  padding: 2px 14px 4px !important;
+  margin: 0 !important;
+}
+
+.sidebar .nav-item {
+  min-height: 44px !important;
+  padding: 9px 14px !important;
+  gap: 13px !important;
+  border-radius: 11px !important;
+}
+
+.side-bottom {
+  margin-top: 18px !important;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sidebar-footer {
+  display: flex !important;
+  flex-direction: column;
+  gap: 8px !important;
+  padding-top: 14px !important;
+}
+
+.sidebar .sidebar-action {
+  min-height: 42px !important;
+  padding: 9px 14px !important;
+  gap: 13px !important;
+  border-radius: 11px !important;
+}
+
+/* ==========================================================================
+   Simple & Clean Login Page
+   ========================================================================== */
+.simple-auth-shell {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 15% 20%, rgba(37, 99, 235, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 85% 80%, rgba(14, 165, 233, 0.14) 0%, transparent 45%),
+    linear-gradient(135deg, #eef4ff 0%, #f8fafc 50%, #e0f2fe 100%);
+}
+
+.simple-auth-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(37, 99, 235, 0.12) 1px, transparent 1px);
+  background-size: 24px 24px;
+  pointer-events: none;
+}
+
+.simple-auth-card {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 420px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 20px;
+  padding: 34px 32px 30px;
+  box-shadow:
+    0 20px 45px -12px rgba(15, 23, 42, 0.12),
+    0 0 0 1px rgba(226, 232, 240, 0.8);
+}
+
+.simple-auth-brand {
+  margin-bottom: 22px;
+}
+
+.simple-auth-title {
+  margin: 0 0 6px;
+  font-size: 24px;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.4px;
+}
+
+.simple-auth-subtitle {
+  margin: 0 0 22px;
+  font-size: 13.5px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.simple-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.simple-auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.simple-auth-field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.simple-auth-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.simple-auth-field input {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  font-size: 14.5px;
+  color: #0f172a;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.simple-auth-field input:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+.simple-auth-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.simple-auth-password-wrap input {
+  padding-right: 44px;
+}
+
+.simple-auth-eye {
+  position: absolute;
+  right: 10px;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #64748b;
+  display: grid;
+  place-items: center;
+}
+
+.simple-auth-eye:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.simple-auth-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2563eb;
+}
+
+.simple-auth-link:hover {
+  text-decoration: underline;
+}
+
+.simple-auth-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #b45309;
+  line-height: 1.45;
+}
+
+.simple-auth-error {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #dc2626;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.simple-auth-submit {
+  width: 100%;
+  height: 46px;
+  margin-top: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 700;
+  transition: background 0.15s ease;
+}
+
+.simple-auth-submit:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.simple-auth-footer {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: #64748b;
+}
+
+.simple-auth-link-bold {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #2563eb;
+}
+
+.simple-auth-link-bold:hover {
+  text-decoration: underline;
+}
+
+.simple-invite-box {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.simple-invite-box label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.simple-invite-row {
+  display: flex;
+  gap: 8px;
+}
+
+.simple-invite-row input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 13px;
+}
+
+.simple-invite-btn {
+  height: 38px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.simple-invite-btn:hover {
+  background: #1e293b;
+}
+/* ==========================================================================
+   Center Logo & Title in Simple Auth Card
+   ========================================================================== */
+.simple-auth-brand {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+
+.simple-auth-brand .brand,
+.simple-auth-brand .brand-header-lockup {
+  justify-content: center;
+}
+
+.simple-auth-title,
+.simple-auth-subtitle {
+  text-align: center;
+}
+/* ==========================================================================
+   Normal, Clean Font Family & Standard Sizing Across Portal
+   ========================================================================== */
+:root,
+body,
+body * {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  letter-spacing: normal !important;
+}
+
+body {
+  font-size: 14px !important;
+  font-weight: 400;
+  line-height: 1.5;
+  color: #1e293b;
+}
+
+/* Standard Heading Hierarchy */
+h1,
+.page-header h1,
+.overview-hero h1,
+.hero-heading,
+.simple-auth-title {
+  font-size: 22px !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+}
+
+h2,
+.panel-heading h2,
+.profile-template-header h1 {
+  font-size: 17px !important;
+  font-weight: 600 !important;
+  line-height: 1.35 !important;
+}
+
+h3 {
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  line-height: 1.4 !important;
+}
+
+/* Normal Body, Subtitles, Inputs & Buttons */
+p,
+.page-subtitle,
+.hero-desc,
+.panel-heading p,
+.simple-auth-subtitle {
+  font-size: 13.5px !important;
+  font-weight: 400 !important;
+  line-height: 1.5 !important;
+}
+
+button,
+input,
+select,
+textarea {
+  font-size: 14px !important;
+  font-weight: 400 !important;
+}
+
+button,
+.button,
+.simple-auth-submit {
+  font-weight: 500 !important;
+}
+
+label,
+.simple-auth-field label {
+  font-size: 13px !important;
+  font-weight: 500 !important;
+}
+
+/* Sidenav & Topbar Normal Sizing */
+.sidebar .brand-title-bold,
+.sidebar .brand-name {
+  font-size: 16px !important;
+  font-weight: 600 !important;
+}
+
+.sidebar .brand-title-sub,
+.sidebar .brand-legal {
+  font-size: 12px !important;
+  font-weight: 400 !important;
+}
+
+.sidebar .nav-caption {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+}
+
+.sidebar .nav-item,
+.sidebar .sidebar-action {
+  font-size: 14px !important;
+  font-weight: 500 !important;
+}
+
+.topbar-title {
+  font-size: 15px !important;
+  font-weight: 600 !important;
+}
+
+/* Stat Numbers & Tables */
+.stat-card > strong {
+  font-size: 24px !important;
+  font-weight: 600 !important;
+}
+
+th {
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+}
+
+td {
+  font-size: 13.5px !important;
+  font-weight: 400 !important;
+}
+
+small,
+.eyebrow {
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+}
+
+code,
+pre,
+.topbar-ctx-chip.is-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}
+/* ==========================================================================
+   Highlighted Greeting Banner & Check-In / Check-Out Card
+   ========================================================================== */
+
+/* 1. Highlighted Greeting Banner */
+.overview-hero {
+  background: linear-gradient(135deg, #eff6ff 0%, #f5f3ff 55%, #ecfeff 100%) !important;
+  border: 1px solid #bfdbfe !important;
+  border-radius: 16px !important;
+  padding: 20px 24px !important;
+  margin-bottom: 20px !important;
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.06) !important;
+}
+
+.hero-tag {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8 !important;
+  font-weight: 600 !important;
+}
+
+.hero-heading,
+.overview-hero h1 {
+  color: #0f172a !important;
+  font-size: 23px !important;
+  font-weight: 700 !important;
+}
+
+.hero-name {
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* 2. Highlighted Today at Work (Check-In / Check-Out) Panel */
+.today-panel {
+  border: 1.5px solid #bfdbfe !important;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%) !important;
+  box-shadow: 0 10px 28px -6px rgba(37, 99, 235, 0.1) !important;
+}
+
+/* Highlighted Check In / Check Out / Worked Time Boxes */
+.today-panel .time-row {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px !important;
+  margin: 16px 0 !important;
+}
+
+.today-panel .time-divider {
+  display: none !important;
+}
+
+.today-panel .time-row > div:not(.time-divider) {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+}
+
+.today-panel .time-row small {
+  color: #64748b !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em !important;
+}
+
+.today-panel .time-row strong {
+  color: #0f172a !important;
+  font-size: 19px !important;
+  font-weight: 700 !important;
+}
+
+/* Highlighted Action Buttons (Check In / Break / Check Out) */
+.attendance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px !important;
+  margin-top: 16px !important;
+}
+
+.attendance-actions .button-primary {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+  color: #ffffff !important;
+  border: none !important;
+  padding: 0 20px !important;
+  min-height: 42px !important;
+  border-radius: 10px !important;
+  font-weight: 600 !important;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28) !important;
+  transition: transform 0.15s ease, box-shadow 0.15s ease !important;
+}
+
+.attendance-actions .button-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.36) !important;
+}
+
+.attendance-actions .button-secondary {
+  background: #fffbeb !important;
+  border: 1px solid #fcd34d !important;
+  color: #b45309 !important;
+  font-weight: 600 !important;
+}
+
+.attendance-actions .button-secondary:hover:not(:disabled) {
+  background: #fef3c7 !important;
+}
+
+.attendance-actions .button-danger {
+  background: linear-gradient(135deg, #f97316 0%, #ea580c 100%) !important;
+  color: #ffffff !important;
+  border: none !important;
+  font-weight: 600 !important;
+  box-shadow: 0 6px 16px rgba(234, 88, 12, 0.25) !important;
+}
+
+.attendance-actions .button-danger:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(234, 88, 12, 0.34) !important;
+}
+
+@media (max-width: 640px) {
+  .today-panel .time-row {
+    grid-template-columns: 1fr !important;
+  }
+}
+/* ==========================================================================
+   Smooth Hover Effects Across All Cards
+   ========================================================================== */
+.panel,
+.today-panel,
+.profile-panel,
+.fe-panel,
+.fe-card,
+.pa-board-panel,
+.hub-card,
+.hub-policy-card,
+.profile-main-card,
+.profile-info-subcard,
+.apps-kpi-card,
+.dir-admin-card,
+.quota-metric-card,
+.people-status-group {
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease,
+    border-color 0.2s ease !important;
+}
+
+.panel:hover,
+.profile-panel:hover,
+.fe-panel:hover,
+.pa-board-panel:hover,
+.hub-card:hover,
+.hub-policy-card:hover,
+.profile-main-card:hover,
+.apps-kpi-card:hover,
+.dir-admin-card:hover,
+.quota-metric-card:hover {
+  transform: translateY(-2px);
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 12px 26px -6px rgba(15, 23, 42, 0.08) !important;
+}
+
+.today-panel:hover {
+  transform: translateY(-2px);
+  border-color: #93c5fd !important;
+  box-shadow: 0 14px 30px -6px rgba(37, 99, 235, 0.14) !important;
+}
+
+.fe-card:hover,
+.profile-info-subcard:hover,
+.people-status-group:hover {
+  transform: translateY(-2px);
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 8px 18px -4px rgba(15, 23, 42, 0.06) !important;
+}

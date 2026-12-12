@@ -286,16 +286,31 @@ function requireRole(user, ...roles) {
   if (!roles.includes(user.role)) fail(403, "You do not have permission to perform this action.");
 }
 
+function isPrivateLanHost(hostname) {
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "[::1]" ||
+    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+    /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(hostname)
+  );
+}
+
 function checkCsrf(req, context) {
   const origin = req.headers.origin;
   if (origin) {
     try {
       const requestOrigin = new URL(origin);
-      const localOriginAliases = new Set(["localhost", "127.0.0.1", "[::1]"]);
-      const sameLocalDevOrigin = !isProduction &&
-        requestOrigin.protocol === "http:" && appUrl.protocol === "http:" &&
-        localOriginAliases.has(requestOrigin.hostname) && localOriginAliases.has(appUrl.hostname);
-      if (requestOrigin.origin !== appUrl.origin && !sameLocalDevOrigin) fail(403, "Request origin is not allowed.");
+      const sameLocalDevOrigin =
+        !isProduction &&
+        requestOrigin.protocol === "http:" &&
+        appUrl.protocol === "http:" &&
+        isPrivateLanHost(requestOrigin.hostname) &&
+        isPrivateLanHost(appUrl.hostname);
+      if (requestOrigin.origin !== appUrl.origin && !sameLocalDevOrigin) {
+        fail(403, "Request origin is not allowed.");
+      }
     } catch {
       fail(403, "Request origin is not allowed.");
     }
@@ -310,7 +325,6 @@ function checkCsrf(req, context) {
     fail(403, "Your session expired. Refresh the page and try again.");
   }
 }
-
 function rateLimit(req, key, limit, windowMs) {
   const address = req.socket.remoteAddress ?? "unknown";
   const now = Date.now();
@@ -1310,6 +1324,10 @@ function createApplication(body, context) {
   const lastName = typeof body.lastName === "string" ? body.lastName.trim().slice(0, 60) : "";
   const fullName = (firstName && lastName ? `${firstName} ${lastName}` : verification.full_name) || "Applicant";
   const phone = typeof body.phone === "string" ? body.phone.trim().slice(0, 25) : (typeof body.mobile === "string" ? body.mobile.trim().slice(0, 25) : "");
+  const address = requiredString(body.address, "Current residential address", 600, 5);
+  const emergencyName = requiredString(body.emergencyName, "Emergency contact name", 120, 2);
+  const emergencyRelationship = requiredString(body.emergencyRelationship, "Emergency contact relationship", 60, 2);
+  const emergencyPhone = requiredString(body.emergencyPhone, "Emergency contact phone", 25, 10);
   const employmentType = body.employmentType;
   if (!["employee", "intern"].includes(employmentType)) fail(400, "Choose employee or intern.");
   const position = requiredString(body.position, "Requested position", 120, 2);
@@ -1392,11 +1410,12 @@ function createApplication(body, context) {
     const reference = `MM-APP-${randomBytes(16).toString("hex").toUpperCase()}`;
     const result = db.prepare(`
       INSERT INTO employee_applications(
-        reference, full_name, first_name, last_name, email, mobile, phone, employment_type,
+        reference, full_name, first_name, last_name, email, mobile, phone, address,
+        emergency_name, emergency_relationship, emergency_phone, employment_type,
         position, department, proposed_joining_date, education, discussed_salary, work_mode,
         privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at, photo_url, invitation_id
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       reference,
       fullName,
@@ -1405,6 +1424,10 @@ function createApplication(body, context) {
       email,
       phone,
       phone,
+      address,
+      emergencyName,
+      emergencyRelationship,
+      emergencyPhone,
       employmentType,
       position,
       department,
@@ -1460,7 +1483,7 @@ function createApplication(body, context) {
 function approveApplication(user, applicationId, requestedEmployeeId) {
   requireRole(user, "ceo");
   const normalizedRequestedId = typeof requestedEmployeeId === "string" ? requestedEmployeeId.trim().toUpperCase() : "";
-  if (normalizedRequestedId && !/^[A-Z0-9][A-Z0-9_-]{1,22}[A-Z0-9]$/.test(normalizedRequestedId)) {
+  if (!/^[A-Z0-9][A-Z0-9_-]{1,22}[A-Z0-9]$/.test(normalizedRequestedId)) {
     fail(400, "Employee ID must be 3 to 24 characters using letters, numbers, hyphens, or underscores.");
   }
 
@@ -1491,21 +1514,13 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
       userRowId = Number(userResult.lastInsertRowid);
     }
 
-    let employeeId;
-    if (normalizedRequestedId) {
       const conflict = db
-        .prepare("SELECT id, user_id, full_name FROM employees WHERE UPPER(employee_id) = ?")
-        .get(normalizedRequestedId);
-      if (conflict && conflict.user_id !== userRowId) {
-        fail(409, `Employee ID "${normalizedRequestedId}" is already assigned to ${conflict.full_name}.`);
-      }
-      employeeId = normalizedRequestedId;
-    } else {
-      const currentYear = Number(currentDateInZone().slice(0, 4));
-      const existingIds = new Set(db.prepare("SELECT employee_id FROM employees WHERE employee_id LIKE ?")
-        .all(`MM-${currentYear}-%`).map((row) => row.employee_id));
-      employeeId = makeAvailableCompanyEmployeeId(currentYear, existingIds);
+      .prepare("SELECT id, user_id, full_name FROM employees WHERE UPPER(employee_id) = ?")
+      .get(normalizedRequestedId);
+    if (conflict && conflict.user_id !== userRowId) {
+      fail(409, `Employee ID "${normalizedRequestedId}" is already assigned to ${conflict.full_name}.`);
     }
+    const employeeId = normalizedRequestedId;
 
     let employeeRowId;
     const existingEmp = db.prepare("SELECT id FROM employees WHERE user_id = ?").get(userRowId);
@@ -1584,6 +1599,27 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
     
     
     // Salary structures and leave entitlements are not fabricated from an application form.
+
+    db.prepare(`
+      INSERT INTO employee_self_profiles(
+        employee_id, phone, address, emergency_name, emergency_relationship, emergency_phone
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(employee_id) DO UPDATE SET
+        phone = COALESCE(NULLIF(excluded.phone, ''), employee_self_profiles.phone),
+        address = COALESCE(NULLIF(excluded.address, ''), employee_self_profiles.address),
+        emergency_name = COALESCE(NULLIF(excluded.emergency_name, ''), employee_self_profiles.emergency_name),
+        emergency_relationship = COALESCE(NULLIF(excluded.emergency_relationship, ''), employee_self_profiles.emergency_relationship),
+        emergency_phone = COALESCE(NULLIF(excluded.emergency_phone, ''), employee_self_profiles.emergency_phone),
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    `).run(
+      employeeRowId,
+      application.phone || "",
+      application.address || "",
+      application.emergency_name || "",
+      application.emergency_relationship || "",
+      application.emergency_phone || "",
+    );
 
     db.prepare("UPDATE employee_applications SET status = 'approved', reviewed_by = ?, reviewed_at = ?, password_hash = NULL WHERE id = ? AND status = 'pending'").run(user.user_id, timestamp(), application.id);
     audit(user.user_id, "application.approved", "employee_application", application.id);
