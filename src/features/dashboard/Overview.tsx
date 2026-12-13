@@ -1395,122 +1395,15 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           />
         )}
       </section>
-      <div className="overview-grid lower-grid">
-        {data?.today ? (
+      {data?.today && (
+        <div style={{ marginTop: "16px" }}>
           <FutureEventsCard
             user={user}
             notify={notify}
             today={data.today}
           />
-        ) : (
-          <div />
-        )}
-        <section className="panel leave-overview-card">
-          <div className="panel-heading">
-            <div>
-              <h2>Leave requests</h2>
-              <p>
-                {data?.pendingLeaves ?? 0} awaiting review
-                {data?.leaves?.length
-                  ? ` · ${data.leaves.filter((l) => l.status === "approved").length} approved`
-                  : ""}
-              </p>
-            </div>
-            <button className="text-button" onClick={() => onNavigate("leave")}>
-              Manage leave <ArrowUpRight size={14} />
-            </button>
-          </div>
-
-          {data?.leaveBalance && (
-            <div className="leave-quota-banner" aria-label="Paid leave allowance">
-              <div className="leave-quota-top">
-                <div className="leave-quota-metric">
-                  <strong>{data.leaveBalance.remaining}</strong>
-                  <span>days remaining of {data.leaveBalance.entitled} paid days</span>
-                </div>
-                <div className="leave-quota-pills">
-                  <span className="leave-kpi-chip is-used">Used {data.leaveBalance.used}d</span>
-                  <span className="leave-kpi-chip is-pending">Pending {data?.pendingLeaves ?? 0}</span>
-                </div>
-              </div>
-              <div className="leave-quota-track" aria-hidden="true">
-                <span
-                  className="leave-quota-fill"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round(
-                        ((data.leaveBalance.used || 0) / Math.max(1, data.leaveBalance.entitled)) * 100,
-                      ),
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
-          {data?.leaves?.length ? (
-            <div className="leave-timeline-list">
-              {data.leaves.slice(0, 4).map((leave, index) => {
-                const payLabel =
-                  leave.payTreatment === "half_pay"
-                    ? "Half pay"
-                    : leave.payTreatment === "unpaid"
-                      ? "Unpaid"
-                      : "Full pay";
-                return (
-                  <div
-                    className={`leave-timeline-item is-${leave.status}`}
-                    key={leave.id || `${leave.startDate}-${index}`}
-                  >
-                    <div className="leave-timeline-main">
-                      <div className="leave-timeline-title-row">
-                        <strong>{leave.leaveType}</strong>
-                        <span className="leave-timeline-meta-chips">
-                          {typeof leave.workingDays === "number" && leave.workingDays > 0 && (
-                            <span className="leave-mini-chip">{leave.workingDays}d</span>
-                          )}
-                          <span className="leave-mini-chip">{payLabel}</span>
-                        </span>
-                      </div>
-                      <small className="leave-timeline-dates">
-                        <CalendarDays size={12} />
-                        {formatDate(leave.startDate)}
-                        {leave.endDate && leave.endDate !== leave.startDate
-                          ? ` – ${formatDate(leave.endDate)}`
-                          : ""}
-                      </small>
-                    </div>
-                    <StatusPill status={leave.status} />
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="leave-empty-spotlight">
-              <div className="leave-empty-copy">
-                <span className="leave-empty-badge">
-                  <CalendarDays size={16} />
-                </span>
-                <div>
-                  <strong>No leave requests queued</strong>
-                  <p>
-                    Plan upcoming time off or review company holidays. Paid exemption and annual quota
-                    statuses update automatically once submitted.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="leave-cta-btn"
-                onClick={() => onNavigate("leave")}
-              >
-                Request leave <ArrowUpRight size={14} />
-              </button>
-            </div>
-          )}
-        </section>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

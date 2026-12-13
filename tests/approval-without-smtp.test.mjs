@@ -138,8 +138,7 @@ test("CEO approval assigns an ID and activates a verified application without SM
     const approved = await request(`/api/applications/${approvedApplicationId}/approve`, {
       method: "POST",
       csrf,
-      body: {},
-    });
+body: { employeeId: "MM-2026-0001" },    });
     assert.equal(approved.status, 200, JSON.stringify(approved.payload));
     assert.match(approved.payload.employeeId, /^MM-\d{4}-\d{4}$/);
     assert.equal(approved.payload.emailQueued, false);

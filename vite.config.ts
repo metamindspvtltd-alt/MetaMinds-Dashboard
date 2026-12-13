@@ -7,6 +7,7 @@ const vitePort = Number(process.env.VITE_PORT || 5173);
 export default defineConfig({
   plugins: [react()],
   server: {
+    host: true,
     port: vitePort,
     ...(process.env.VITE_PORT ? { strictPort: true } : {}),
     proxy: {

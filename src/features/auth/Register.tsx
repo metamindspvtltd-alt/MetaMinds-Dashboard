@@ -221,6 +221,10 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     firstName: "",
     lastName: "",
     phone: "",
+    address: "",
+    emergencyName: "",
+    emergencyRelationship: "",
+    emergencyPhone: "",
     photoUrl: "",
     email: "",
     employmentType: "employee",
@@ -345,6 +349,79 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   }
 
   const [photoDragOver, setPhotoDragOver] = useState(false);
+  const [showCamera, setShowCamera] = useState(false);
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [cameraError, setCameraError] = useState("");
+  const cameraVideoRef = useRef<HTMLVideoElement>(null);
+  const mobileCameraInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!showCamera || !cameraStream || !cameraVideoRef.current) return;
+    const video = cameraVideoRef.current;
+    video.srcObject = cameraStream;
+    void video.play().catch(() => setCameraError("The camera preview could not start. Check browser camera permission."));
+    return () => { video.srcObject = null; };
+  }, [showCamera, cameraStream]);
+
+  useEffect(() => () => {
+    cameraStream?.getTracks().forEach((track) => track.stop());
+  }, [cameraStream]);
+
+  async function openRegistrationCamera() {
+    setCameraError("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      mobileCameraInputRef.current?.click();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 960 } },
+      });
+      setCameraStream(stream);
+      setShowCamera(true);
+    } catch (caught) {
+      const name = caught instanceof DOMException ? caught.name : "";
+      setCameraError(name === "NotAllowedError"
+        ? "Camera permission was denied. Allow camera access in your browser's site settings and try again."
+        : name === "NotFoundError"
+          ? "No camera was found on this device. You can upload a photo instead."
+          : "Unable to open the camera. Close other apps using the camera and try again.");
+      setShowCamera(true);
+    }
+  }
+
+  function closeRegistrationCamera() {
+    cameraStream?.getTracks().forEach((track) => track.stop());
+    setCameraStream(null);
+    setShowCamera(false);
+    setCameraError("");
+  }
+
+  function captureRegistrationPhoto() {
+    const video = cameraVideoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError("Camera is not ready yet. Please wait a moment and try again.");
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setCameraError("Unable to capture the photo. Please try again.");
+      return;
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const photo = canvas.toDataURL("image/jpeg", 0.88);
+    const sizeInBytes = Math.ceil((photo.length * 3) / 4);
+    if (sizeInBytes > 2 * 1024 * 1024) {
+      setCameraError("Captured photo is larger than 2 MB. Move closer to the camera and try again.");
+      return;
+    }
+    update("photoUrl", photo);
+    closeRegistrationCamera();
+  }
 
   function handlePhotoFile(file: File) {
     if (!file.type.startsWith("image/")) {
@@ -372,6 +449,12 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         }
         if (!form.phone.trim()) {
           throw new Error("Please enter your mobile phone number.");
+        }
+        if (form.address.trim().length < 5) {
+          throw new Error("Please enter your current residential address.");
+        }
+        if (!form.emergencyName.trim() || !form.emergencyRelationship.trim() || !form.emergencyPhone.trim()) {
+          throw new Error("Please complete all emergency contact details.");
         }
         await api("/api/applications/verification/start", {
           method: "POST",
@@ -416,9 +499,14 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           firstName: form.firstName,
           lastName: form.lastName,
           phone: form.phone,
+          address: form.address,
+          emergencyName: form.emergencyName,
+          emergencyRelationship: form.emergencyRelationship,
+          emergencyPhone: form.emergencyPhone,
           employmentType: form.employmentType,
           position: form.position,
           department: form.department,
+          workMode: form.workMode,
           proposedJoiningDate: form.proposedJoiningDate || new Date().toISOString().slice(0, 10),
           discussedSalary: form.discussedSalary,
           education: form.education,
@@ -548,6 +636,58 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 <input required type="tel" minLength={10} maxLength={20} autoComplete="tel" value={form.phone} onChange={(event) => update("phone", event.target.value)} placeholder="e.g. +91 98765 43210" />
                 <small className="field-help">Your primary mobile number for employment communications and WhatsApp notices.</small>
               </label>
+              <label className="full-width">
+                <span>Current Residential Address <b>*</b></span>
+                <textarea
+                  required
+                  rows={2}
+                  minLength={5}
+                  maxLength={600}
+                  autoComplete="street-address"
+                  value={form.address}
+                  onChange={(event) => update("address", event.target.value)}
+                  placeholder="House/Flat no., Street, Area, City, State, PIN code"
+                />
+              </label>
+
+              <div className="full-width" style={{ marginTop: 4 }}>
+                <h3 className="doc-section-heading">Emergency Contact Details</h3>
+              </div>
+
+              <label>
+                <span>Emergency Contact Name <b>*</b></span>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  value={form.emergencyName}
+                  onChange={(event) => update("emergencyName", event.target.value)}
+                  placeholder="e.g. Suresh Sharma"
+                />
+              </label>
+              <label>
+                <span>Relationship <b>*</b></span>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={60}
+                  value={form.emergencyRelationship}
+                  onChange={(event) => update("emergencyRelationship", event.target.value)}
+                  placeholder="e.g. Father, Mother, Spouse"
+                />
+              </label>
+              <label className="full-width">
+                <span>Emergency Contact Phone <b>*</b></span>
+                <input
+                  required
+                  type="tel"
+                  minLength={10}
+                  maxLength={20}
+                  value={form.emergencyPhone}
+                  onChange={(event) => update("emergencyPhone", event.target.value)}
+                  placeholder="e.g. +91 98765 43211"
+                />
+              </label>
               <div
                 className={`photo-card-box full-width ${photoDragOver ? "photo-card-dragover" : ""} ${form.photoUrl ? "photo-card-filled" : ""}`}
                 onDragOver={(e) => { e.preventDefault(); setPhotoDragOver(true); }}
@@ -566,13 +706,10 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
 
                 <div className="photo-card-body">
                   <div
-                    className="photo-avatar-wrap"
-                    onClick={() => document.getElementById("reg-photo-upload")?.click()}
-                    title="Click to upload or change headshot"
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") document.getElementById("reg-photo-upload")?.click(); }}
-                  >
+
+  className="photo-avatar-wrap"
+  title="Employee profile photograph" 
+  >
                     {form.photoUrl ? (
                       <img src={form.photoUrl} alt="Applicant headshot preview" className="photo-avatar-img" />
                     ) : (
@@ -580,9 +717,20 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                         <UserRound size={36} className="photo-avatar-icon" />
                       </div>
                     )}
-                    <span className="photo-avatar-badge" aria-hidden="true">
-                      <Camera size={13} />
-                    </span>
+                    <button
+  type="button"
+  className="photo-avatar-badge"
+  aria-label="Open camera"
+  title="Open camera"
+  onClick={(event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    console.log("CAMERA BUTTON CLICKED");
+    void openRegistrationCamera();
+  }}
+>
+  <Camera size={13} />
+</button>
                   </div>
 
                   <div className="photo-meta-col">
@@ -596,7 +744,38 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                         if (file) handlePhotoFile(file);
                       }}
                     />
+                    <input
+                      ref={mobileCameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="user"
+                      style={{ display: "none" }}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = "";
+                        if (!file) return;
+                        const img = new Image();
+                        img.onload = () => {
+                          const scale = Math.min(1, 960 / Math.max(img.width, img.height));
+                          const canvas = document.createElement("canvas");
+                          canvas.width = Math.round(img.width * scale);
+                          canvas.height = Math.round(img.height * scale);
+                          canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+                          update("photoUrl", canvas.toDataURL("image/jpeg", 0.85));
+                        };
+                        img.src = URL.createObjectURL(file);
+                      }}
+                    />
                     <div className="photo-action-buttons">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="photo-upload-btn"
+                        onClick={openRegistrationCamera}
+                      >
+                        <Camera size={14} />
+                        Open camera
+                      </Button>
                       <Button
                         type="button"
                         variant="secondary"
@@ -617,6 +796,32 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                         </Button>
                       )}
                     </div>
+                    {showCamera && (
+                      <div className="registration-camera-panel" style={{ marginTop: 12, width: "min(100%, 420px)" }}>
+                        {cameraError ? (
+                          <p role="alert" className="field-help" style={{ color: "#b42318", marginBottom: 8 }}>{cameraError}</p>
+                        ) : (
+                          <video
+                            ref={cameraVideoRef}
+                            autoPlay
+                            muted
+                            playsInline
+                            aria-label="Live registration photo camera preview"
+                            style={{ display: "block", width: "100%", maxHeight: 320, objectFit: "cover", borderRadius: 12, background: "#111" }}
+                          />
+                        )}
+                        <div className="photo-action-buttons" style={{ marginTop: 8 }}>
+                          {cameraStream && (
+                            <Button type="button" variant="primary" onClick={captureRegistrationPhoto}>
+                              <Camera size={14} /> Capture photo
+                            </Button>
+                          )}
+                          <Button type="button" variant="quiet" onClick={closeRegistrationCamera}>
+                            <X size={14} /> Close camera
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                     <div className="photo-guidelines">
                       <span>JPG, PNG or WebP</span>
                       <span aria-hidden="true">•</span>
