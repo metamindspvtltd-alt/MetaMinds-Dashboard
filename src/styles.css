@@ -1016,6 +1016,27 @@ textarea:focus-visible {
   font-weight: 700;
   box-shadow: 0 2px 5px rgba(15, 23, 42, 0.09);
 }
+.topbar-stack-active-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #10b981;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  animation: topbarActivePulse 2s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes topbarActivePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
+  }
+}
 .topbar-pill-action {
   display: inline-flex;
   align-items: center;
@@ -15722,7 +15743,7 @@ pre,
   background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%) !important;
   border: 1px solid #dbeafe !important;
   border-radius: 14px !important;
-  padding: 16px 22px !important;
+  padding: 20px 26px !important;
   margin-bottom: 18px !important;
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04) !important;
 }
@@ -15730,18 +15751,25 @@ pre,
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
-  font-size: 11.5px;
+  margin-bottom: 8px;
+  font-size: 13px !important;
   color: #64748b;
+}
+.hero-tag {
+  font-size: 12px !important;
+  padding: 4px 11px !important;
 }
 .overview-hero .hero-heading,
 .overview-hero h1 {
-  margin: 0 0 4px !important;
-  font-size: 21px !important;
+  margin: 0 0 6px !important;
+  font-size: clamp(25px, 2.15vw, 29px) !important;
+  line-height: 1.22 !important;
 }
+.overview-hero .hero-desc,
 .hero-desc {
   margin: 0;
-  font-size: 13px;
+  font-size: 15px !important;
+  line-height: 1.5;
   color: #64748b;
 }
 
@@ -16954,15 +16982,27 @@ pre,
   display: flex;
   align-items: center;
   gap: 10px;
-  width: fit-content;
-  min-width: min(280px, calc(100vw - 28px));
-  max-width: min(420px, calc(100vw - 28px));
-  padding: 8px 10px 8px 10px;
+  width: min(410px, calc(100vw - 28px));
+  min-height: 58px;
+  padding: 9px 12px;
   border-radius: 999px;
   background: #ffffff;
   border: 1px solid #dbeafe;
   box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(59, 130, 246, 0.06);
   animation: edgeSlideIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.notification-edge-card .notification-actor-meta {
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin-top: 0;
+}
+.notification-edge-card .notification-actor-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notification-edge-card .notification-actor-id {
+  flex-shrink: 0;
 }
 .notification-edge-icon {
   width: 34px;

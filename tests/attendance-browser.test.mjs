@@ -1773,10 +1773,8 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
   assert.ok(afterUp.feScrollTop <= 2, `Expected Future Events to reach top (${JSON.stringify(afterUp)})`);
   assert.ok(afterUp.windowY < afterDown.windowY - 20, `Expected wheel up past Future Events top to scroll window back up (${JSON.stringify(afterUp)}, down=${JSON.stringify(afterDown)})`);
 
-  // Verify redesigned People by department card & slightly smaller topbar avatar stack on CEO Overview
-  const deptAndStack = await page.evaluate(() => {
-    const stackAvatar = document.querySelector(".topbar-stack-avatar");
-    const stackMore = document.querySelector(".topbar-stack-more");
+  // Verify redesigned People by department card on CEO Overview
+  const deptCheck = await page.evaluate(() => {
     const rows = Array.from(document.querySelectorAll(".overview-departments .department-row"));
     const firstBar = document.querySelector(".overview-departments .department-bar-track");
     const gaps = [];
@@ -1784,17 +1782,13 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
       gaps.push(rows[i].getBoundingClientRect().top - rows[i - 1].getBoundingClientRect().bottom);
     }
     return {
-      avatarW: stackAvatar ? Math.round(stackAvatar.getBoundingClientRect().width) : 0,
-      moreH: stackMore ? Math.round(stackMore.getBoundingClientRect().height) : 0,
       rowCount: rows.length,
       hasBarTrack: Boolean(firstBar),
       maxRowGap: gaps.length ? Math.max(...gaps) : 0,
     };
   });
-  assert.ok(deptAndStack.avatarW > 0 && deptAndStack.avatarW <= 36, `Expected smaller topbar stack avatar <= 36px, got ${deptAndStack.avatarW}`);
-  assert.ok(deptAndStack.moreH > 0 && deptAndStack.moreH <= 36, `Expected smaller topbar overflow badge <= 36px, got ${deptAndStack.moreH}`);
-  assert.ok(deptAndStack.rowCount >= 1 && deptAndStack.hasBarTrack, `Expected redesigned department rows with proportion bar: ${JSON.stringify(deptAndStack)}`);
-  assert.ok(deptAndStack.maxRowGap <= 24, `Expected compact spacing between department rows (<= 24px), got ${deptAndStack.maxRowGap}`);
+  assert.ok(deptCheck.rowCount >= 1 && deptCheck.hasBarTrack, `Expected redesigned department rows with proportion bar: ${JSON.stringify(deptCheck)}`);
+  assert.ok(deptCheck.maxRowGap <= 24, `Expected compact spacing between department rows (<= 24px), got ${deptCheck.maxRowGap}`);
 
   // Also test wheel chaining over Today's attendance (.attendance-board-scroll)
   const attBox = await page.locator(".attendance-board-scroll").boundingBox();
@@ -1814,5 +1808,214 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
     }
     const endAttWinY = await page.evaluate(() => window.scrollY);
     assert.ok(endAttWinY > startAttWinY + 20, `Expected wheel over Today's attendance to chain to window (${startAttWinY} -> ${endAttWinY})`);
+  }
+});
+
+test("Scenario 25 — Active-only topbar stack with green animation, Team Lead allotted scoping, larger hero fonts, and uniform edge notifications", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const todayStr = "2026-11-04";
+
+  // 0. Ensure nobody currently has an open check-in right now -> inactive staff must NOT render in topbar avatar stack
+  db.prepare("DELETE FROM attendance_records WHERE attendance_date = ? AND check_out IS NULL").run(todayStr);
+  await page.reload();
+  await page.locator(".overview-hero").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".topbar-avatar-stack").count(), 0, "Expected inactive staff not to render in topbar avatar stack.");
+
+  // Verify larger OverviewHero typography across CEO portal
+  const ceoHeroFonts = await page.locator(".overview-hero").evaluate((el) => {
+    const h1 = el.querySelector("h1");
+    const desc = el.querySelector(".hero-desc");
+    return {
+      h1Size: h1 ? parseFloat(getComputedStyle(h1).fontSize || "0") : 0,
+      descSize: desc ? parseFloat(getComputedStyle(desc).fontSize || "0") : 0,
+    };
+  });
+  assert.ok(ceoHeroFonts.h1Size >= 24, `Expected larger hero heading >= 24px, got ${ceoHeroFonts.h1Size}`);
+  assert.ok(ceoHeroFonts.descSize >= 14.5, `Expected larger hero description >= 14.5px, got ${ceoHeroFonts.descSize}`);
+
+  // 1. Seed a secondary team and active open check-ins: 2 allotted members in Team 1 + Team Lead himself + 2 active members in Team 2
+  const designDept = db.prepare("INSERT INTO departments(name) VALUES ('Operations QA')").run();
+  const team2Id = Number(db.prepare("INSERT INTO teams(name, department_id) VALUES ('Operations Pod', ?)").run(designDept.lastInsertRowid).lastInsertRowid);
+
+  function addActiveWorker(email, empCode, fullName, teamId) {
+    const uid = Number(db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'employee', 1)")
+      .run(email, hashPassword("EmpTest@123!")).lastInsertRowid);
+    const eid = Number(db.prepare(`
+      INSERT INTO employees (user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date)
+      VALUES (?, ?, ?, 'employee', 'Engineer', 1, ?, '2026-10-01')
+    `).run(uid, empCode, fullName, teamId).lastInsertRowid);
+    db.prepare("INSERT OR IGNORE INTO team_members(team_id, employee_id) VALUES (?, ?)").run(teamId, eid);
+    db.prepare("INSERT OR REPLACE INTO attendance_records(employee_id, attendance_date, check_in, status) VALUES (?, ?, '2026-11-04T04:10:00.000Z', 'working')")
+      .run(eid, todayStr);
+    return { uid, eid };
+  }
+
+  addActiveWorker("team1.alpha@metaminds.local", "MM-2026-9501", "Aarav Active", 1);
+  addActiveWorker("team1.beta@metaminds.local", "MM-2026-9502", "Bhavna Active", 1);
+  addActiveWorker("team2.gamma@metaminds.local", "MM-2026-9503", "Chirag OtherTeam", team2Id);
+  addActiveWorker("team2.delta@metaminds.local", "MM-2026-9504", "Divya OtherTeam", team2Id);
+
+  // Also clock in Team Lead himself (Vikram Desai in Team 1) to verify Team Lead stack excludes self
+  const leadEmp = db.prepare("SELECT e.id FROM employees e JOIN users u ON u.id = e.user_id WHERE u.email = 'lead@metaminds.local'").get();
+  if (leadEmp) {
+    db.prepare("INSERT OR REPLACE INTO attendance_records(employee_id, attendance_date, check_in, status) VALUES (?, ?, '2026-11-04T04:05:00.000Z', 'working')")
+      .run(leadEmp.id, todayStr);
+  }
+
+  // Trigger two notifications of noticeably different message lengths for CEO to verify identical capsule widths
+  db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (1, 'leave', 'Short Leave', 'Casual leave · 2026-12-22 (1d)')").run();
+  db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (1, 'leave', 'Longer Personal Leave Request With Much Longer Description', 'Personal leave request · 2026-12-17 to 2026-12-20 (3 days)')").run();
+
+  await page.reload();
+  await page.locator(".topbar-avatar-stack").waitFor({ state: "visible" });
+
+  // Verify CEO topbar shows 3 active previews + animated green pulse dot + compact 34px avatars
+  const ceoStackInfo = await page.evaluate(() => {
+    const stack = document.querySelector(".topbar-avatar-stack");
+    const avatars = Array.from(document.querySelectorAll(".topbar-stack-avatar"));
+    const dots = Array.from(document.querySelectorAll(".topbar-stack-active-dot"));
+    const more = document.querySelector(".topbar-stack-more");
+    const firstDotStyle = dots[0] ? getComputedStyle(dots[0]) : null;
+    return {
+      ariaLabel: stack?.getAttribute("aria-label") || "",
+      avatarCount: avatars.length,
+      dotCount: dots.length,
+      moreText: more?.textContent?.trim() || "",
+      avatarW: avatars[0] ? Math.round(avatars[0].getBoundingClientRect().width) : 0,
+      moreH: more ? Math.round(more.getBoundingClientRect().height) : 0,
+      dotBg: firstDotStyle?.backgroundColor || "",
+      dotAnim: firstDotStyle?.animationName || "none",
+      dotIter: firstDotStyle?.animationIterationCount || "",
+    };
+  });
+  assert.equal(ceoStackInfo.avatarCount, 3);
+  assert.equal(ceoStackInfo.dotCount, 3, "Expected animated green dot on every active stack avatar.");
+  assert.equal(ceoStackInfo.moreText, "2+", "Expected 5 total active staff (3 shown + 2 overflow).");
+  assert.ok(ceoStackInfo.avatarW > 0 && ceoStackInfo.avatarW <= 36, `Expected compact topbar avatar <= 36px, got ${ceoStackInfo.avatarW}`);
+  assert.ok(ceoStackInfo.moreH > 0 && ceoStackInfo.moreH <= 36, `Expected compact overflow pill <= 36px, got ${ceoStackInfo.moreH}`);
+  assert.notEqual(ceoStackInfo.dotAnim, "none", "Expected active green dot to be animated.");
+  assert.equal(ceoStackInfo.dotIter, "infinite");
+
+  // Verify stacked edge notification capsules have uniform fixed size regardless of message length
+  await page.locator(".notification-edge-card").nth(1).waitFor({ state: "visible", timeout: 6000 });
+  const edgeWidths = await page.locator(".notification-edge-card").evaluateAll((els) =>
+    els.map((el) => Math.round(el.getBoundingClientRect().width))
+  );
+  assert.ok(edgeWidths.length >= 2, `Expected at least 2 edge notification capsules, got ${edgeWidths.length}`);
+  assert.ok(Math.abs(edgeWidths[0] - edgeWidths[1]) <= 1, `Expected uniform capsule widths, got ${JSON.stringify(edgeWidths)}`);
+
+  // 2. Switch to Team Lead portal -> verify stack ONLY shows his 2 active allotted Team 1 members (not Team 2, not self)
+  await page.locator(".sidebar-logout").click();
+  await page.fill("#login-identifier", "lead@metaminds.local");
+  await page.fill("#login-password", "Lead@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".overview-hero").waitFor({ state: "visible" });
+  await page.locator(".topbar-avatar-stack").waitFor({ state: "visible" });
+
+  const leadCheck = await page.evaluate(() => {
+    const stack = document.querySelector(".topbar-avatar-stack");
+    const rings = Array.from(document.querySelectorAll(".topbar-stack-ring"));
+    const h1 = document.querySelector(".overview-hero h1");
+    return {
+      ariaLabel: stack?.getAttribute("aria-label") || "",
+      ringCount: rings.length,
+      titles: rings.map((r) => r.getAttribute("title") || ""),
+      hasMore: Boolean(document.querySelector(".topbar-stack-more")),
+      heroH1Size: h1 ? parseFloat(getComputedStyle(h1).fontSize || "0") : 0,
+    };
+  });
+  assert.equal(leadCheck.ringCount, 2, `Expected Team Lead to see only 2 allotted active members, got: ${JSON.stringify(leadCheck)}`);
+  assert.equal(leadCheck.hasMore, false);
+  assert.ok(leadCheck.titles.every((t) => !t.includes("OtherTeam") && !t.includes("Vikram")), `Unexpected non-allotted or self member in Team Lead stack: ${JSON.stringify(leadCheck)}`);
+  assert.ok(leadCheck.heroH1Size >= 24, `Expected larger hero heading in Team Lead portal >= 24px, got ${leadCheck.heroH1Size}`);
+});
+
+test("Scenario 26 — Closing browser by mistake during office hours preserves session, active check-in, and break state until manual check-out", async () => {
+  const empUid = Number(
+    db.prepare("INSERT INTO users(email, password_hash, role, active, totp_confirmed, totp_verified_date) VALUES (?, ?, 'employee', 1, 1, '2026-11-04')")
+      .run("close.safe@metaminds.local", hashPassword("CloseSafe@123!")).lastInsertRowid
+  );
+  const empRowId = Number(
+    db.prepare(`
+      INSERT INTO employees (user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date)
+      VALUES (?, 'MM-2026-9601', 'Riya Continuity', 'employee', 'Software Engineer', 1, 1, '2026-10-01')
+    `).run(empUid).lastInsertRowid
+  );
+  db.prepare("INSERT OR IGNORE INTO team_members(team_id, employee_id) VALUES (1, ?)").run(empRowId);
+
+  let empCtx1;
+  let empCtx2;
+  let empCtx3;
+  try {
+    empCtx1 = await browser.newContext({
+      extraHTTPHeaders: { "x-test-date": "2026-11-04", "x-test-time": "10:10" },
+    });
+    const empPage1 = await empCtx1.newPage();
+    await empPage1.goto(baseUrl);
+    await empPage1.fill("#login-identifier", "close.safe@metaminds.local");
+    await empPage1.fill("#login-password", "CloseSafe@123!");
+    await empPage1.click("button[type='submit']");
+    await empPage1.locator(".today-panel").waitFor({ state: "visible" });
+
+    // Employee checks in during office hours
+    await empPage1.locator(".attendance-actions button:has-text('Check in')").click();
+    await empPage1.locator(".attendance-indicator.indicator-active").waitFor({ state: "visible" });
+    const initialCheckIn = await empPage1.locator(".time-row > div:nth-child(1) strong").innerText();
+    assert.notEqual(initialCheckIn, "—");
+
+    // Verify persistent session cookies (>= 15h Max-Age) are stored across full browser close
+    const cookies = await empCtx1.cookies();
+    const sessionCookie = cookies.find((c) => c.name === "mm_session");
+    assert.ok(sessionCookie && sessionCookie.expires > Math.floor(Date.now() / 1000) + 14 * 3600,
+      `Expected persistent mm_session cookie > 14h across browser restarts, got: ${JSON.stringify(sessionCookie)}`);
+
+    // Save persistent storageState and CLOSE the browser context completely
+    const savedState1 = await empCtx1.storageState();
+    await empCtx1.close();
+    empCtx1 = null;
+
+    // While employee's browser is completely closed, confirm Team Lead still sees Riya active
+    await page.reload();
+    await page.locator(".topbar-avatar-stack").waitFor({ state: "visible" });
+    const teamLeadHasRiya = await page.locator(".topbar-stack-ring[title*='Riya Continuity']").count();
+    assert.equal(teamLeadHasRiya, 1, "Expected employee check-in to stay active on Team Lead topbar while browser is closed.");
+
+    // Reopen a brand-new browser context (simulating reopening Chrome after closing it by mistake during office hours)
+    empCtx2 = await browser.newContext({
+      storageState: savedState1,
+      extraHTTPHeaders: { "x-test-date": "2026-11-04", "x-test-time": "14:20" },
+    });
+    const empPage2 = await empCtx2.newPage();
+    await empPage2.goto(baseUrl);
+    await empPage2.locator(".attendance-indicator.indicator-active").waitFor({ state: "visible" });
+    assert.equal(await empPage2.locator(".time-row > div:nth-child(1) strong").innerText(), initialCheckIn);
+    assert.ok((await empPage2.locator(".today-panel").innerText()).includes("Check out"));
+
+    // Pause on break, close browser again, reopen and verify break state also continues
+    await empPage2.locator(".attendance-actions button:has-text('Take Break')").click();
+    await empPage2.locator(".attendance-indicator.indicator-break").waitFor({ state: "visible" });
+    const savedState2 = await empCtx2.storageState();
+    await empCtx2.close();
+    empCtx2 = null;
+
+    empCtx3 = await browser.newContext({
+      storageState: savedState2,
+      extraHTTPHeaders: { "x-test-date": "2026-11-04", "x-test-time": "17:45" },
+    });
+    const empPage3 = await empCtx3.newPage();
+    await empPage3.goto(baseUrl);
+    await empPage3.locator(".attendance-indicator.indicator-break").waitFor({ state: "visible" });
+    await empPage3.locator(".attendance-actions button:has-text('Resume Work')").click();
+    await empPage3.locator(".attendance-indicator.indicator-active").waitFor({ state: "visible" });
+
+    // Finally employee manually checks out cleanly
+    await empPage3.locator(".attendance-actions button:has-text('Check out')").click();
+    await empPage3.locator("#daily-work-summary").fill("Completed full workday after recovering seamlessly from accidental browser closure.");
+    await empPage3.locator(".checkout-modal-card button[type='submit']").click();
+    await empPage3.locator(".attendance-indicator.indicator-complete").waitFor({ state: "visible" });
+  } finally {
+    if (empCtx1) await empCtx1.close().catch(() => {});
+    if (empCtx2) await empCtx2.close().catch(() => {});
+    if (empCtx3) await empCtx3.close().catch(() => {});
   }
 });
