@@ -27,14 +27,7 @@ export interface TopbarProps {
   onLogout: () => void;
 }
 
-type DirectoryQuickPerson = {
-  id: number;
-  name: string;
-  employeeId: string;
-  position: string | null;
-  department: string | null;
-  photoUrl?: string | null;
-};
+type ActiveStackPerson = NonNullable<Dashboard["activePeople"]>[number];
 
 type ShiftStatusKind = "working" | "on_break" | "completed" | "off_day" | "idle";
 
@@ -62,7 +55,7 @@ export function Topbar({
   onLogout,
 }: TopbarProps) {
   const [profileOpen, setProfileOpen] = useState(false);
-  const [peopleList, setPeopleList] = useState<DirectoryQuickPerson[]>([]);
+  const [peopleList, setPeopleList] = useState<ActiveStackPerson[]>([]);
   const [pendingLeaves, setPendingLeaves] = useState(0);
   const [employeeShift, setEmployeeShift] = useState<{ kind: ShiftStatusKind; label: string }>({
     kind: "idle",
@@ -75,21 +68,26 @@ export function Topbar({
   const branchLabel = user.branch || "Head Office";
 
   const loadTopbarContext = useCallback(() => {
-    if (user.role !== "employee") {
-      api<DirectoryQuickPerson[]>("/api/employees")
-        .then((rows) => {
-          if (Array.isArray(rows)) setPeopleList(rows);
-        })
-        .catch(() => {});
-    }
+    api<Dashboard>("/api/dashboard")
+      .then((dash) => {
+        if (user.role !== "employee") {
+          const activeOnly = (dash.activePeople ?? []).filter((person) => {
+            if (person.status !== "active" || person.todayCheckOut) return false;
+            if (user.role === "team_lead") {
+              if (person.email && user.email && person.email.toLowerCase() === user.email.toLowerCase()) return false;
+              if (person.employeeId && user.employeeId && person.employeeId === user.employeeId) return false;
+            }
+            return true;
+          });
+          setPeopleList(activeOnly);
+        }
 
-    if (user.role === "employee" || user.role === "team_lead") {
-      api<Dashboard>("/api/dashboard")
-        .then((dash) => {
-          if (user.role === "team_lead") {
-            setPendingLeaves(dash.pendingLeaves ?? 0);
-            return;
-          }
+        if (user.role === "team_lead") {
+          setPendingLeaves(dash.pendingLeaves ?? 0);
+          return;
+        }
+
+        if (user.role === "employee") {
           const att = dash.attendance && !Array.isArray(dash.attendance) ? dash.attendance : null;
           if (att?.checkOut) {
             setEmployeeShift({ kind: "completed", label: "Shift Completed" });
@@ -105,10 +103,10 @@ export function Topbar({
           } else {
             setEmployeeShift({ kind: "idle", label: "Ready to Check In" });
           }
-        })
-        .catch(() => {});
-    }
-  }, [user.role]);
+        }
+      })
+      .catch(() => {});
+  }, [user.role, user.email, user.employeeId]);
 
   useEffect(() => {
     loadTopbarContext();
@@ -136,6 +134,40 @@ export function Topbar({
   const previewPeople = peopleList.slice(0, 3);
   const overflowPeopleCount = Math.max(0, peopleList.length - 3);
 
+  function renderActiveAvatarStack(scopeLabel: string) {
+    if (previewPeople.length === 0) return null;
+    const summaryText = `${peopleList.length} ${scopeLabel} active now`;
+    return (
+      <button
+        type="button"
+        className="topbar-avatar-stack"
+        onClick={() => onNavigate("employees")}
+        title={summaryText}
+        aria-label={summaryText}
+      >
+        {previewPeople.map((person, index) => (
+          <span
+            className="topbar-stack-ring"
+            key={person.id}
+            style={{ zIndex: previewPeople.length - index + 1 }}
+            title={`${person.name} · Active now`}
+          >
+            <UserAvatar
+              user={{ name: person.name, photoUrl: person.photoUrl }}
+              className="topbar-stack-avatar"
+            />
+            <span className="topbar-stack-active-dot" aria-hidden="true" />
+          </span>
+        ))}
+        {overflowPeopleCount > 0 && (
+          <span className="topbar-stack-more" style={{ zIndex: 1 }}>
+            {overflowPeopleCount}+
+          </span>
+        )}
+      </button>
+    );
+  }
+
   return (
     <header className="topbar topbar-minimal">
       <div className="topbar-left">
@@ -148,27 +180,7 @@ export function Topbar({
       <div className="topbar-actions">
         {(user.role === "ceo" || user.role === "hr") && (
           <div className="topbar-admin-cluster" aria-label="People quick actions">
-            {previewPeople.length > 0 && (
-              <button
-                type="button"
-                className="topbar-avatar-stack"
-                onClick={() => onNavigate("employees")}
-                title={`View ${peopleList.length} active staff in directory`}
-                aria-label={`People directory (${peopleList.length} members)`}
-              >
-                {previewPeople.map((person) => (
-                  <span className="topbar-stack-ring" key={person.id}>
-                    <UserAvatar
-                      user={{ name: person.name, photoUrl: person.photoUrl }}
-                      className="topbar-stack-avatar"
-                    />
-                  </span>
-                ))}
-                {overflowPeopleCount > 0 && (
-                  <span className="topbar-stack-more">{overflowPeopleCount}+</span>
-                )}
-              </button>
-            )}
+            {renderActiveAvatarStack("staff")}
             <button
               type="button"
               className="topbar-pill-action"
@@ -182,27 +194,7 @@ export function Topbar({
 
         {user.role === "team_lead" && (
           <div className="topbar-admin-cluster" aria-label="Team Lead quick actions">
-            {previewPeople.length > 0 && (
-              <button
-                type="button"
-                className="topbar-avatar-stack"
-                onClick={() => onNavigate("employees")}
-                title={`My team (${peopleList.length} members)`}
-                aria-label={`My team (${peopleList.length} members)`}
-              >
-                {previewPeople.map((person) => (
-                  <span className="topbar-stack-ring" key={person.id}>
-                    <UserAvatar
-                      user={{ name: person.name, photoUrl: person.photoUrl }}
-                      className="topbar-stack-avatar"
-                    />
-                  </span>
-                ))}
-                {overflowPeopleCount > 0 && (
-                  <span className="topbar-stack-more">{overflowPeopleCount}+</span>
-                )}
-              </button>
-            )}
+            {renderActiveAvatarStack("team members")}
             <button
               type="button"
               className="topbar-pill-action"

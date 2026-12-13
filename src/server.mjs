@@ -554,13 +554,24 @@ function setCookies(res, values) {
   res.setHeader("Set-Cookie", values);
 }
 
-function csrfToken(res, cookieJar, session) {
-  if (cookieJar.mm_csrf && (!session || timingSafeHashEqual(hash(cookieJar.mm_csrf), session.csrf_hash))) return cookieJar.mm_csrf;
+const SESSION_TTL_SECONDS = 16 * 60 * 60;
+const SESSION_RENEW_THRESHOLD_MS = 12 * 60 * 60 * 1000;
+
+function csrfToken(res, cookieJar, session, renewedSession = false) {
+  if (cookieJar.mm_csrf && (!session || timingSafeHashEqual(hash(cookieJar.mm_csrf), session.csrf_hash))) {
+    if (renewedSession && session) {
+      setCookies(res, [
+        cookieHeader("mm_session", cookieJar.mm_session, SESSION_TTL_SECONDS, true),
+        cookieHeader("mm_csrf", cookieJar.mm_csrf, SESSION_TTL_SECONDS, false),
+      ]);
+    }
+    return cookieJar.mm_csrf;
+  }
   const value = randomBytes(32).toString("base64url");
   if (session) db.prepare("UPDATE sessions SET csrf_hash = ? WHERE token_hash = ?").run(hash(value), session.token_hash);
   setCookies(res, [
-    ...(session ? [cookieHeader("mm_session", cookieJar.mm_session, 8 * 60 * 60, true)] : []),
-    cookieHeader("mm_csrf", value, 8 * 60 * 60, false),
+    ...(session ? [cookieHeader("mm_session", cookieJar.mm_session, SESSION_TTL_SECONDS, true)] : []),
+    cookieHeader("mm_csrf", value, SESSION_TTL_SECONDS, false),
   ]);
   return value;
 }
@@ -572,10 +583,18 @@ function getSession(req, res) {
   if (!session || !session.active) {
     db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(jar.mm_session));
     const csrf = jar.mm_csrf || randomBytes(32).toString("base64url");
-    setCookies(res, [cookieHeader("mm_session", "", 0, true), cookieHeader("mm_csrf", csrf, 8 * 60 * 60, false)]);
+    setCookies(res, [cookieHeader("mm_session", "", 0, true), cookieHeader("mm_csrf", csrf, SESSION_TTL_SECONDS, false)]);
     return { user: null, csrf, jar: { ...jar, mm_csrf: csrf } };
   }
-  return { user: session, csrf: csrfToken(res, jar, session), jar };
+  let renewedSession = false;
+  const remainingMs = Date.parse(session.expires_at) - Date.now();
+  if (!Number.isFinite(remainingMs) || remainingMs < SESSION_RENEW_THRESHOLD_MS) {
+    const nextExpiry = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+    db.prepare("UPDATE sessions SET expires_at = ? WHERE token_hash = ?").run(nextExpiry, session.token_hash);
+    session.expires_at = nextExpiry;
+    renewedSession = true;
+  }
+  return { user: session, csrf: csrfToken(res, jar, session, renewedSession), jar };
 }
 
 function requireUser(context) {
@@ -1062,11 +1081,11 @@ function makeSession(res, userId) {
     hash(rawSession),
     hash(csrf),
     userId,
-    new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
+    new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString(),
   );
   setCookies(res, [
-    cookieHeader("mm_session", rawSession, 8 * 60 * 60, true),
-    cookieHeader("mm_csrf", csrf, 8 * 60 * 60, false),
+    cookieHeader("mm_session", rawSession, SESSION_TTL_SECONDS, true),
+    cookieHeader("mm_csrf", csrf, SESSION_TTL_SECONDS, false),
   ]);
   return { rawSession, csrf };
 }

@@ -585,10 +585,17 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         void reload();
       }
     };
+    const onWindowRestore = () => {
+      void reload();
+    };
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onWindowRestore);
+    window.addEventListener("pageshow", onWindowRestore);
     return () => {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onWindowRestore);
+      window.removeEventListener("pageshow", onWindowRestore);
     };
   }, [reload]);
 
@@ -1051,16 +1058,17 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </>
           )}
         </div>
-        {todayAttendance?.checkIn && !isCompleted && data?.attendanceAutomation && (
+        {todayAttendance?.checkIn && !isCompleted && (
           <div className="notice notice-info compact-notice" role="status" style={{ marginTop: 12, marginBottom: 12 }}>
             <Clock3 size={17} aria-hidden="true" />
             <span>
-              <strong>{currentWorkedMins !== null && currentWorkedMins >= 480
-                ? "Eight active work hours completed"
-                : `Active work: ${durationLabel(currentWorkedMins)} / 8h target`}</strong>
+              <strong>
+                {currentWorkedMins !== null && currentWorkedMins >= 480
+                  ? "Eight active work hours completed"
+                  : `Active work: ${durationLabel(currentWorkedMins)} / 8h target`}
+              </strong>
               <small style={{ display: "block" }}>
-                A reminder is sent after 9 elapsed hours. An open session automatically closes after 10 elapsed hours,
-                including breaks.
+                Your check-in stays active continuously even if the browser closes, until office hours complete (9h reminder, 10h cutoff) or you check out manually.
               </small>
             </span>
           </div>
