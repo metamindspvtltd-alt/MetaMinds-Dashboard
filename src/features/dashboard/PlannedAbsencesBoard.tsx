@@ -7,10 +7,10 @@ import {
   HeartPulse,
   LogOut,
   Palmtree,
-  SlidersHorizontal,
 } from "lucide-react";
 import type { Dashboard, Leave, Section } from "../../types";
 import { api, formatDate, shortEmployeeId } from "../../services/api";
+import { CustomSelect } from "../../components/ui/CustomSelect";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 import { classifyIndianCalendarDay } from "../../utils/indianCalendar";
 
@@ -20,6 +20,7 @@ export interface PlannedAbsencesBoardProps {
   people: ActivePerson[];
   today: string;
   onNavigate: (section: Section) => void;
+  onEmployeeClick?: (employeeId: number) => void;
 }
 
 type HolidayRow = {
@@ -79,7 +80,7 @@ function leaveTone(leave: Leave): { cls: string; kind: "sick" | "vacation" | "pa
   return { cls: "pa-bar-purple", kind: "paid" };
 }
 
-export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsencesBoardProps) {
+export function PlannedAbsencesBoard({ people, today, onNavigate, onEmployeeClick }: PlannedAbsencesBoardProps) {
   const [leaves, setLeaves] = useState<Leave[]>([]);
   const [holidays, setHolidays] = useState<HolidayRow[]>([]);
   const [statusFilter, setStatusFilter] = useState<"all" | "approved" | "pending">("all");
@@ -170,18 +171,18 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
               <ChevronRight size={14} />
             </button>
           </div>
-          <label className="pa-pill-control">
-            <SlidersHorizontal size={14} />
-            <select
-              aria-label="Filter planned absences"
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value as "all" | "approved" | "pending")}
-            >
-              <option value="all">Filter</option>
-              <option value="approved">Approved</option>
-              <option value="pending">Pending</option>
-            </select>
-          </label>
+          <CustomSelect
+            className="att-status-select pa-status-select"
+            searchable={false}
+            ariaLabel="Filter planned absences"
+            value={statusFilter}
+            onChange={(next) => setStatusFilter(next as "all" | "approved" | "pending")}
+            options={[
+              { value: "all", label: "Filter" },
+              { value: "approved", label: "Approved" },
+              { value: "pending", label: "Pending" },
+            ]}
+          />
           <button type="button" className="pa-pill-btn" onClick={() => onNavigate("leave")}>
             <ArrowUpRight size={14} /> View all
           </button>
@@ -229,19 +230,41 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
             const gridRow = rowIdx + 2;
             return (
               <Fragment key={person.id}>
-                <div className="pa-emp-card" style={{ gridColumn: 1, gridRow }}>
-                  <UserAvatar
-                    user={{ name: person.name, photoUrl: person.photoUrl }}
-                    className="pa-emp-avatar"
-                  />
-                  <div className="pa-emp-copy">
-                    <strong className="emp-name-with-id">
-                      <span>{person.name}</span>
-                      {person.employeeId && <span className="emp-short-id">{shortEmployeeId(person.employeeId)}</span>}
-                    </strong>
-                    <small>{formatRoleSubtitle(person)}</small>
+                {onEmployeeClick ? (
+                  <button
+                    type="button"
+                    className="pa-emp-card is-clickable"
+                    style={{ gridColumn: 1, gridRow, textAlign: "left" }}
+                    onClick={() => onEmployeeClick(person.id)}
+                    aria-label={`Open attendance details for ${person.name}`}
+                  >
+                    <UserAvatar
+                      user={{ name: person.name, photoUrl: person.photoUrl }}
+                      className="pa-emp-avatar"
+                    />
+                    <div className="pa-emp-copy">
+                      <strong className="emp-name-with-id">
+                        <span>{person.name}</span>
+                        {person.employeeId && <span className="emp-short-id">{shortEmployeeId(person.employeeId)}</span>}
+                      </strong>
+                      <small>{formatRoleSubtitle(person)}</small>
+                    </div>
+                  </button>
+                ) : (
+                  <div className="pa-emp-card" style={{ gridColumn: 1, gridRow }}>
+                    <UserAvatar
+                      user={{ name: person.name, photoUrl: person.photoUrl }}
+                      className="pa-emp-avatar"
+                    />
+                    <div className="pa-emp-copy">
+                      <strong className="emp-name-with-id">
+                        <span>{person.name}</span>
+                        {person.employeeId && <span className="emp-short-id">{shortEmployeeId(person.employeeId)}</span>}
+                      </strong>
+                      <small>{formatRoleSubtitle(person)}</small>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {days.map((day, dayIdx) => (
                   <div

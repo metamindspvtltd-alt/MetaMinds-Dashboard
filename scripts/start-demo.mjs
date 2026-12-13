@@ -1,3 +1,4 @@
+import "../src/load-env.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import process from "node:process";

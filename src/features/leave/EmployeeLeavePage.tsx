@@ -189,114 +189,120 @@ export function EmployeeLeavePage({ user, notify }: {
       <header className="hub-page-header">
         <div className="hub-heading-icon"><CalendarDays size={26} aria-hidden="true"/></div>
         <div><p className="hub-eyebrow">TIME OFF</p><h1>Leave &amp; Calendar</h1>
-          <p>Explore company holidays, request leave, and follow your approval status, {user.name}.</p></div>
+          <p>Submit time-off requests quickly and view upcoming company holidays, {user.name}.</p></div>
       </header>
-      <div className="hub-calendar-layout">
-        <section className="hub-card hub-calendar-card">
-          <div className="hub-calendar-header">
-            <div className="hub-card-title"><CalendarDays size={19}/><div><h2>Company holiday calendar</h2>
-              <p>Government holidays approved for the company, plus your personal requests.</p>
-              {today && <p className="calendar-today-caption" role="status">
-                Today: <strong>{new Intl.DateTimeFormat("en-IN", {
-                  day: "numeric", month: "long", year: "numeric", weekday: "long", timeZone: "UTC",
-                }).format(new Date(`${today}T12:00:00.000Z`))}</strong> · {companyTimezone}
-              </p>}</div></div>
-            <div className="hub-month-nav">
-              <button type="button" aria-label="Previous month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}><ChevronLeft size={18}/></button>
-              <strong>{new Intl.DateTimeFormat("en-IN",{month:"long",year:"numeric"}).format(month)}</strong>
-              <button type="button" className="calendar-today-nav" onClick={()=>{
-                if (today) { const [y,m]=today.split("-").map(Number); setMonth(new Date(y,m-1,1)); setSelectedDate(today); }
-              }} aria-label="Jump to today's date">Today</button>
-              <button type="button" aria-label="Next month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}><ChevronRight size={18}/></button>
-            </div>
-          </div>
-          <div className="hub-calendar-grid" role="group" aria-label="Monthly leave and holiday calendar">
-            {["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(day=><div key={day} className="hub-calendar-weekday">{day}</div>)}
-            {days.map(day=>{
-              const holiday=holidayMap.get(day.key);
-              const dayObservances=observanceMap.get(day.key)||[];
-              const personal=leaveDays.get(day.key);
-              const isToday=day.key===today;
-              const hasApproved=personal?.some(row=>row.status==="approved");
-              const isWeeklyOff=day.weekDay===0||(day.weekDay===6&&day.date>=8&&day.date<=14);
-              return <button key={day.key} type="button" title={[day.key,isToday?"Today":"",holiday?.name,dayObservances.map(r=>r.name).join(", "),personal?.map(r=>`${r.reason}: ${r.status}`).join(", "),isWeeklyOff?"Weekly off":""].filter(Boolean).join(" · ")}
-                aria-label={`${day.key}${isToday?", today":""}${holiday?", company holiday: "+holiday.name:""}${dayObservances.length?", observance: "+dayObservances.map(r=>r.name).join(", "):""}${personal?.length?", personal leave "+personal.map(r=>r.status).join(", "):""}`}
-                aria-current={isToday ? "date" : undefined}
-                aria-pressed={selectedDate===day.key}
-                onClick={()=>setSelectedDate(day.key)}
-                className={["hub-calendar-day",!day.inMonth?"out-month":"",holiday?"holiday-day":"",holiday?.kind==="ceo"?"ceo-closure-day":"",!holiday&&dayObservances.length?"observance-day":"",personal?.length?(hasApproved?"personal-approved":"personal-pending"):"",isWeeklyOff?"weekly-off":"",isToday?"calendar-is-today":"",selectedDate===day.key?"selected-day":""].filter(Boolean).join(" ")}>
-                <span className="calendar-date-number">{day.date}</span>
-                {holiday&&<span className="holiday-glyph" aria-hidden="true">{holiday.kind==="ceo"?"🏢":holidaySymbol(holiday.name)}</span>}
-                {!holiday&&dayObservances.length>0&&<span className="holiday-glyph observance-glyph" aria-hidden="true">{dayObservances[0].icon}</span>}
-                {personal?.length&&<span className="personal-glyph" aria-hidden="true">{hasApproved?"●":"◌"}</span>}
-                {isToday&&<span className="today-tag" aria-hidden="true">Today</span>}
-              </button>;
-            })}
-          </div>
-          <div className="hub-calendar-legend">
-            <span><span className="legend-symbol govt">🪔</span> Verified government holiday</span>
-            <span><span className="legend-symbol ceo">🏢</span> CEO-declared day off</span>
-            <span><span className="legend-symbol observance">🌸</span> Festival observance (working day)</span>
-            <span><span className="legend-symbol today">●</span> Today</span>
-            <span><span className="legend-symbol personal">●</span> Approved personal leave</span>
-            <span><span className="legend-symbol pending">◌</span> Pending personal leave</span>
-            <span><span className="legend-symbol weekly">·</span> Weekly off</span>
-          </div>
-          {chosen&&<div className="hub-selected-date" role="status">
-            <strong>{formatDate(selectedDate!)}</strong>
-            {chosen.holiday&&<span>Company holiday: {chosen.holiday.name}{chosen.holiday.kind==="ceo"?" (declared by CEO)":""}</span>}
-            {chosen.observances.map(item=><span key={item.name}>Festival observance: {item.icon} {item.name} (not a company day off)</span>)}
-            {chosen.leaves.map(row=><span key={row.id}>Your leave: {row.reason} — {row.status}</span>)}
-            {!chosen.holiday&&!chosen.leaves.length&&!chosen.observances.length&&<span>No leave or company holiday recorded.</span>}
-          </div>}
-        </section>
-        <aside className="hub-policy-card">
-          <div className="hub-card-title"><ShieldCheck size={20}/><div><h2>Company leave policy</h2><p>Clear and simple rules</p></div></div>
-          <p><CircleCheck size={16}/> Government holidays listed by the company are non-working days.</p>
-          <p><Umbrella size={16}/> One eligible exemption day per calendar year.</p>
-          <p><Clock3 size={16}/> Further leave requests require CEO approval.</p>
-          <div className="hub-quota"><strong>{quota?.remaining??"—"} of 1</strong><span>Exemption day available in {quota?.year??new Date().getFullYear()}</span></div>
-          <small>Festival dates can change by official notice. The CEO updates the company calendar after verifying revised announcements. Company timezone: {companyTimezone}.</small>
-        </aside>
-      </div>
       {error&&<p className="form-error-banner" role="alert">{error}</p>}
-      <div className="hub-leave-bottom">
-        <section className="hub-card">
-          <div className="hub-card-title"><Send size={19}/><div><h2>Request time off</h2><p>Tell us why and select the dates you need.</p></div></div>
-          <form onSubmit={submit} className="hub-leave-form">
-            <label>Reason for leave
-              <select required value={form.reasonCategory} onChange={event=>setForm({...form,reasonCategory:event.target.value})}>
-                <option value="">Select a reason</option>
-                {reasons.map(r=><option key={r.id} value={r.id}>{r.label}</option>)}
-              </select>
-            </label>
-            {(form.reasonCategory==="other"||Boolean(form.reasonCategory))&&
-              <label>{form.reasonCategory==="other"?"Please mention your reason (required)":"Additional details (optional)"}
-                <textarea rows={3} required={form.reasonCategory==="other"} minLength={form.reasonCategory==="other"?3:undefined}
-                  maxLength={1000} placeholder="Give context for your request" value={form.details}
-                  onChange={event=>setForm({...form,details:event.target.value})}/>
-              </label>}
-            <div className="hub-date-range">
-              <label>From date<CustomDatePicker required value={form.startDate} onChange={value=>setForm({...form,startDate:value})} placeholder="Start date"/></label>
-              <label>To date<CustomDatePicker required value={form.endDate} minDate={form.startDate||undefined} onChange={value=>setForm({...form,endDate:value})} placeholder="End date"/></label>
+      <div className="hub-leave-workspace">
+        <div className="hub-leave-main">
+          <section className="hub-card hub-request-priority-card">
+            <div className="hub-card-title"><Send size={20}/><div><h2>Request time off</h2><p>Tell us why and select the dates you need.</p></div></div>
+            <form onSubmit={submit} className="hub-leave-form">
+              <label>Reason for leave
+                <select required value={form.reasonCategory} onChange={event=>setForm({...form,reasonCategory:event.target.value})}>
+                  <option value="">Select a reason</option>
+                  {reasons.map(r=><option key={r.id} value={r.id}>{r.label}</option>)}
+                </select>
+              </label>
+              {(form.reasonCategory==="other"||Boolean(form.reasonCategory))&&
+                <label>{form.reasonCategory==="other"?"Please mention your reason (required)":"Additional details (optional)"}
+                  <textarea rows={3} required={form.reasonCategory==="other"} minLength={form.reasonCategory==="other"?3:undefined}
+                    maxLength={1000} placeholder="Give context for your request" value={form.details}
+                    onChange={event=>setForm({...form,details:event.target.value})}/>
+                </label>}
+              <div className="hub-date-range">
+                <label>From date<CustomDatePicker required value={form.startDate} onChange={value=>setForm({...form,startDate:value})} placeholder="Start date"/></label>
+                <label>To date<CustomDatePicker required value={form.endDate} minDate={form.startDate||undefined} onChange={value=>setForm({...form,endDate:value})} placeholder="End date"/></label>
+              </div>
+              {requestWorkingDays>0&&<p className="hub-workdays-preview">{requestWorkingDays} scheduled working day(s) requested. {requestWorkingDays===1&&quota?.remaining?"Eligible for your annual exemption.":"Requires CEO approval."}</p>}
+              <div className="hub-save-actions">
+                <Button variant="secondary" type="button" onClick={()=>setForm({reasonCategory:"",details:"",startDate:"",endDate:""})}>Clear</Button>
+                <Button type="submit" disabled={submitting||requestWorkingDays===0}><Send size={15}/> {submitting?"Submitting…":"Submit Request"}</Button>
+              </div>
+            </form>
+          </section>
+
+          <section className="hub-card">
+            <div className="hub-card-title"><ShieldCheck size={19}/><div><h2>My leave requests</h2><p>Track exemption days and CEO decisions.</p></div></div>
+            {rows.length? <div className="hub-request-list">
+              {rows.map(row=><div key={row.id} className="hub-request-row">
+                <div><strong>{row.reason}</strong><small>{formatDate(row.startDate)} – {formatDate(row.endDate)}</small></div>
+                <span className={`hub-request-status ${row.status}`}>{row.exemptionDay?"Exemption · ":""}{row.status}</span>
+              </div>)}
+            </div>:<div className="hub-empty-state"><CalendarDays size={40}/><h3>No leave requests yet</h3>
+              <p>Your personal leaves and CEO decisions will appear here when you apply.</p></div>}
+          </section>
+        </div>
+
+        <div className="hub-leave-side">
+          <section className="hub-card hub-calendar-card is-compact">
+            <div className="hub-calendar-header">
+              <div className="hub-card-title"><CalendarDays size={18}/><div><h2>Company holiday calendar</h2>
+                <p>Holidays, weekly offs &amp; your leave dates</p>
+                {today && <p className="calendar-today-caption" role="status">
+                  Today: <strong>{new Intl.DateTimeFormat("en-IN", {
+                    day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+                  }).format(new Date(`${today}T12:00:00.000Z`))}</strong> · {companyTimezone}
+                </p>}</div></div>
+              <div className="hub-month-nav">
+                <button type="button" aria-label="Previous month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}><ChevronLeft size={16}/></button>
+                <strong>{new Intl.DateTimeFormat("en-IN",{month:"long",year:"numeric"}).format(month)}</strong>
+                <button type="button" className="calendar-today-nav" onClick={()=>{
+                  if (today) { const [y,m]=today.split("-").map(Number); setMonth(new Date(y,m-1,1)); setSelectedDate(today); }
+                }} aria-label="Jump to today's date">Today</button>
+                <button type="button" aria-label="Next month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}><ChevronRight size={16}/></button>
+              </div>
             </div>
-            {requestWorkingDays>0&&<p className="hub-workdays-preview">{requestWorkingDays} scheduled working day(s) requested. {requestWorkingDays===1&&quota?.remaining?"Eligible for your annual exemption.":"Requires CEO approval."}</p>}
-            <div className="hub-save-actions">
-              <Button variant="secondary" type="button" onClick={()=>setForm({reasonCategory:"",details:"",startDate:"",endDate:""})}>Clear</Button>
-              <Button type="submit" disabled={submitting||requestWorkingDays===0}><Send size={15}/> {submitting?"Submitting…":"Submit Request"}</Button>
+            <div className="hub-calendar-grid" role="group" aria-label="Monthly leave and holiday calendar">
+              {["S","M","T","W","T","F","S"].map((day, idx)=><div key={`${day}-${idx}`} className="hub-calendar-weekday">{day}</div>)}
+              {days.map(day=>{
+                const holiday=holidayMap.get(day.key);
+                const dayObservances=observanceMap.get(day.key)||[];
+                const personal=leaveDays.get(day.key);
+                const isToday=day.key===today;
+                const hasApproved=personal?.some(row=>row.status==="approved");
+                const isWeeklyOff=day.weekDay===0||(day.weekDay===6&&day.date>=8&&day.date<=14);
+                return <button key={day.key} type="button" title={[day.key,isToday?"Today":"",holiday?.name,dayObservances.map(r=>r.name).join(", "),personal?.map(r=>`${r.reason}: ${r.status}`).join(", "),isWeeklyOff?"Weekly off":""].filter(Boolean).join(" · ")}
+                  aria-label={`${day.key}${isToday?", today":""}${holiday?", company holiday: "+holiday.name:""}${dayObservances.length?", observance: "+dayObservances.map(r=>r.name).join(", "):""}${personal?.length?", personal leave "+personal.map(r=>r.status).join(", "):""}`}
+                  aria-current={isToday ? "date" : undefined}
+                  aria-pressed={selectedDate===day.key}
+                  onClick={()=>setSelectedDate(day.key)}
+                  className={["hub-calendar-day",!day.inMonth?"out-month":"",holiday?"holiday-day":"",holiday?.kind==="ceo"?"ceo-closure-day":"",!holiday&&dayObservances.length?"observance-day":"",personal?.length?(hasApproved?"personal-approved":"personal-pending"):"",isWeeklyOff?"weekly-off":"",isToday?"calendar-is-today":"",selectedDate===day.key?"selected-day":""].filter(Boolean).join(" ")}>
+                  <span className="calendar-date-number">{day.date}</span>
+                  {(holiday||dayObservances.length>0||personal?.length)&&(
+                    <span className="calendar-compact-dots" aria-hidden="true">
+                      {holiday&&<span className="cal-tiny-glyph">{holiday.kind==="ceo"?"🏢":holidaySymbol(holiday.name)}</span>}
+                      {!holiday&&dayObservances.length>0&&<span className="cal-tiny-glyph">{dayObservances[0].icon}</span>}
+                      {personal?.length&&<span className="personal-glyph">{hasApproved?"●":"◌"}</span>}
+                    </span>
+                  )}
+                </button>;
+              })}
             </div>
-          </form>
-        </section>
-        <section className="hub-card">
-          <div className="hub-card-title"><ShieldCheck size={19}/><div><h2>My leave requests</h2><p>Track exemption days and CEO decisions.</p></div></div>
-          {rows.length? <div className="hub-request-list">
-            {rows.map(row=><div key={row.id} className="hub-request-row">
-              <div><strong>{row.reason}</strong><small>{formatDate(row.startDate)} – {formatDate(row.endDate)}</small></div>
-              <span className={`hub-request-status ${row.status}`}>{row.exemptionDay?"Exemption · ":""}{row.status}</span>
-            </div>)}
-          </div>:<div className="hub-empty-state"><CalendarDays size={44}/><h3>No leave requests yet</h3>
-            <p>Your personal leaves and CEO decisions will appear here when you apply.</p></div>}
-        </section>
+            <div className="hub-calendar-legend">
+              <span><span className="legend-symbol today">●</span> Today</span>
+              <span><span className="legend-symbol govt">🪔</span> Holiday</span>
+              <span><span className="legend-symbol personal">●</span> Approved</span>
+              <span><span className="legend-symbol pending">◌</span> Pending</span>
+              <span><span className="legend-symbol weekly">·</span> Off</span>
+            </div>
+            {chosen&&<div className="hub-selected-date" role="status">
+              <strong>{formatDate(selectedDate!)}</strong>
+              {chosen.holiday&&<span>Company holiday: {chosen.holiday.name}{chosen.holiday.kind==="ceo"?" (declared by CEO)":""}</span>}
+              {chosen.observances.map(item=><span key={item.name}>Festival observance: {item.icon} {item.name}</span>)}
+              {chosen.leaves.map(row=><span key={row.id}>Your leave: {row.reason} — {row.status}</span>)}
+              {!chosen.holiday&&!chosen.leaves.length&&!chosen.observances.length&&<span>No leave or holiday recorded.</span>}
+            </div>}
+          </section>
+
+          <aside className="hub-policy-card is-compact">
+            <div className="hub-card-title"><ShieldCheck size={19}/><div><h2>Company leave policy</h2><p>Annual exemption rules</p></div></div>
+            <p><CircleCheck size={15}/> Government holidays are non-working days.</p>
+            <p><Umbrella size={15}/> 1 annual exemption day per calendar year.</p>
+            <p><Clock3 size={15}/> Additional leave requests go to CEO review.</p>
+            <div className="hub-quota"><strong>{quota?.remaining??"—"} of 1</strong><span>Exemption day left in {quota?.year??new Date().getFullYear()}</span></div>
+            <small>Company timezone: {companyTimezone}.</small>
+          </aside>
+        </div>
       </div>
     </div>
   );

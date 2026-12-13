@@ -81,6 +81,7 @@ export type DailyWorkReport = {
 export type AttendanceSessionStatus = "active" | "on_break" | "completed";
 export type AutoWorkReport = {
   attendanceRecordId: number;
+  employeeRowId?: number;
   workDate: string;
   checkIn: string;
   checkOut: string;
@@ -171,12 +172,14 @@ export type LateArrival = {
   workedMinutes?: number | null;
   lateMinutes: number;
   scheduledStart: string;
+  lateGraceMinutes?: number;
 };
 
 export type Dashboard = {
   role: string;
   today: string;
   scheduledStart?: string;
+  lateGraceMinutes?: number;
   settings: Record<string, string>;
   emailConfigured?: boolean;
   employees?: number;
@@ -213,6 +216,9 @@ export type Dashboard = {
   departmentDistribution?: Array<{ name: string; count: number }>;
   recentApplications?: Array<{ reference: string; name: string; employmentType: string; status: string; createdAt: string }>;
   attendance?: Attendance | Attendance[] | null;
+  personalAttendance?: Attendance | null;
+  personalAttendanceTrend?: Array<{ date: string; present: number; averageMinutes: number | null; status?: string; checkIn?: string; checkOut?: string | null; breakMinutes?: number }>;
+  personalAttendanceReport?: Array<{ date: string; present: number; expected: number; approvedLeave: number; reviewRequired: number; attendancePercent: number | null; status?: string; workedMinutes?: number | null; holidayName?: string | null; breakMinutes?: number }>;
   attendanceDayPolicy?: AttendanceDayPolicy;
   attendanceAutomation?: {
     standardWorkMinutes: number;

@@ -12,13 +12,13 @@ import {
   Mail,
   Search,
   ShieldCheck,
-  Sparkles,
   UserPlus,
   X,
   ZoomIn,
 } from "lucide-react";
 import type { Application, ApplicationDocumentType, NotifyFn } from "../../types";
 import { api, formatDate } from "../../services/api";
+import { sendEmailJsFromBrowser, type EmailJsBrowserRelay } from "../../services/emailjsRelay";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
@@ -60,9 +60,10 @@ function toPdfPreviewUrl(dataUrl: string): { previewUrl: string; isBlob: boolean
 
 export interface ApplicationsPageProps {
   notify: NotifyFn;
+  onOpenSettings?: () => void;
 }
 
-export function ApplicationsPage({ notify }: ApplicationsPageProps) {
+export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPageProps) {
   const [rows, setRows] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("pending");
@@ -80,7 +81,14 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
-  const [createdInvite, setCreatedInvite] = useState<{ invitationUrl: string; emailQueued: boolean; emailError?: string } | null>(null);
+  const [createdInvite, setCreatedInvite] = useState<{
+    invitationUrl: string;
+    emailQueued: boolean;
+    emailError?: string;
+    recipientEmail?: string;
+    recipientName?: string;
+    mailProvider?: string;
+  } | null>(null);
 
   const closeInspector = useCallback(() => {
     setInspectingDoc((current) => {
@@ -223,19 +231,45 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
     event.preventDefault();
     setInviteBusy(true);
     setCreatedInvite(null);
+    const targetName = inviteName.trim();
+    const targetEmail = inviteEmail.trim();
     try {
-      const result = await api<{ invitationUrl: string; emailQueued: boolean; emailError?: string }>("/api/application-invitations", {
+      const result = await api<{
+        invitationUrl: string;
+        emailQueued: boolean;
+        emailError?: string;
+        mailProvider?: string;
+        browserRelay?: EmailJsBrowserRelay;
+      }>("/api/application-invitations", {
         method: "POST",
-        body: JSON.stringify({ fullName: inviteName, email: inviteEmail }),
+        body: JSON.stringify({ fullName: targetName, email: targetEmail }),
       });
-      setCreatedInvite(result);
+      let sent = result.emailQueued;
+      let errMsg = result.emailError || "";
+      if (!sent && result.browserRelay) {
+        try {
+          await sendEmailJsFromBrowser(result.browserRelay);
+          sent = true;
+          errMsg = "";
+        } catch (relayErr) {
+          errMsg = relayErr instanceof Error ? relayErr.message : "EmailJS browser dispatch failed.";
+        }
+      }
+      setCreatedInvite({
+        invitationUrl: result.invitationUrl,
+        emailQueued: sent,
+        emailError: errMsg,
+        recipientEmail: targetEmail,
+        recipientName: targetName,
+        mailProvider: result.mailProvider,
+      });
       setInviteName("");
       setInviteEmail("");
       notify(
-        result.emailQueued
-          ? "Invitation created and email sent."
-          : result.emailError || "Invitation created. Copy and send the link to the candidate.",
-        result.emailQueued ? "success" : "error",
+        sent
+          ? `Candidate invitation created and emailed to ${targetEmail}.`
+          : errMsg || "Invitation link generated. Connect EmailJS or SMTP in Settings, or copy the link.",
+        sent ? "success" : "error",
       );
       await loadInvitations();
     } catch (error) {
@@ -266,18 +300,43 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   }
 
   async function resendInvitation(id: number) {
+    const existingRow = invitations.find((row) => row.id === id);
     try {
-      const result = await api<{ invitationUrl: string; emailQueued: boolean; emailError?: string }>(
-        `/api/application-invitations/${id}/resend`,
-        { method: "POST", body: JSON.stringify({}) },
-      );
-      setCreatedInvite(result);
+      const result = await api<{
+        invitationUrl: string;
+        emailQueued: boolean;
+        emailError?: string;
+        mailProvider?: string;
+        browserRelay?: EmailJsBrowserRelay;
+      }>(`/api/application-invitations/${id}/resend`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      let sent = result.emailQueued;
+      let errMsg = result.emailError || "";
+      if (!sent && result.browserRelay) {
+        try {
+          await sendEmailJsFromBrowser(result.browserRelay);
+          sent = true;
+          errMsg = "";
+        } catch (relayErr) {
+          errMsg = relayErr instanceof Error ? relayErr.message : "EmailJS browser dispatch failed.";
+        }
+      }
+      setCreatedInvite({
+        invitationUrl: result.invitationUrl,
+        emailQueued: sent,
+        emailError: errMsg,
+        recipientEmail: existingRow?.email,
+        recipientName: existingRow?.fullName,
+        mailProvider: result.mailProvider,
+      });
       setInviteOpen(true);
       notify(
-        result.emailQueued
-          ? "Invitation link refreshed and email sent."
-          : result.emailError || "Invitation refreshed, but SMTP delivery failed. Copy the link instead.",
-        result.emailQueued ? "success" : "error",
+        sent
+          ? `Invitation link refreshed and emailed to ${existingRow?.email || "the candidate"}.`
+          : errMsg || "Invitation refreshed. Configure EmailJS / SMTP in Settings or copy the link.",
+        sent ? "success" : "error",
       );
       await loadInvitations();
     } catch (error) {
@@ -361,19 +420,49 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
             <div><h2>Invite an interviewed candidate</h2><p>The private link expires in 7 days and can be used once.</p></div>
             <span className="count-chip">{activeInviteCount} active</span>
           </div>
-          <form className="form-grid" onSubmit={(event) => void submitInvitation(event)}>
-            <label><span>Candidate name</span><input required minLength={2} maxLength={120} value={inviteName} onChange={(event) => setInviteName(event.target.value)} placeholder="Candidate's legal name" /></label>
-            <label><span>Candidate email</span><input required type="email" maxLength={254} value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="candidate@example.com" /></label>
-            <div className="full-width form-actions">
-              <Button type="submit" disabled={inviteBusy}>{inviteBusy ? "Creating invitation…" : "Create invitation"}</Button>
+          <form className="apps-invite-form" onSubmit={(event) => void submitInvitation(event)}>
+            <label>
+              <span>Candidate name</span>
+              <input required minLength={2} maxLength={120} value={inviteName} onChange={(event) => setInviteName(event.target.value)} placeholder="Candidate's legal name" />
+            </label>
+            <label>
+              <span>Candidate email</span>
+              <input required type="email" maxLength={254} value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="candidate@example.com" />
+            </label>
+            <div className="apps-invite-submit">
+              <Button type="submit" disabled={inviteBusy}>{inviteBusy ? "Creating…" : "Create invitation"}</Button>
             </div>
           </form>
           {createdInvite && (
-            <div className={`notice invite-link-result ${createdInvite.emailQueued ? "notice-success" : createdInvite.emailError ? "notice-error" : "notice-warning"}`}>
-              {createdInvite.emailQueued ? <ShieldCheck size={17} /> : <X size={17} />}
-              <div><strong>{createdInvite.emailQueued ? "Email sent." : createdInvite.emailError || "Email is not configured; send this link yourself."}</strong>
+            <div className={`notice invite-link-result ${createdInvite.emailQueued ? "notice-success" : "notice-warning"}`}>
+              {createdInvite.emailQueued ? <ShieldCheck size={17} /> : <Mail size={17} />}
+              <div className="invite-link-result-body">
+                <strong>
+                  {createdInvite.emailQueued
+                    ? `Official onboarding invitation sent to ${createdInvite.recipientEmail || "the candidate"}.`
+                    : createdInvite.emailError?.includes("SMTP setup incomplete")
+                      ? "No automated mail sender connected yet — connect EmailJS or Official Company SMTP in Settings to auto-send."
+                      : createdInvite.emailError || "Automated email could not be delivered; share the private link directly below."}
+                </strong>
                 <input aria-label="Candidate invitation link" readOnly value={createdInvite.invitationUrl} />
-                <Button type="button" variant="secondary" onClick={() => void copyCandidateInvite()}><Copy size={15} /> Copy invitation link</Button>
+                <div className="invite-result-actions">
+                  <Button type="button" variant="secondary" onClick={() => void copyCandidateInvite()}>
+                    <Copy size={15} /> Copy invitation link
+                  </Button>
+                  {!createdInvite.emailQueued && createdInvite.recipientEmail && (
+                    <a
+                      className="button button-quiet"
+                      href={`mailto:${encodeURIComponent(createdInvite.recipientEmail)}?subject=${encodeURIComponent("MetaMinds Employee Onboarding Invitation")}&body=${encodeURIComponent(`Hello ${createdInvite.recipientName || "Candidate"},\n\nComplete your MetaMinds onboarding using this one-time private link (valid 7 days):\n${createdInvite.invitationUrl}\n`)}`}
+                    >
+                      <Mail size={15} /> Send via Mail App
+                    </a>
+                  )}
+                  {!createdInvite.emailQueued && onOpenSettings && (
+                    <Button type="button" onClick={onOpenSettings}>
+                      Configure EmailJS / SMTP <ArrowUpRight size={15} />
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -476,7 +565,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                   <th>Applicant</th>
                   <th>Applying for</th>
                   <th>Requested role</th>
-                  <th>Discussed salary</th>
+                  {/* <th>Discussed salary</th> */}
                   <th>Phone number</th>
                   <th>Joining date</th>
                   <th>Submitted</th>
@@ -486,9 +575,20 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
               </thead>
               <tbody>
                 {filteredRows.map((row) => (
-                  <tr key={row.id}>
+                  <tr
+                    key={row.id}
+                    className="table-row-interactive"
+                    onClick={() => setSelected(row)}
+                  >
                     <td>
-                      <button className="table-person" onClick={() => setSelected(row)}>
+                      <button
+                        type="button"
+                        className="table-person"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelected(row);
+                        }}
+                      >
                         <UserAvatar user={{ name: row.name, photoUrl: row.photoUrl }} className="tiny-avatar" />
                         <span>
                           <strong>{row.name}</strong>
@@ -505,6 +605,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                       <strong>{row.position}</strong>
                       <small className="table-sub">{row.department || "General Department"}</small>
                     </td>
+                    {/* Discussed salary column temporarily commented out while payroll settings are paused.
                     <td>
                       <span className="salary-pill-chip">
                         {row.discussedSalary
@@ -514,6 +615,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                           : "—"}
                       </span>
                     </td>
+                    */}
                     <td>{row.phone || "—"}</td>
                     <td>{formatDate(row.proposedJoiningDate)}</td>
                     <td>{formatDate(row.createdAt)}</td>
@@ -618,6 +720,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
               </div>
             </div>
 
+            {/* Agreed compensation preview temporarily commented out while payroll settings are paused.
             <div className="salary-overview-box modal-detail-wide">
               <div className="salary-overview-head">
                 <Sparkles size={18} className="text-primary" />
@@ -630,6 +733,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                 </div>
               </div>
             </div>
+            */}
 
             <div className="kyc-section modal-detail-wide">
               <div className="kyc-section-header">

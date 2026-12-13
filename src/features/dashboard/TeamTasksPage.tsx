@@ -18,8 +18,10 @@ import {
 } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
 import { api, formatDate, shortEmployeeId } from "../../services/api";
+import { playNotificationSound } from "../../services/sound";
 import { Button } from "../../components/ui/Button";
 import { CustomDatePicker } from "../../components/ui/CustomDatePicker";
+import { CustomSelect } from "../../components/ui/CustomSelect";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -112,6 +114,8 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
 
   const [expandedTaskId, setExpandedTaskId] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | TeamTask["status"]>("all");
+  const [priorityFilter, setPriorityFilter] = useState<"all" | TeamTask["priority"]>("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
   const [taskSearch, setTaskSearch] = useState("");
   const [submissionsByTask, setSubmissionsByTask] = useState<Record<number, TaskSubmission[]>>({});
   const [stagedFiles, setStagedFiles] = useState<Record<number, StagedDeliverable[]>>({});
@@ -256,6 +260,8 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
       setTitle("");
       setDescription("");
       notify("Task assigned. The team member has been notified.");
+      playNotificationSound();
+      window.dispatchEvent(new Event("metaminds:refresh-notifications"));
       await load();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Task could not be assigned.", "error");
@@ -283,14 +289,47 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const overdueCount = tasks.filter((task) => task.status !== "completed" && task.dueDate < today).length;
   const isIntern = user.employmentType === "intern";
 
+  const priorityWeight: Record<TeamTask["priority"], number> = {
+    urgent: 0,
+    high: 1,
+    normal: 2,
+    low: 3,
+  };
+  const statusWeight: Record<TeamTask["status"], number> = {
+    blocked: 0,
+    in_progress: 1,
+    assigned: 2,
+    completed: 3,
+  };
+
   const normalizedTaskQuery = taskSearch.trim().toLowerCase();
-  const visibleTasks = tasks.filter((task) => {
-    if (statusFilter !== "all" && task.status !== statusFilter) return false;
-    if (!normalizedTaskQuery) return true;
-    return `${task.title} ${task.description} ${task.assigneeName} ${task.assigneeCode} ${task.teamName}`
-      .toLowerCase()
-      .includes(normalizedTaskQuery);
-  });
+  const visibleTasks = tasks
+    .filter((task) => {
+      if (statusFilter !== "all" && task.status !== statusFilter) return false;
+      if (priorityFilter !== "all" && task.priority !== priorityFilter) return false;
+      if (canAssign && assigneeFilter !== "all" && String(task.assigneeId) !== assigneeFilter) return false;
+      if (!normalizedTaskQuery) return true;
+      return `${task.title} ${task.description} ${task.assigneeName} ${task.assigneeCode} ${task.teamName}`
+        .toLowerCase()
+        .includes(normalizedTaskQuery);
+    })
+    .slice()
+    .sort((left, right) => {
+      const leftCompleted = left.status === "completed" ? 1 : 0;
+      const rightCompleted = right.status === "completed" ? 1 : 0;
+      if (leftCompleted !== rightCompleted) return leftCompleted - rightCompleted;
+
+      const prioDiff = priorityWeight[left.priority] - priorityWeight[right.priority];
+      if (prioDiff !== 0) return prioDiff;
+
+      const statusDiff = statusWeight[left.status] - statusWeight[right.status];
+      if (statusDiff !== 0) return statusDiff;
+
+      const dueDiff = left.dueDate.localeCompare(right.dueDate);
+      if (dueDiff !== 0) return dueDiff;
+
+      return right.id - left.id;
+    });
 
   if (loading) {
     return (
@@ -386,11 +425,17 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   />
                 </label>
 
-                <label>
-                  <span>Assign to</span>
-                  <select required value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
-                    <option value="">{isManagement ? "Choose a staff member" : "Choose a team member"}</option>
-                    {members.map((member) => {
+                <div className="tw-field-group">
+                  <span className="tw-field-label">Assign to</span>
+                  <CustomSelect
+                    ariaLabel="Assign task to staff member"
+                    required
+                    searchable
+                    searchPlaceholder="Search staff member..."
+                    value={assigneeId}
+                    onChange={setAssigneeId}
+                    placeholder={isManagement ? "Choose a staff member" : "Choose a team member"}
+                    options={members.map((member) => {
                       const roleTag =
                         member.employmentType === "intern"
                           ? "Intern"
@@ -399,15 +444,15 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                           : member.role === "hr"
                           ? "HR"
                           : "Employee";
-                      return (
-                        <option key={member.id} value={member.id}>
-                          {member.name} — {roleTag}
-                          {member.position ? ` (${member.position})` : ""}
-                        </option>
-                      );
+                      return {
+                        value: String(member.id),
+                        label: member.name,
+                        hint: member.position || undefined,
+                        badge: roleTag,
+                      };
                     })}
-                  </select>
-                </label>
+                  />
+                </div>
 
                 <div className="tw-form-row-two">
                   <div className="tw-field-group">
@@ -476,39 +521,84 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
           </div>
 
           <div className="tw-board-toolbar">
-            <div className="tw-status-tabs" role="tablist" aria-label="Filter tasks by status">
-              {(
-                [
-                  { id: "all", label: "All", count: tasks.length },
-                  { id: "assigned", label: "Assigned", count: tasks.filter((t) => t.status === "assigned").length },
-                  { id: "in_progress", label: "In progress", count: inProgressCount },
-                  { id: "blocked", label: "Blocked", count: blockedCount },
-                  { id: "completed", label: "Completed", count: tasks.filter((t) => t.status === "completed").length },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={statusFilter === tab.id}
-                  className={`tw-status-tab ${statusFilter === tab.id ? "is-active" : ""}`}
-                  onClick={() => setStatusFilter(tab.id)}
-                >
-                  {tab.label}
-                  <span>{tab.count}</span>
-                </button>
-              ))}
+            <div className="tw-toolbar-top">
+              <div className="tw-status-tabs" role="tablist" aria-label="Filter tasks by status">
+                {(
+                  [
+                    { id: "all", label: "All", count: tasks.length },
+                    { id: "assigned", label: "Assigned", count: tasks.filter((t) => t.status === "assigned").length },
+                    { id: "in_progress", label: "In progress", count: inProgressCount },
+                    { id: "blocked", label: "Blocked", count: blockedCount },
+                    { id: "completed", label: "Completed", count: tasks.filter((t) => t.status === "completed").length },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === tab.id}
+                    className={`tw-status-tab ${statusFilter === tab.id ? "is-active" : ""}`}
+                    onClick={() => setStatusFilter(tab.id)}
+                  >
+                    {tab.label}
+                    <span>{tab.count}</span>
+                  </button>
+                ))}
+              </div>
+              <label className="tw-task-search">
+                <Search size={14} />
+                <input
+                  type="search"
+                  value={taskSearch}
+                  onChange={(e) => setTaskSearch(e.target.value)}
+                  placeholder="Search title or owner..."
+                  aria-label="Search tasks"
+                />
+              </label>
             </div>
-            <label className="tw-task-search">
-              <Search size={14} />
-              <input
-                type="search"
-                value={taskSearch}
-                onChange={(e) => setTaskSearch(e.target.value)}
-                placeholder="Search title or owner..."
-                aria-label="Search tasks"
-              />
-            </label>
+
+            <div className="tw-toolbar-filters">
+              <div className="tw-priority-filter">
+                <CustomSelect
+                  id="tw-priority-filter"
+                  ariaLabel="Filter tasks by priority"
+                  searchable={false}
+                  value={priorityFilter}
+                  onChange={(next) => setPriorityFilter((next || "all") as "all" | TeamTask["priority"])}
+                  placeholder="All priorities"
+                  options={[
+                    { value: "all", label: "All priorities", badge: String(tasks.length) },
+                    ...(["urgent", "high", "normal", "low"] as const).map((level) => ({
+                      value: level,
+                      label: `${level.charAt(0).toUpperCase() + level.slice(1)} priority`,
+                      badge: String(tasks.filter((t) => t.priority === level).length),
+                      icon: <span className={`tw-prio-dot is-${level}`} aria-hidden="true" />,
+                    })),
+                  ]}
+                />
+              </div>
+
+              {canAssign && members.length > 0 && (
+                <div className="tw-member-filter">
+                  <CustomSelect
+                    id="tw-member-filter"
+                    ariaLabel="Filter tasks by team member"
+                    searchable
+                    searchPlaceholder="Find member..."
+                    value={assigneeFilter}
+                    onChange={setAssigneeFilter}
+                    options={[
+                      { value: "all", label: isManagement ? "All staff members" : "All team members" },
+                      ...members.map((member) => ({
+                        value: String(member.id),
+                        label: member.name,
+                        hint: member.position || undefined,
+                      })),
+                    ]}
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           {visibleTasks.length ? (
@@ -519,74 +609,87 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
               const taskSubmissions = submissionsByTask[task.id] ?? [];
               const taskStaged = stagedFiles[task.id] ?? [];
               const shortCode = shortEmployeeId(task.assigneeCode);
+              const isOverdue = task.status !== "completed" && task.dueDate < today;
 
               return (
-                <article className={`team-task-card task-${task.status}`} key={task.id}>
+                <article className={`team-task-card task-${task.status} priority-border-${task.priority}`} key={task.id}>
                   <div className="team-task-card-top">
-                    <div>
+                    <div className="team-task-badges">
                       <span className={`task-priority priority-${task.priority}`}>{task.priority}</span>
                       <span className="team-task-team">{task.teamName}</span>
                       {task.assigneeEmploymentType === "intern" && (
                         <span className="task-intern-badge">Intern</span>
                       )}
                     </div>
-                    <span className={`task-status status-${task.status}`}>{task.status.replace("_", " ")}</span>
+                    <div className="team-task-top-right">
+                      <span className={`task-due-chip ${isOverdue ? "is-overdue" : ""}`}>
+                        <CalendarClock size={13} />
+                        Due {formatDate(task.dueDate)}
+                        {isOverdue ? " · Overdue" : ""}
+                      </span>
+                      <span className={`task-status status-${task.status}`}>{task.status.replace("_", " ")}</span>
+                    </div>
                   </div>
-                  <h3>{task.title}</h3>
-                  <p>{task.description}</p>
-                  <div className="team-task-meta">
-                    <span className="inline-avatar-meta">
+
+                  <div className="team-task-body">
+                    <h3>{task.title}</h3>
+                    <p>{task.description}</p>
+                  </div>
+
+                  <div className="team-task-footer">
+                    <div className="team-task-owner">
                       {user.role === "employee" ? (
-                        <>
-                          <UserRound size={14} /> Assigned by {task.assignedByName || "Team Lead"}
-                        </>
+                        <span className="inline-avatar-meta">
+                          <UserRound size={15} />
+                          <span>Assigned by <strong>{task.assignedByName || "Team Lead"}</strong></span>
+                        </span>
                       ) : (
-                        <>
+                        <span className="inline-avatar-meta">
                           <UserAvatar
                             user={{ name: task.assigneeName, photoUrl: task.assigneePhotoUrl }}
                             className="tiny-avatar"
                           />
-                          <span>
-                            {task.assigneeName}
-                            {shortCode ? ` ${shortCode}` : ""}
-                            {task.assigneePosition ? ` · ${task.assigneePosition}` : ""}
+                          <span className="team-task-owner-copy">
+                            <strong>{task.assigneeName}</strong>
+                            <small>
+                              {shortCode ? `${shortCode}` : ""}
+                              {shortCode && task.assigneePosition ? " · " : ""}
+                              {task.assigneePosition || ""}
+                            </small>
                           </span>
-                        </>
+                        </span>
                       )}
-                    </span>
-                    <span>
-                      <CalendarClock size={14} />
-                      Due {formatDate(task.dueDate)}
-                      {task.status !== "completed" && task.dueDate < today ? " · overdue" : ""}
-                    </span>
-                  </div>
+                    </div>
 
-                  <div className="task-card-actions-row">
-                    {task.status !== "completed" &&
-                      (canAssign || isAssignee) && (
-                        <label className="task-status-control">
-                          Progress
-                          <select
-                            disabled={saving}
-                            value={task.status}
-                            onChange={(e) => void updateStatus(task, e.target.value as TeamTask["status"])}
-                          >
-                            <option value="assigned">Assigned</option>
-                            <option value="in_progress">In progress</option>
-                            <option value="blocked">Blocked</option>
-                            <option value="completed">Completed</option>
-                          </select>
-                        </label>
-                      )}
+                    <div className="task-card-actions-row">
+                      {task.status !== "completed" &&
+                        (canAssign || isAssignee) && (
+                          <div className="task-status-control">
+                            <CustomSelect
+                              ariaLabel="Task progress status"
+                              disabled={saving}
+                              searchable={false}
+                              value={task.status}
+                              onChange={(next) => void updateStatus(task, next as TeamTask["status"])}
+                              options={[
+                                { value: "assigned", label: "Assigned" },
+                                { value: "in_progress", label: "In progress" },
+                                { value: "blocked", label: "Blocked" },
+                                { value: "completed", label: "Completed" },
+                              ]}
+                            />
+                          </div>
+                        )}
 
-                    <button
-                      type="button"
-                      className={`task-deliverables-toggle ${isExpanded ? "is-open" : ""}`}
-                      onClick={() => toggleDeliverables(task.id)}
-                    >
-                      <Paperclip size={14} />
-                      {isAssignee && isIntern ? "Upload / Deliverables" : "Work deliverables"} ({task.submissionCount ?? 0})
-                    </button>
+                      <button
+                        type="button"
+                        className={`task-deliverables-toggle ${isExpanded ? "is-open" : ""}`}
+                        onClick={() => toggleDeliverables(task.id)}
+                      >
+                        <Paperclip size={14} />
+                        {isAssignee && isIntern ? "Deliverables" : "Work deliverables"} ({task.submissionCount ?? 0})
+                      </button>
+                    </div>
                   </div>
 
                   {isExpanded && (
@@ -723,15 +826,15 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
           </div>
         ) : (
           <EmptyState
-            title={statusFilter === "all" && !taskSearch ? (canAssign ? "No team tasks yet" : "No assigned work") : "No matching tasks"}
+            title={statusFilter === "all" && priorityFilter === "all" && assigneeFilter === "all" && !taskSearch ? (canAssign ? "No team tasks yet" : "No assigned work") : "No matching tasks"}
             detail={
-              statusFilter === "all" && !taskSearch
+              statusFilter === "all" && priorityFilter === "all" && assigneeFilter === "all" && !taskSearch
                 ? canAssign
                   ? "Create the first assignment from the panel on the left to set clear ownership and a due date."
                   : user.role === "ceo"
                   ? "Team leads and administrators can assign tasks once staff accounts are active."
                   : "Tasks assigned to you will appear here."
-                : "Try switching the status tab or clearing your search filter."
+                : "Try switching status, priority, or member filters."
             }
             icon={<ClipboardList size={22} />}
           />

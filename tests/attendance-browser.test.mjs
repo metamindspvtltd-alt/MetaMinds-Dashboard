@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium } from "@playwright/test";
 import { hashPassword } from "../src/domain.mjs";
+import { computeTotpCode } from "../src/authenticator.mjs";
 
 const SCREENSHOTS_DIR = join(process.cwd(), "test-results", "screenshots");
 
@@ -109,6 +110,7 @@ before(async () => {
       NODE_ENV: "development",
       COMPANY_TIMEZONE: "Asia/Kolkata",
       TEST_CURRENT_DATE: "2026-11-04", // Wednesday, working day
+      TEST_CURRENT_TIME: "08:30",
       SMTP_ALLOW_INSECURE_LOCALHOST: "true",
       SMTP_HOST: "127.0.0.1",
       SMTP_PORT: String(smtpPort),
@@ -293,34 +295,51 @@ test("Scenario 4 — Check-Out Modal Options & Reason Validation", async () => {
   await modal.waitFor({ state: "visible" });
 
   const modalTitle = await page.locator("#checkout-modal-title").innerText();
-  assert.ok(modalTitle.trim().length > 0);
+  assert.ok(modalTitle.includes("How would you like to end your session?"));
+  assert.equal(await modal.locator("#checkout-opt-take_break").count(), 0, "Expected redundant Take a Break option removed from Check-Out modal.");
+  assert.equal(await modal.getByText("Additional details").count(), 0, "Expected unnecessary Additional details toggle removed from Check-Out modal.");
 
-  // Step 1 -> Step 2: choose "Other Reason" and continue
-  const reasonSelect = page.locator("#checkout-reason-select");
-  await reasonSelect.selectOption("other");
-  await modal.locator("button[type='submit']").click();
+  // Select "Other Reason" option card
+  await page.click("label[for='checkout-opt-other']");
 
-  // Step 2: verify short note keeps submit disabled, valid note enables it
-  const noteInput = page.locator("#checkout-note-input");
+  // Verify explanation textarea appears
+  const noteInput = page.locator("#checkout-other-reason");
   await noteInput.waitFor({ state: "visible" });
 
+  // Try submitting without note
   const confirmBtn = modal.locator("button[type='submit']");
+  await confirmBtn.click();
+
+  const errorBanner = page.locator(".checkout-error-banner");
+  await errorBanner.waitFor({ state: "visible" });
+  let errorText = await errorBanner.innerText();
+  assert.ok(errorText.includes("Please provide an explanation"), `Expected explanation prompt, got: ${errorText}`);
+
+  // Try submitting < 3 characters
   await noteInput.fill("ab");
-  assert.equal(await confirmBtn.isDisabled(), true);
+  await confirmBtn.click();
+  await errorBanner.waitFor({ state: "visible" });
+  errorText = await errorBanner.innerText();
+  assert.ok(errorText.includes("at least 3 characters"), `Expected 3 characters requirement, got: ${errorText}`);
 
+  // Provide valid explanation
   await noteInput.fill("Leaving early for an off-site client coordination meeting.");
-  assert.equal(await confirmBtn.isDisabled(), false);
 
-  // Go back to Step 1 and verify short daily summary keeps submit disabled
-  await modal.locator(".checkout-btn-cancel").click();
-  await reasonSelect.selectOption("workday_complete");
-  await modal.locator("button[type='submit']").click();
-
+  // Switch to Workday Complete and test mandatory daily work report validation
+  await page.click("label[for='checkout-opt-workday_complete']");
   const summaryInput = page.locator("#daily-work-summary");
   await summaryInput.waitFor({ state: "visible" });
 
+  await confirmBtn.click();
+  await errorBanner.waitFor({ state: "visible" });
+  errorText = await errorBanner.innerText();
+  assert.ok(errorText.includes("Please provide a summary"), `Expected summary prompt, got: ${errorText}`);
+
   await summaryInput.fill("Too short text");
-  assert.equal(await confirmBtn.isDisabled(), true);
+  await confirmBtn.click();
+  await errorBanner.waitFor({ state: "visible" });
+  errorText = await errorBanner.innerText();
+  assert.ok(errorText.includes("at least 20 characters"), `Expected min 20 chars error, got: ${errorText}`);
 
   await capture("05_checkout_modal_validation.png");
 
@@ -331,9 +350,7 @@ test("Scenario 4 — Check-Out Modal Options & Reason Validation", async () => {
   // Re-open modal and submit valid daily work report
   await checkOutBtn.click();
   await modal.waitFor({ state: "visible" });
-  await reasonSelect.selectOption("workday_complete");
-  await modal.locator("button[type='submit']").click();
-
+  await page.click("label[for='checkout-opt-workday_complete']");
   await page.locator("#daily-work-summary").fill(
     "Completed development and verification of employee attendance workflows and daily work reporting.",
   );
@@ -410,11 +427,45 @@ test("Scenario 5 — 296m Completed Session (18:21 to 23:17 = 4h 56m) & Lollipop
   await capture("07_work_hours_chart_296m.png");
 });
 
-test("Scenario 6 — Attendance Report Completion Percentage (62% and Unconfigured Target)", async () => {
-  // With 296m worked and 480m target (8h), attendance percent = Math.round((296 / 480) * 100) = 62%
-  const attendanceCardHeader = await page.locator(".attendance-report-panel .panel-heading p").innerText();
-  assert.ok(attendanceCardHeader.includes("62%"), `Expected Attendance Report to display 62%, got: ${attendanceCardHeader}`);
-  assert.ok(attendanceCardHeader.includes("4h 56m completed"), `Expected Attendance Report to display '4h 56m completed', got: ${attendanceCardHeader}`);
+test("Scenario 6 — Unified Avg. Work Hours Completion (62% and Unconfigured Target) & No Redundant Report Card", async () => {
+  // Verify employee analytics + Future Events side-by-side layout and full-section chart occupancy
+  const sideGrid = page.locator(".employee-analytics-events-grid");
+  await sideGrid.waitFor({ state: "visible" });
+  const chartBox = await page.locator(".work-hours-lollipop-card").boundingBox();
+  const eventsBox = await page.locator(".employee-analytics-events-grid > .fe-panel").boundingBox();
+  assert.ok(chartBox && eventsBox, "Expected Avg. Work Hours and Future Events side-by-side boxes");
+  assert.ok(eventsBox.x > chartBox.x, `Expected Future Events beside Avg. Work Hours; got chart.x=${chartBox.x}, events.x=${eventsBox.x}`);
+  const svgMetrics = await page.locator(".lollipop-chart-wrapper svg.lollipop-svg").evaluate((el) => {
+    const parent = (el.parentElement || el).getBoundingClientRect();
+    const self = el.getBoundingClientRect();
+    return { parentW: parent.width, svgW: self.width };
+  });
+  assert.ok(Math.abs(svgMetrics.parentW - svgMetrics.svgW) <= 4, `Expected SVG chart to occupy full wrapper width: ${JSON.stringify(svgMetrics)}`);
+
+  // Redundant Attendance Report card is consolidated into Avg. Work Hours & Recent attendance
+  assert.equal(await page.locator(".attendance-report-panel").count(), 0);
+
+  const headingCopy = page.locator(".work-hours-lollipop-card .chart-heading-copy");
+  const controlsRight = page.locator(".work-hours-lollipop-card .chart-controls-right");
+  const headingBox = await headingCopy.boundingBox();
+  const controlsBox = await controlsRight.boundingBox();
+  assert.ok(headingBox && controlsBox, "Expected Avg. Work Hours heading and right-side controls boxes");
+  assert.ok(controlsBox.x > headingBox.x, `Expected Check date/period controls to the right of Avg. Work Hours heading; got heading.x=${headingBox.x}, controls.x=${controlsBox.x}`);
+
+  // Verify calendar popover opens without clipping behind sidebar
+  await page.locator("button[aria-label='Check attendance for date']").click();
+  const calPop = page.locator(".cal-popover");
+  await calPop.waitFor({ state: "visible" });
+  const sidebarBox = await page.locator("aside.sidebar").boundingBox();
+  const calBox = await calPop.boundingBox();
+  assert.ok(calBox && sidebarBox, "Expected calendar popover and sidebar bounding boxes");
+  assert.ok(calBox.x >= sidebarBox.x + sidebarBox.width - 1, `Calendar clipped left of sidebar: cal.x=${calBox.x}, sidebarRight=${sidebarBox.x + sidebarBox.width}`);
+  await page.locator("button[aria-label='Check attendance for date']").click();
+
+  // With 296m worked and 480m target (8h), Avg. Work Hours shows 4h 56m and 62% target completion
+  const chartHeader = await page.locator(".work-hours-lollipop-card .chart-heading-controls p").innerText();
+  assert.ok(chartHeader.includes("4h 56m"), `Expected Avg. Work Hours header to display 4h 56m, got: ${chartHeader}`);
+  assert.ok(chartHeader.includes("62%"), `Expected Avg. Work Hours header to display 62%, got: ${chartHeader}`);
 
   // Capture Screenshot 8
   await capture("08_attendance_report_62_percent.png");
@@ -425,7 +476,7 @@ test("Scenario 6 — Attendance Report Completion Percentage (62% and Unconfigur
   await page.reload();
   await page.waitForLoadState("networkidle");
 
-  const unconfiguredHeader = await page.locator(".attendance-report-panel .panel-heading p").innerText();
+  const unconfiguredHeader = await page.locator(".work-hours-lollipop-card .chart-heading-controls p").innerText();
   assert.ok(
     unconfiguredHeader.includes("Target not configured"),
     `Expected unconfigured target message, got: ${unconfiguredHeader}`
@@ -529,14 +580,14 @@ test("Scenario 9 — Accessibility and Keyboard Navigation", async () => {
   assert.ok(await checkOutBtn.isDisabled());
 
   // Test SVG chart keyboard focus
-  const chartGroups = page.locator(".attendance-bar-group");
-  const count = await chartGroups.count();
-  assert.ok(count > 0, "Attendance report chart should have interactive bar groups.");
+  const chartNodes = page.locator(".work-hours-lollipop-card .axis-node");
+  const count = await chartNodes.count();
+  assert.ok(count > 0, "Work hours lollipop chart should have interactive axis nodes.");
 
-  const firstBar = chartGroups.first();
-  await firstBar.focus();
-  const ariaLabel = await firstBar.getAttribute("aria-label");
-  assert.ok(ariaLabel && ariaLabel.length > 0, "Bar group should have descriptive aria-label.");
+  const firstNode = chartNodes.first();
+  await firstNode.focus();
+  const ariaLabel = await firstNode.getAttribute("aria-label");
+  assert.ok(ariaLabel && ariaLabel.length > 0, "Axis node should have descriptive aria-label.");
 });
 
 test("Scenario 10 — Page Refresh & Data Persistence", async () => {
@@ -715,7 +766,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
   await page.getByLabel(/Position \/ Designation/i).fill("Product Designer");
   await page.getByLabel(/Department or Practice Area/i).fill("Product & Design");
-  await page.getByLabel(/Discussed Monthly Salary/i).fill("₹65,000 / month");
+  assert.equal(await page.getByLabel(/Discussed Monthly Salary/i).count(), 0);
   await page.getByLabel(/Create Portal Password/i).fill("StrongBrowserPass!99");
   await page.getByLabel(/Confirm Portal Password/i).fill("StrongBrowserPass!99");
   await page.getByRole("button", { name: /Continue to Next Step/i }).click();
@@ -802,10 +853,15 @@ test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, 
   await page.getByRole("heading", { name: "Create a team", exact: true }).waitFor({ state: "visible" });
   await page.getByRole("heading", { name: "Assign access", exact: true }).waitFor({ state: "visible" });
 
-  // Open an employee attendance detail panel and verify topbar sits flush at y=0 even when scrolled
-  await page.locator("button.table-person").first().click();
+  // Open an employee attendance detail panel by clicking ANY cell in the directory row (not only Name)
+  await page.locator("tbody tr.table-row-interactive td").nth(1).click();
   const topbar = page.locator(".img4-topbar");
   await topbar.waitFor({ state: "visible" });
+  const statusSelectBtn = page.locator(".att-status-select .mm-select-trigger");
+  await statusSelectBtn.waitFor({ state: "visible" });
+  const statusBox = await statusSelectBtn.boundingBox();
+  assert.ok(statusBox && statusBox.height <= 40, `Expected single-pill compact All Status select height <= 40, got ${statusBox?.height}`);
+  assert.equal(await page.locator(".att-filter-pill select").count(), 0);
   const scrollBody = page.locator(".img4-scroll-body");
   await scrollBody.evaluate((el) => { el.scrollTop = 450; });
   const topbarBox = await topbar.boundingBox();
@@ -929,10 +985,10 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications & Mark All Read, KP
   await page.click("button[type='submit']");
   await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
 
-  // Verify Topbar role & branch pills + mail readiness + notification unread counter
-  await page.locator(".topbar-portal-pill:has-text('Executive Portal')").waitFor({ state: "visible" });
-  await page.locator(".topbar-ctx-chip:has-text('Head Office')").waitFor({ state: "visible" });
-  await page.locator(".topbar-mail-chip:has-text('Mail Ready')").waitFor({ state: "visible" });
+  // Verify minimal Image-4-style Topbar: no search bar or noisy context capsules; quick actions + circular bell/avatar
+  assert.equal(await page.locator(".topbar-search-wrap, .topbar-context-pills, .topbar-mail-chip").count(), 0);
+  await page.locator(".topbar-pill-action:has-text('Add Employee')").waitFor({ state: "visible" });
+  await page.locator(".topbar-avatar-btn").waitFor({ state: "visible" });
 
   // Seed an unread CEO notification and verify bell counter renders & Mark All Read clears it
   db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (1, 'application', 'Review pending item', 'New update waiting in Applications.')").run();
@@ -959,4 +1015,804 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications & Mark All Read, KP
   await page.locator(".sidebar-footer button:has-text('Settings'), .sidebar-footer .sidebar-action:has-text('Settings')").click();
   await page.locator(".smtp-setup-card").waitFor({ state: "visible" });
   await capture("20_settings_smtp_setup.png");
+});
+
+test("Scenario 18 — Classic Login with moving background icons and Team Lead weighted side-by-side layout with real data", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator(".sidebar-logout").click();
+
+  // 1. Verify simple centered Login UI with 12 continuously animated drifting background icons
+  await page.locator(".simple-auth-shell .simple-auth-card").waitFor({ state: "visible" });
+  const bgIconCount = await page.locator(".simple-auth-shell .auth-shell-backside-icons .shell-bg-icon").count();
+  assert.equal(bgIconCount, 12, "Expected 12 moving background icons on Login screen");
+  const animState = await page.locator(".simple-auth-shell .shell-icon-1").evaluate((el) => {
+    const cs = window.getComputedStyle(el);
+    return { name: cs.animationName, iter: cs.animationIterationCount, state: cs.animationPlayState };
+  });
+  assert.notEqual(animState.name, "none");
+  assert.equal(animState.iter, "infinite");
+  assert.equal(animState.state, "running");
+  await capture("21_login_simple_moving_icons.png");
+
+  // 2. Seed a Team Lead user assigned to team 1 and verify Team attendance today + Future Events share one line without clipping
+  const leadUserId = Number(
+    db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'team_lead', 1)")
+      .run("lead@metaminds.local", hashPassword("Lead@SecurePassword123!")).lastInsertRowid,
+  );
+  const leadEmpId = Number(
+    db.prepare(`
+      INSERT INTO employees (user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date)
+      VALUES (?, ?, ?, 'employee', ?, 1, 1, '2026-10-01')
+    `).run(leadUserId, "MM-2026-0099", "Vikram Desai", "Engineering Lead").lastInsertRowid,
+  );
+  db.prepare("INSERT OR IGNORE INTO team_members(team_id, employee_id) VALUES (1, ?)").run(leadEmpId);
+  db.prepare("INSERT OR IGNORE INTO team_members(team_id, employee_id) VALUES (1, 1)").run();
+
+  await page.click("#login-identifier");
+  await page.fill("#login-identifier", "lead@metaminds.local");
+  await page.click("#login-password");
+  await page.fill("#login-password", "Lead@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".employee-analytics-events-grid").waitFor({ state: "visible" });
+
+  // Verify Employee-style 2-row personal UI in Team Lead: Today at work + YOUR PROFILE, and Avg. Work Hours + Future Events
+  const todayCard = page.locator(".employee-grid .today-panel");
+  const profileCard = page.locator(".employee-grid .profile-panel");
+  await todayCard.waitFor({ state: "visible" });
+  await profileCard.waitFor({ state: "visible" });
+  const todayBox = await todayCard.boundingBox();
+  const profileBox = await profileCard.boundingBox();
+  assert.ok(todayBox && profileBox && Math.abs(todayBox.y - profileBox.y) <= 4 && todayBox.width > profileBox.width,
+    `Expected Today at work beside YOUR PROFILE on Team Lead Overview: today=${JSON.stringify(todayBox)} profile=${JSON.stringify(profileBox)}`);
+
+  const avgCard = page.locator(".employee-analytics-events-grid .work-hours-lollipop-card");
+  const fePanel = page.locator(".employee-analytics-events-grid .fe-panel");
+  await avgCard.waitFor({ state: "visible" });
+  await fePanel.waitFor({ state: "visible" });
+  const avgBox = await avgCard.boundingBox();
+  const feBox = await fePanel.boundingBox();
+  assert.ok(avgBox && feBox && Math.abs(avgBox.y - feBox.y) <= 4 && avgBox.width > feBox.width * 1.5,
+    `Expected Avg. Work Hours prioritized beside Future Events on Team Lead Overview: avg=${JSON.stringify(avgBox)} fe=${JSON.stringify(feBox)}`);
+
+  const teamBoard = page.locator(".attendance-board-panel .attendance-board");
+  for (const col of ["Staff member", "Date", "Shift Timeline", "Check in", "Check out", "Duration", "Progress"]) {
+    await teamBoard.locator(`[role='columnheader']:has-text('${col}')`).waitFor({ state: "visible" });
+  }
+  const boardMetrics = await teamBoard.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
+  assert.ok(boardMetrics.scrollWidth <= boardMetrics.clientWidth + 2, `Expected 7-col board unclipped: ${JSON.stringify(boardMetrics)}`);
+  await capture("22_team_lead_side_by_side_real_data.png");
+});
+
+test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events form, Applications gap, CustomSelect dropdowns, and redesigned CEO/Team Lead Settings", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator(".sidebar-logout").click();
+
+  // 1. Login form has no Register link, taller card height >= 520px, Sign-in button icon, and unified Poppins typography
+  const loginCard = page.locator(".simple-auth-card");
+  await loginCard.waitFor({ state: "visible" });
+  const activeFontFamily = await page.evaluate(() => window.getComputedStyle(document.body).fontFamily);
+  assert.match(activeFontFamily, /Poppins/i, `Expected unified Poppins font across project, got: ${activeFontFamily}`);
+  assert.equal(await page.getByText("Register now").count(), 0);
+  const loginCardBox = await loginCard.boundingBox();
+  assert.ok(loginCardBox && loginCardBox.height >= 520, `Expected taller login card >= 520px, got ${loginCardBox?.height}`);
+  assert.ok((await page.locator(".simple-auth-submit svg").count()) >= 1, "Expected icon inside Sign in button");
+  await capture("23_login_v2_clean.png");
+
+  // 2. CEO Overview: simplest hero without action buttons, distinct Future Events color, zero-overflow Add Event form
+  await page.fill("#login-identifier", "ceo@metaminds.local");
+  await page.fill("#login-password", "Admin@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".overview-hero").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".overview-hero button").count(), 0, "Expected OverviewHero without action buttons");
+
+  const ceoFePanel = page.locator(".fe-panel");
+  const feHeaderCheck = await ceoFePanel.evaluate((el) => {
+    const title = el.querySelector(".fe-header h2")?.getBoundingClientRect();
+    const addBtn = el.querySelector(".fe-add-btn")?.getBoundingClientRect();
+    const viewBtn = el.querySelector(".fe-view-all-btn")?.getBoundingClientRect();
+    const panelRect = el.getBoundingClientRect();
+    return {
+      titleHeight: title?.height ?? 0,
+      addHeight: addBtn?.height ?? 0,
+      viewHeight: viewBtn?.height ?? 0,
+      addFits: (addBtn?.right ?? 0) <= panelRect.right - 10,
+      viewFits: (viewBtn?.right ?? 0) <= panelRect.right - 10,
+    };
+  });
+  assert.ok(
+    feHeaderCheck.titleHeight <= 28 && feHeaderCheck.addHeight <= 36 && feHeaderCheck.viewHeight <= 36 && feHeaderCheck.addFits && feHeaderCheck.viewFits,
+    `Expected single-line Future Events title and action pills inside card bounds: ${JSON.stringify(feHeaderCheck)}`
+  );
+  await ceoFePanel.locator(".fe-add-btn").click();
+  await ceoFePanel.locator(".fe-add-form").waitFor({ state: "visible" });
+  const feMetrics = await ceoFePanel.evaluate((el) => {
+    const form = el.querySelector(".fe-add-form");
+    const panelRect = el.getBoundingClientRect();
+    const formRect = form.getBoundingClientRect();
+    return {
+      panelScrollWidth: el.scrollWidth,
+      panelClientWidth: el.clientWidth,
+      formRightOverflow: formRect.right - panelRect.right,
+    };
+  });
+  assert.ok(feMetrics.formRightOverflow <= 1, `Expected Future Events form within panel bounds: ${JSON.stringify(feMetrics)}`);
+  await capture("24_ceo_overview_v2.png");
+
+  // 3. Applications page has clean vertical gap between Invite card and Candidate invitations table
+  await page.locator(".side-nav button:has-text('Applications')").first().click();
+  await page.getByRole("button", { name: "Invite candidate" }).click();
+  const drawerBox = await page.locator(".apps-invite-drawer").boundingBox();
+  const invitesCardBox = await page.locator(".apps-section-card").first().boundingBox();
+  assert.ok(drawerBox && invitesCardBox);
+  assert.ok(
+    invitesCardBox.y - (drawerBox.y + drawerBox.height) >= 16,
+    `Expected clean vertical gap between invite drawer and invitations table`
+  );
+  await capture("25_applications_v2.png");
+
+  // 4. People Directory custom dropdowns
+  await page.locator(".side-nav button:has-text('People directory')").click();
+  const teamSelectTrigger = page.locator("#dir-assign-team");
+  await teamSelectTrigger.waitFor({ state: "visible" });
+  await teamSelectTrigger.click();
+  await page.locator(".mm-select-popover").waitFor({ state: "visible" });
+  await page.waitForTimeout(160);
+  await capture("26_directory_custom_select.png");
+  await page.keyboard.press("Escape");
+
+  // 5. Redesigned CEO Settings Studio (Attendance, Holidays, EmailJS/SMTP/Demo, Security) + Sticky Left Rail & Centered Card Icon Check
+  await page.locator(".sidebar-footer button:has-text('Settings')").click();
+  await page.locator(".settings-studio-shell").waitFor({ state: "visible" });
+  await page.locator(".holiday-schedule-list .holiday-row-card").first().waitFor({ state: "visible" });
+  const summaryIconAligned = await page.locator(".settings-summary-icon").first().evaluate((el) => {
+    const iconBox = el.getBoundingClientRect();
+    const svgBox = el.querySelector("svg").getBoundingClientRect();
+    return {
+      dx: Math.abs((svgBox.left + svgBox.width / 2) - (iconBox.left + iconBox.width / 2)),
+      dy: Math.abs((svgBox.top + svgBox.height / 2) - (iconBox.top + iconBox.height / 2)),
+    };
+  });
+  assert.ok(summaryIconAligned.dx <= 2 && summaryIconAligned.dy <= 2, JSON.stringify(summaryIconAligned));
+  await page.evaluate(() => window.scrollTo(0, 620));
+  await page.waitForTimeout(120);
+  const railBox = await page.locator(".settings-rail").boundingBox();
+  assert.ok(railBox && railBox.y >= 70 && railBox.y <= 115, `Expected sticky settings rail near y=88 after scroll, got y=${railBox?.y}`);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator(".mail-provider-tab", { hasText: "EmailJS" }).click();
+  await page.getByText("EmailJS Cloud Delivery Setup").waitFor({ state: "visible" });
+  await capture("27_ceo_settings_studio.png");
+
+  // 6. Switch to Team Lead and verify redesigned Team Lead Settings Studio + zero-overflow FE add form
+  await page.locator(".sidebar-logout").click();
+  await page.fill("#login-identifier", "lead@metaminds.local");
+  await page.fill("#login-password", "Lead@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".employee-analytics-events-grid").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".overview-hero button").count(), 0, "Expected Team Lead hero without action buttons");
+
+  const leadFePanel = page.locator(".employee-analytics-events-grid .fe-panel");
+  await leadFePanel.locator(".fe-add-btn").click();
+  const leadFeCheck = await leadFePanel.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const row = el.querySelector(".fe-time-grid");
+    const rowRect = row.getBoundingClientRect();
+    return {
+      overflowRight: rowRect.right - rect.right,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    };
+  });
+  assert.ok(leadFeCheck.overflowRight <= 1 && leadFeCheck.scrollWidth <= leadFeCheck.clientWidth + 2, JSON.stringify(leadFeCheck));
+
+  await page.locator(".sidebar-footer button:has-text('Settings')").click();
+  await page.locator(".settings-studio-shell").waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Notifications & Workspace Preferences" }).waitFor({ state: "visible" });
+  await capture("28_team_lead_settings_studio.png");
+});
+
+test("Scenario 20 — Camera-only registration without salary, strict emergency validation, edge notification popup, and office-hours Authenticator", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  if (page.url() === "about:blank") await page.goto(baseUrl);
+  if (await page.locator(".sidebar-logout").count()) {
+    await page.locator(".sidebar-logout").click();
+  }
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+
+  // Log in as CEO to verify invitation UI & create an invite without Upload photo or Salary
+  await page.fill("#login-identifier", "ceo@metaminds.local");
+  await page.fill("#login-password", "Admin@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".side-nav button:has-text('Applications')").first().click();
+  await page.getByRole("button", { name: /Invite candidate/i }).click();
+  await page.getByLabel("Candidate name").fill("Neha Kulkarni");
+  await page.getByLabel("Candidate email").fill("neha.browser@example.test");
+  await page.getByRole("button", { name: "Create invitation" }).click();
+  await page.locator(".invite-link-result").waitFor({ state: "visible" });
+  const inviteText = await page.locator(".invite-link-result strong").innerText();
+  assert.ok(!/via EmailJS/i.test(inviteText), `Expected professional copy without EmailJS plumbing, got: ${inviteText}`);
+  const inviteUrl = await page.getByLabel("Candidate invitation link").inputValue();
+  await page.locator(".sidebar-logout").click();
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+
+  // Open invitation in registration view: verify Upload photograph is absent, Open camera exists, and Legal Name vs Emergency conflict blocks step 1
+  await page.goto(inviteUrl);
+  await page.getByRole("heading", { name: "Employee Application", exact: true }).waitFor({ state: "visible" });
+  assert.equal(await page.getByRole("button", { name: /Upload photograph/i }).count(), 0);
+  await page.locator(".photo-upload-btn", { hasText: "Open camera" }).waitFor({ state: "visible" });
+
+  await page.getByLabel(/Legal First Name/i).fill("Neha");
+  await page.getByLabel(/Legal Last Name/i).fill("Kulkarni");
+  await page.getByLabel(/Contact Phone \/ Mobile Number/i).fill("+91 98765 11111");
+  await page.getByLabel(/Current Residential Address/i).fill("45 Jubilee Hills, Hyderabad");
+  await page.getByLabel(/Emergency Contact Name/i).fill("Neha");
+  await page.getByLabel(/Relationship/i).fill("Self");
+  await page.getByLabel(/Emergency Contact Phone/i).fill("+91 98765 22222");
+  await page.getByRole("button", { name: /Continue to Next Step/i }).click();
+  await page.getByText(/Emergency contact name cannot match your legal first name/i).waitFor({ state: "visible" });
+
+  // Return to Login and test Office-Hours Authenticator for worker@metaminds.local + Edge Notification popup
+  await page.getByRole("button", { name: "Back to sign in" }).click();
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+
+  // Seed unread event notification for worker (user_id = 2) and force office-hours clock header (11:30 on 2026-11-04)
+  const workerUser = db.prepare("SELECT id, email FROM users WHERE email = 'worker@metaminds.local'").get();
+  db.prepare("UPDATE users SET totp_confirmed = 0, totp_verified_date = NULL, totp_secret_enc = NULL WHERE id = ?").run(workerUser.id);
+  db.prepare("DELETE FROM notifications WHERE user_id = ?").run(workerUser.id);
+  db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (?, 'event', 'Townhall Sync', 'Scheduled today at 15:00.')")
+    .run(workerUser.id);
+
+  await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "11:30" });
+  await page.fill("#login-identifier", "worker@metaminds.local");
+  await page.fill("#login-password", "Employee@SecurePassword123!");
+  await page.click("button[type='submit']");
+
+  // Authenticator setup challenge renders QR, warning banner, and blocks wrong email
+  await page.getByRole("heading", { name: "Connect Authenticator App" }).waitFor({ state: "visible" });
+  await page.locator(".mfa-qr-img").waitFor({ state: "visible" });
+  const secretKey = (await page.locator(".mfa-key-row code").innerText()).trim();
+  assert.match(secretKey, /^[A-Z2-7]{32}$/);
+
+  await page.fill("#mfa-auth-email", "mismatch@gmail.com");
+  await page.getByText(/Warning: Authenticator email does not match/i).waitFor({ state: "visible" });
+  await page.fill("#mfa-auth-email", "worker@metaminds.local");
+  await page.fill("#mfa-totp-code", computeTotpCode(secretKey));
+  await page.getByRole("button", { name: /Verify & Sign in/i }).click();
+
+  // Verifies edge notification popup card, bell unread badge, and chime timestamp on dashboard
+  await page.locator(".notification-edge-card:has-text('Townhall Sync')").waitFor({ state: "visible" });
+  await page.locator(".notification-badge-count").waitFor({ state: "visible" });
+  const chimeTs = await page.evaluate(() => document.documentElement.dataset.lastNotificationChime || "");
+  assert.ok(chimeTs.length > 0, "Expected Web Audio notification chime trigger timestamp");
+  await capture("29_edge_notification_and_mfa.png");
+
+  // Re-login same day (16:00) skips Authenticator; next day (2026-11-05 10:30) asks again
+  await page.locator(".sidebar-logout").click();
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+  await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "16:00" });
+  await page.fill("#login-identifier", "worker@metaminds.local");
+  await page.fill("#login-password", "Employee@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
+
+  await page.locator(".sidebar-logout").click();
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+  await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-05", "x-test-time": "10:30" });
+  await page.fill("#login-identifier", "worker@metaminds.local");
+  await page.fill("#login-password", "Employee@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.getByRole("heading", { name: "Daily Authenticator Check" }).waitFor({ state: "visible" });
+  await page.setExtraHTTPHeaders({});
+});
+
+test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, CEO chart+events layout, vertical shift timeline, capsule shadow, and compact Leave", async () => {
+  await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "19:00" });
+  await page.goto(baseUrl);
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+
+  // 1. Verify CEO Overview places Future Events next to Attendance Analytics Chart with chart priority and edge scrollbar
+  await page.fill("#login-identifier", "ceo@metaminds.local");
+  await page.fill("#login-password", "Admin@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".ceo-analytics-events-grid").waitFor({ state: "visible" });
+
+  const ceoGridMetrics = await page.locator(".ceo-analytics-events-grid").evaluate((grid) => {
+    const chart = grid.querySelector(".attendance-analytics-panel")?.getBoundingClientRect();
+    const fe = grid.querySelector(".fe-panel")?.getBoundingClientRect();
+    const scrollRegion = grid.querySelector(".fe-scroll-region")?.getBoundingClientRect();
+    return {
+      sameRow: Boolean(chart && fe && Math.abs(chart.top - fe.top) <= 4),
+      chartWidth: chart?.width ?? 0,
+      feWidth: fe?.width ?? 0,
+      scrollRightGap: fe && scrollRegion ? Math.abs(fe.right - scrollRegion.right) : 999,
+    };
+  });
+  assert.ok(ceoGridMetrics.sameRow, `Expected AttendanceAnalyticsChart & FutureEvents on same row: ${JSON.stringify(ceoGridMetrics)}`);
+  assert.ok(ceoGridMetrics.chartWidth > ceoGridMetrics.feWidth * 1.5, `Expected chart prioritized wider than Future Events: ${JSON.stringify(ceoGridMetrics)}`);
+  assert.ok(ceoGridMetrics.scrollRightGap <= 6, `Expected Future Events scrollbar flush at section right edge: ${JSON.stringify(ceoGridMetrics)}`);
+
+  // Verify vertical Shift Rhythm SVG chart in AttendanceTable uses height (>= 40px) and shows interactive bar hover tooltip
+  const shiftRhythmBox = await page.locator(".shift-rhythm-svg").first().boundingBox();
+  assert.ok(shiftRhythmBox && shiftRhythmBox.height >= 40, `Expected vertical ShiftRhythm SVG height >= 40px, got ${JSON.stringify(shiftRhythmBox)}`);
+  assert.equal(await page.locator(".shift-rhythm-svg").first().locator("rect.shift-rhythm-bar").count(), 20);
+  await page.locator(".shift-rhythm-svg .shift-rhythm-slot[data-slot-kind='work']").first().hover();
+  const barTooltip = page.locator(".shift-bar-tooltip");
+  await barTooltip.waitFor({ state: "visible" });
+  assert.match(await barTooltip.innerText(), /Working|Active work/i);
+  await capture("35_shift_bar_hover_tooltip.png");
+  await page.mouse.move(10, 10);
+  await barTooltip.waitFor({ state: "hidden" });
+  await capture("33_ceo_chart_and_future_events.png");
+
+  await page.locator(".sidebar-logout").click();
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+
+  // 2. Seed a distinct personal attendance record (8h 15m on 2026-11-03) for Team Lead and verify Team Lead Overview personal workday + Avg. Work Hours
+  const leadEmp = db.prepare("SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = 'lead@metaminds.local')").get();
+  if (leadEmp?.id) {
+    db.prepare(`
+      INSERT OR REPLACE INTO attendance_records (employee_id, attendance_date, check_in, check_out, worked_minutes, break_minutes, status, checkout_reason)
+      VALUES (?, '2026-11-03', '2026-11-03T04:30:00.000Z', '2026-11-03T12:45:00.000Z', 495, 0, 'completed', 'workday_complete')
+    `).run(leadEmp.id);
+  }
+
+  await page.fill("#login-identifier", "lead@metaminds.local");
+  await page.fill("#login-password", "Lead@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".overview-hero").waitFor({ state: "visible" });
+  assert.equal(await page.getByRole("heading", { name: "Team work-hours trend" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Attendance exceptions" }).count(), 0);
+
+  // Verify Employee-style Today at work + YOUR PROFILE and Avg. Work Hours + Future Events on Team Lead Overview
+  await page.locator(".employee-grid").waitFor({ state: "visible" });
+  await page.locator(".employee-analytics-events-grid").waitFor({ state: "visible" });
+  const leadPersonalMetrics = await page.locator(".employee-analytics-events-grid").evaluate((grid) => {
+    const chartCard = grid.querySelector(".work-hours-lollipop-card")?.getBoundingClientRect();
+    const feCard = grid.querySelector(".fe-panel")?.getBoundingClientRect();
+    return {
+      sameRow: Boolean(chartCard && feCard && Math.abs(chartCard.top - feCard.top) <= 4),
+      chartWidth: chartCard?.width ?? 0,
+      feWidth: feCard?.width ?? 0,
+    };
+  });
+  assert.ok(leadPersonalMetrics.sameRow && leadPersonalMetrics.chartWidth > leadPersonalMetrics.feWidth,
+    `Expected Avg. Work Hours beside Future Events on Team Lead Overview: ${JSON.stringify(leadPersonalMetrics)}`);
+  await page.locator(".employee-grid .profile-panel h2").waitFor({ state: "visible" });
+  await page.locator(".employee-grid .attendance-actions button:has-text('Check in')").waitFor({ state: "visible" });
+
+  // Verify Team Lead Avg. Work Hours Check date lookup resolves his own 8h 15m record on Nov 3
+  await page.locator(".employee-analytics-events-grid button[aria-label='Check attendance for date']").click();
+  await page.locator(".cal-day-cell.cal-day-current:not(:disabled) span").filter({ hasText: /^3$/ }).click();
+  const leadLookupBar = page.locator(".employee-analytics-events-grid .chart-date-lookup-bar");
+  await leadLookupBar.waitFor({ state: "visible" });
+  const leadLookupText = await leadLookupBar.innerText();
+  assert.ok(leadLookupText.includes("8h 15m"), `Expected Team Lead personal Nov 3 duration 8h 15m, got: ${leadLookupText}`);
+  const noOverlap = await page.evaluate(() => {
+    const chartCard = document.querySelector(".employee-analytics-events-grid .work-hours-lollipop-card")?.getBoundingClientRect();
+    const lookup = document.querySelector(".employee-analytics-events-grid .chart-date-lookup-bar")?.getBoundingClientRect();
+    const analytics = document.querySelector(".attendance-analytics-panel")?.getBoundingClientRect();
+    return Boolean(chartCard && lookup && analytics && lookup.bottom <= chartCard.bottom && chartCard.bottom <= analytics.top - 10);
+  });
+  assert.ok(noOverlap, "Expected Chart date lookup bar to stay inside Avg. Work Hours card without overlapping cards below.");
+  await capture("34_team_lead_personal_avg_hours.png");
+  await page.locator(".employee-analytics-events-grid .chart-date-reset").click();
+  await leadLookupBar.waitFor({ state: "hidden" });
+
+  // Verify Capsule Topbar border-radius, radial gradient background, and multi-layered shadow
+  const topbarStyle = await page.locator(".topbar.topbar-minimal").evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { radius: parseFloat(cs.borderRadius), bg: cs.backgroundImage, shadow: cs.boxShadow };
+  });
+  assert.ok(topbarStyle.radius >= 100 && topbarStyle.bg.includes("radial-gradient"), `Expected capsule topbar with radial gradient: ${JSON.stringify(topbarStyle)}`);
+  assert.ok(topbarStyle.shadow && topbarStyle.shadow !== "none" && topbarStyle.shadow.split("rgba").length >= 3, `Expected layered capsule shadow: ${topbarStyle.shadow}`);
+
+  // 3. Verify Team Lead Work Board sorts Urgent before Low and uses Priority dropdown filter + Member dropdown filter
+  await page.locator(".side-nav button:has-text('Team Work')").click();
+  await page.locator("#tw-priority-filter").waitFor({ state: "visible" });
+
+  // Assign a Low priority task first, then an Urgent task, and verify Urgent renders at top
+  await page.getByPlaceholder("e.g. Finalize Q4 API documentation").fill("Low priority cleanup");
+  await page.getByPlaceholder(/Outline requirements/i).fill("Clean minor CSS spacing notes.");
+  await page.locator(".tw-priority-pill.is-low").click();
+  await page.getByRole("button", { name: "Assign work" }).click();
+  await page.getByText("Low priority cleanup").waitFor({ state: "visible" });
+
+  await page.getByPlaceholder("e.g. Finalize Q4 API documentation").fill("Urgent production hotfix");
+  await page.getByPlaceholder(/Outline requirements/i).fill("Patch auth session edge case immediately.");
+  await page.locator(".tw-priority-pill.is-urgent").click();
+  await page.getByRole("button", { name: "Assign work" }).click();
+  await page.getByText("Urgent production hotfix").waitFor({ state: "visible" });
+
+  const firstTaskTitle = await page.locator(".team-task-card .team-task-body h3").first().innerText();
+  assert.equal(firstTaskTitle.trim(), "Urgent production hotfix");
+
+  await page.locator("#tw-member-filter").waitFor({ state: "visible" });
+  const prioTriggerBox = await page.locator("#tw-priority-filter").boundingBox();
+  assert.ok(prioTriggerBox && prioTriggerBox.width <= 185, `Expected All priorities dropdown compactly sized <= 185px, got ${JSON.stringify(prioTriggerBox)}`);
+  await page.locator("#tw-priority-filter").click();
+  await page.locator(".mm-select-option:has-text('Urgent priority')").click();
+  assert.equal(await page.locator(".team-task-card").count(), 1);
+  await page.locator("#tw-priority-filter").click();
+  await page.locator(".mm-select-option:has-text('All priorities')").click();
+  await page.waitForTimeout(200);
+  await capture("30_tasks_priority_and_filters.png");
+
+  // 4. Switch to Employee portal: verify My Work priority sort, enlarged Profile Menu, & compact Leave & Calendar
+  await page.locator(".sidebar-logout").click();
+  await page.fill("#login-identifier", "worker@metaminds.local");
+  await page.fill("#login-password", "Employee@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".overview-hero").waitFor({ state: "visible" });
+
+  await page.locator(".profile-trigger").click();
+  const menuBox = await page.locator(".profile-menu.profile-menu-modern").boundingBox();
+  assert.ok(menuBox && menuBox.width >= 300, `Expected enlarged profile dropdown >= 300px wide, got ${JSON.stringify(menuBox)}`);
+  await capture("31_profile_menu_enlarged.png");
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.locator(".profile-trigger").click();
+
+  await page.locator(".side-nav button:has-text('Team Work')").click();
+  await page.locator(".team-task-card").first().waitFor({ state: "visible" });
+  const empFirstTask = await page.locator(".team-task-card .team-task-body h3").first().innerText();
+  assert.equal(empFirstTask.trim(), "Urgent production hotfix");
+
+  await page.locator(".side-nav button:has-text('Leave & Calendar')").click();
+  const requestBox = await page.locator(".hub-request-priority-card").boundingBox();
+  const calBox = await page.locator(".hub-calendar-card.is-compact").boundingBox();
+  assert.ok(requestBox && calBox && requestBox.width > calBox.width && requestBox.x < calBox.x,
+    `Expected Request time off prioritized left & wider than compact calendar: req=${JSON.stringify(requestBox)} cal=${JSON.stringify(calBox)}`);
+  await capture("32_leave_compact_calendar.png");
+
+  // 5. Employee applies for leave -> CEO & Team Lead receive rich leave notification with employee name, profile image, & ID
+  const leaveSubmitRes = await page.evaluate(async () => {
+    const meRes = await fetch("/api/auth/me", { credentials: "include" });
+    const meData = await meRes.json();
+    const res = await fetch("/api/personal-leave", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": meData.csrfToken },
+      body: JSON.stringify({
+        reasonCategory: "family",
+        details: "Attending sister engagement ceremony.",
+        startDate: "2026-11-18",
+        endDate: "2026-11-19",
+      }),
+    });
+    return { status: res.status };
+  });
+  assert.equal(leaveSubmitRes.status, 201);
+
+  await page.locator(".sidebar-logout").click();
+  await page.fill("#login-identifier", "ceo@metaminds.local");
+  await page.fill("#login-password", "Admin@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".overview-hero").waitFor({ state: "visible" });
+  await page.locator(".notification-edge-card .notification-edge-avatar").first().waitFor({ state: "visible" });
+  const edgeMetaText = await page.locator(".notification-edge-card .notification-actor-meta").first().innerText();
+  assert.ok(edgeMetaText.includes("Arjun Sharma") && edgeMetaText.includes("MM-2026-0001"),
+    `Expected employee name and ID in leave edge alert, got: ${edgeMetaText}`);
+
+  await page.locator(".topbar-bell-btn").click();
+  const leaveNotifItem = page.locator(".notification-item", { hasText: "Arjun Sharma" }).first();
+  await leaveNotifItem.waitFor({ state: "visible" });
+  await leaveNotifItem.locator("img.notification-actor-avatar").waitFor({ state: "visible" });
+  assert.match(await leaveNotifItem.locator(".notification-actor-id").innerText(), /MM-2026-0001/);
+  await capture("36_leave_notification_with_avatar_id.png");
+  await page.setExtraHTTPHeaders({});
+});
+
+test("Scenario 22 — 5-minute pre-meeting alarm plays distinct sound and renders urgent meeting alert UI", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setExtraHTTPHeaders({});
+  await page.keyboard.press("Escape").catch(() => {});
+  const closePanelBtn = page.locator("button[aria-label='Close notifications']");
+  if (await closePanelBtn.isVisible().catch(() => false)) {
+    await closePanelBtn.click();
+  }
+
+  // Ensure CEO creates a meeting on 2026-11-04 at 08:45 (15m after 08:30 base test time -> not in 5m alarm window yet)
+  const createEventRes = await page.evaluate(async () => {
+    const meRes = await fetch("/api/auth/me", { credentials: "include" });
+    const meData = await meRes.json();
+    const res = await fetch("/api/events", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": meData.csrfToken },
+      body: JSON.stringify({
+        title: "Architecture Alignment Sync",
+        description: "Review API deployment checklist",
+        eventDate: "2026-11-04",
+        startTime: "08:45",
+        endTime: "09:15",
+      }),
+    });
+    return { status: res.status, payload: await res.json() };
+  });
+  assert.equal(createEventRes.status, 201);
+  assert.equal(createEventRes.payload.startingSoon, false);
+
+  // Sign in as Employee (Arjun Sharma) at 08:30 -> sees normal event notification chime, not meeting alarm
+  await page.locator(".sidebar-logout").click();
+  await page.fill("#login-identifier", "worker@metaminds.local");
+  await page.fill("#login-password", "Employee@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".overview-hero").waitFor({ state: "visible" });
+  await page.waitForFunction(() => Boolean(document.documentElement.dataset.lastNotificationChime), null, { timeout: 6000 });
+  const initialAlarmChime = await page.evaluate(() => document.documentElement.dataset.lastMeetingAlarmChime || "");
+  assert.equal(initialAlarmChime, "", "Normal event scheduling 15m out must not trigger meeting alarm chime yet.");
+
+  // Advance test clock to 08:40 (exact 5 minutes before 08:45) and trigger notification refresh
+  await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "08:40" });
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("metaminds:refresh-notifications"));
+  });
+
+  await page.waitForFunction(() => Boolean(document.documentElement.dataset.lastMeetingAlarmChime), null, { timeout: 8000 });
+  const alarmDataset = await page.evaluate(() => ({
+    alarmChime: document.documentElement.dataset.lastMeetingAlarmChime,
+    alarmEventId: document.documentElement.dataset.lastMeetingAlarmEventId,
+  }));
+  assert.ok(alarmDataset.alarmChime, "Expected playMeetingAlarmSound() to record dataset.lastMeetingAlarmChime");
+  assert.equal(alarmDataset.alarmEventId, String(createEventRes.payload.id));
+
+  const alarmEdgeCard = page.locator(".notification-edge-card.is-meeting-alarm").first();
+  await alarmEdgeCard.waitFor({ state: "visible", timeout: 8000 });
+  const alarmEdgeText = await alarmEdgeCard.innerText();
+  assert.ok(
+    alarmEdgeText.includes("Architecture Alignment Sync") && /Meeting alarm/i.test(alarmEdgeText),
+    `Expected meeting alarm popup content, got: ${alarmEdgeText}`,
+  );
+  await capture("37_meeting_5min_alarm_popup.png");
+
+  // Open Bell panel and verify distinct meeting_alarm notification row
+  await page.locator(".topbar-bell-btn").click();
+  const alarmBellItem = page.locator(".notification-item.is-meeting-alarm", { hasText: "Architecture Alignment Sync" }).first();
+  await alarmBellItem.waitFor({ state: "visible" });
+  await page.setExtraHTTPHeaders({});
+});
+
+test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reject UI, and leave notification removal on review", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const closePanelBtn = page.locator("button[aria-label='Close notifications']");
+  if (await closePanelBtn.isVisible().catch(() => false)) {
+    await closePanelBtn.click();
+  }
+
+  // 1. Employee submits a 2-day pending leave request with rich details (2026-11-24 to 2026-11-25)
+  const leaveRes = await page.evaluate(async () => {
+    const meRes = await fetch("/api/auth/me", { credentials: "include" });
+    const meData = await meRes.json();
+    const res = await fetch("/api/personal-leave", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": meData.csrfToken },
+      body: JSON.stringify({
+        reasonCategory: "personal",
+        details: "Attending technical certification interview",
+        startDate: "2026-11-24",
+        endDate: "2026-11-25",
+      }),
+    });
+    return { status: res.status, payload: await res.json() };
+  });
+  assert.equal(leaveRes.status, 201);
+  assert.equal(leaveRes.payload.status, "pending");
+
+  // 2. CEO signs in -> sees zoomed logo, People Status scrollable containers, and rich leave notification
+  await page.locator(".sidebar-logout").click();
+  await page.fill("#login-identifier", "ceo@metaminds.local");
+  await page.fill("#login-password", "Admin@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.locator(".people-status-panel").waitFor({ state: "visible" });
+
+  const uiChecks = await page.evaluate(() => {
+    const logoImg = document.querySelector(".brand-logo-img");
+    const compactGroup = document.querySelector(".people-status-profiles-compact");
+    const personStrong = document.querySelector(".people-status-copy strong");
+    return {
+      logoSrc: logoImg?.getAttribute("src") || "",
+      logoTransform: logoImg ? getComputedStyle(logoImg).transform : "",
+      compactOverflowY: compactGroup ? getComputedStyle(compactGroup).overflowY : "",
+      compactMaxHeight: compactGroup ? parseFloat(getComputedStyle(compactGroup).maxHeight || "0") : 0,
+      personFontSize: personStrong ? parseFloat(getComputedStyle(personStrong).fontSize || "0") : 0,
+    };
+  });
+  assert.equal(uiChecks.logoSrc, "/Company_Logo.png");
+  assert.notEqual(uiChecks.logoTransform, "none", "Expected Company_Logo.png to be zoomed cleanly in its frame.");
+  assert.equal(uiChecks.compactOverflowY, "auto");
+  assert.ok(uiChecks.compactMaxHeight > 0 && uiChecks.compactMaxHeight <= 300);
+  assert.ok(uiChecks.personFontSize >= 13.5, `Expected legible >= 13.5px name font, got ${uiChecks.personFontSize}`);
+  await capture("39_ceo_people_status_and_zoomed_logo.png");
+
+  // Open Bell -> verify rich employee leave notification with photo, ID badge, details & leave chips inside capsule card
+  await page.locator(".topbar-bell-btn").click();
+  const pendingLeaveNotif = page.locator(".notification-item.is-capsule", { hasText: "Attending technical certification interview" }).first();
+  await pendingLeaveNotif.waitFor({ state: "visible" });
+  await pendingLeaveNotif.locator("img.notification-actor-avatar").waitFor({ state: "visible" });
+  assert.ok((await pendingLeaveNotif.locator(".notification-leave-chips").innerText()).includes("2026-11-24"));
+  await capture("40_notifications_panel_capsule.png");
+  await closePanelBtn.click();
+
+  // 3. CEO opens Leave & Calendar, expands Reject form -> no right-edge clipping, submits reject -> notification removed
+  await page.locator(".side-nav button:has-text('Leave & Calendar')").click();
+  const targetRow = page.locator("tr", { hasText: "Attending technical certification interview" }).first();
+  await targetRow.waitFor({ state: "visible" });
+  await targetRow.getByRole("button", { name: /^Reject$/i }).click();
+
+  const rejectForm = targetRow.locator(".hub-reject-form");
+  await rejectForm.waitFor({ state: "visible" });
+  const rejectLayout = await rejectForm.evaluate((el) => {
+    const formRect = el.getBoundingClientRect();
+    const scrollEl = el.closest(".table-scroll");
+    const confirmBtn = el.querySelector("button[type='submit']");
+    const confirmRect = confirmBtn?.getBoundingClientRect();
+    const scrollRect = scrollEl?.getBoundingClientRect();
+    return {
+      overflowClipped: scrollEl ? scrollEl.scrollWidth > scrollEl.clientWidth + 2 : false,
+      fitsInsideTable: Boolean(confirmRect && scrollRect && confirmRect.right <= scrollRect.right + 2 && formRect.right <= scrollRect.right + 2),
+    };
+  });
+  assert.equal(rejectLayout.overflowClipped, false, `Expected leave table reject form not to overflow: ${JSON.stringify(rejectLayout)}`);
+  assert.equal(rejectLayout.fitsInsideTable, true, `Expected Confirm button cleanly visible inside table: ${JSON.stringify(rejectLayout)}`);
+  await capture("38_leave_reject_ui_fixed.png");
+
+  await rejectForm.locator("input").fill("Release freeze week coverage required.");
+  await rejectForm.getByRole("button", { name: /^Confirm$/i }).click();
+  await targetRow.getByText(/rejected/i).waitFor({ state: "visible" });
+
+  // Verify the notification for Arjun's reviewed leave was automatically removed from CEO's notifications
+  await page.locator(".topbar-bell-btn").click();
+  await page.waitForTimeout(250);
+  const remainingCount = await page.locator(".notification-item", { hasText: "Attending technical certification interview" }).count();
+  assert.equal(remainingCount, 0, "Expected employee leave notification to be removed after CEO reacted to the leave request.");
+});
+
+test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window at top and bottom bounds", async () => {
+  await page.setViewportSize({ width: 1440, height: 780 });
+  const closePanelBtn = page.locator("button[aria-label='Close notifications']");
+  if (await closePanelBtn.isVisible().catch(() => false)) {
+    await closePanelBtn.click();
+  }
+
+  // Seed enough future events & attendance rows so Future Events and Today's attendance scroll internally
+  await page.evaluate(async () => {
+    const meRes = await fetch("/api/auth/me", { credentials: "include" });
+    const meData = await meRes.json();
+    for (let i = 1; i <= 6; i += 1) {
+      await fetch("/api/events", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": meData.csrfToken },
+        body: JSON.stringify({
+          title: `Scroll Verification Session ${i}`,
+          description: `Verifying smooth window scroll chaining after container bounds (${i}).`,
+          eventDate: "2026-12-20",
+          startTime: `1${i}:00`,
+          endTime: `1${i}:45`,
+        }),
+      });
+    }
+  });
+
+  await page.locator(".side-nav button:has-text('Overview')").click();
+  await page.locator(".fe-scroll-region").waitFor({ state: "visible" });
+  await page.waitForFunction(() => {
+    const fe = document.querySelector(".fe-scroll-region");
+    return Boolean(fe && fe.scrollHeight > fe.clientHeight + 20);
+  }, null, { timeout: 6000 });
+
+  // Confirm all inline self-scrolling containers allow scroll chaining ('auto') while page overflows
+  const styles = await page.evaluate(() => {
+    const selectors = [
+      ".fe-scroll-region",
+      ".attendance-board-scroll",
+      ".overview-two-grid .department-list",
+      ".overview-two-grid .recent-list",
+      ".people-status-profiles-compact",
+    ];
+    return selectors.map((sel) => {
+      const el = document.querySelector(sel);
+      return {
+        sel,
+        exists: Boolean(el),
+        overscrollY: el ? getComputedStyle(el).overscrollBehaviorY : null,
+        scrollHeight: el ? el.scrollHeight : 0,
+        clientHeight: el ? el.clientHeight : 0,
+      };
+    });
+  });
+  for (const item of styles) {
+    assert.equal(item.exists, true, `Expected ${item.sel} on CEO Overview`);
+    assert.equal(item.overscrollY, "auto", `Expected ${item.sel} overscroll-behavior-y to be auto, got ${item.overscrollY}`);
+  }
+
+  // Test real wheel chaining inside .fe-scroll-region: start at top, wheel down to bottom -> window scrolls down
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    const fe = document.querySelector(".fe-scroll-region");
+    if (fe) fe.scrollTop = 0;
+  });
+  await page.waitForTimeout(100);
+
+  const box = await page.locator(".fe-scroll-region").boundingBox();
+  assert.ok(box && box.height > 40, "Expected visible Future Events scroll container bounding box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  for (let step = 0; step < 12; step += 1) {
+    await page.mouse.wheel(0, 220);
+    await page.waitForTimeout(45);
+  }
+
+  const afterDown = await page.evaluate(() => {
+    const fe = document.querySelector(".fe-scroll-region");
+    return {
+      windowY: window.scrollY,
+      feScrollTop: fe ? fe.scrollTop : 0,
+      feMaxScroll: fe ? fe.scrollHeight - fe.clientHeight : 0,
+    };
+  });
+  assert.ok(afterDown.feScrollTop >= afterDown.feMaxScroll - 4, `Expected Future Events to reach bottom (${JSON.stringify(afterDown)})`);
+  assert.ok(afterDown.windowY > 40, `Expected wheel down past Future Events bottom to scroll window (${JSON.stringify(afterDown)})`);
+
+  // Reposition cursor inside Future Events at the scrolled window position, wheel UP past top -> window scrolls back up
+  const boxMid = await page.locator(".fe-scroll-region").boundingBox();
+  assert.ok(boxMid, "Expected Future Events box while scrolled down");
+  await page.mouse.move(boxMid.x + boxMid.width / 2, Math.max(85, Math.min(boxMid.y + boxMid.height / 2, 740)));
+
+  for (let step = 0; step < 14; step += 1) {
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(45);
+  }
+
+  const afterUp = await page.evaluate(() => {
+    const fe = document.querySelector(".fe-scroll-region");
+    return {
+      windowY: window.scrollY,
+      feScrollTop: fe ? fe.scrollTop : -1,
+    };
+  });
+  assert.ok(afterUp.feScrollTop <= 2, `Expected Future Events to reach top (${JSON.stringify(afterUp)})`);
+  assert.ok(afterUp.windowY < afterDown.windowY - 20, `Expected wheel up past Future Events top to scroll window back up (${JSON.stringify(afterUp)}, down=${JSON.stringify(afterDown)})`);
+
+  // Verify redesigned People by department card & slightly smaller topbar avatar stack on CEO Overview
+  const deptAndStack = await page.evaluate(() => {
+    const stackAvatar = document.querySelector(".topbar-stack-avatar");
+    const stackMore = document.querySelector(".topbar-stack-more");
+    const rows = Array.from(document.querySelectorAll(".overview-departments .department-row"));
+    const firstBar = document.querySelector(".overview-departments .department-bar-track");
+    const gaps = [];
+    for (let i = 1; i < rows.length; i += 1) {
+      gaps.push(rows[i].getBoundingClientRect().top - rows[i - 1].getBoundingClientRect().bottom);
+    }
+    return {
+      avatarW: stackAvatar ? Math.round(stackAvatar.getBoundingClientRect().width) : 0,
+      moreH: stackMore ? Math.round(stackMore.getBoundingClientRect().height) : 0,
+      rowCount: rows.length,
+      hasBarTrack: Boolean(firstBar),
+      maxRowGap: gaps.length ? Math.max(...gaps) : 0,
+    };
+  });
+  assert.ok(deptAndStack.avatarW > 0 && deptAndStack.avatarW <= 36, `Expected smaller topbar stack avatar <= 36px, got ${deptAndStack.avatarW}`);
+  assert.ok(deptAndStack.moreH > 0 && deptAndStack.moreH <= 36, `Expected smaller topbar overflow badge <= 36px, got ${deptAndStack.moreH}`);
+  assert.ok(deptAndStack.rowCount >= 1 && deptAndStack.hasBarTrack, `Expected redesigned department rows with proportion bar: ${JSON.stringify(deptAndStack)}`);
+  assert.ok(deptAndStack.maxRowGap <= 24, `Expected compact spacing between department rows (<= 24px), got ${deptAndStack.maxRowGap}`);
+
+  // Also test wheel chaining over Today's attendance (.attendance-board-scroll)
+  const attBox = await page.locator(".attendance-board-scroll").boundingBox();
+  if (attBox && attBox.height > 20) {
+    await page.evaluate(() => {
+      const el = document.querySelector(".attendance-board-scroll");
+      el?.scrollIntoView({ block: "center" });
+    });
+    await page.waitForTimeout(100);
+    const startAttWinY = await page.evaluate(() => window.scrollY);
+    const centeredAttBox = await page.locator(".attendance-board-scroll").boundingBox();
+    assert.ok(centeredAttBox);
+    await page.mouse.move(centeredAttBox.x + centeredAttBox.width / 2, centeredAttBox.y + centeredAttBox.height / 2);
+    for (let step = 0; step < 8; step += 1) {
+      await page.mouse.wheel(0, 220);
+      await page.waitForTimeout(45);
+    }
+    const endAttWinY = await page.evaluate(() => window.scrollY);
+    assert.ok(endAttWinY > startAttWinY + 20, `Expected wheel over Today's attendance to chain to window (${startAttWinY} -> ${endAttWinY})`);
+  }
 });

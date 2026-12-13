@@ -13,12 +13,12 @@ import {
   Palmtree,
   Search,
   ShieldCheck,
-  SlidersHorizontal,
   Table2,
 } from "lucide-react";
 import type { Attendance, Leave, NotifyFn, User } from "../../types";
 import { api, durationLabel, formatDate, formatTime, shortEmployeeId } from "../../services/api";
 import { CustomMonthPicker } from "../../components/ui/CustomMonthPicker";
+import { CustomSelect } from "../../components/ui/CustomSelect";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -406,21 +406,21 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
                     onChange={(event) => setSearchQuery(event.target.value)}
                   />
                 </label>
-                <label className="pa-pill-control">
-                  <SlidersHorizontal size={14} />
-                  <select
-                    aria-label="Filter attendance status"
-                    value={statusFilter}
-                    onChange={(event) => setStatusFilter(event.target.value as TimelineFilter)}
-                  >
-                    <option value="all">All statuses</option>
-                    <option value="complete">Complete</option>
-                    <option value="in_progress">In progress</option>
-                    <option value="partial">Partial</option>
-                    <option value="leave">On leave</option>
-                    <option value="exception">Exceptions</option>
-                  </select>
-                </label>
+                <CustomSelect
+                  className="att-status-select pa-status-select"
+                  searchable={false}
+                  ariaLabel="Filter attendance status"
+                  value={statusFilter}
+                  onChange={(next) => setStatusFilter(next as TimelineFilter)}
+                  options={[
+                    { value: "all", label: "All statuses" },
+                    { value: "complete", label: "Complete" },
+                    { value: "in_progress", label: "In progress" },
+                    { value: "partial", label: "Partial" },
+                    { value: "leave", label: "On leave" },
+                    { value: "exception", label: "Exceptions" },
+                  ]}
+                />
                 <button
                   type="button"
                   className="pa-pill-btn"
@@ -647,23 +647,51 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
                           ? Math.min(100, Math.round((row.workedMinutes / expectedMinutes) * 100))
                           : null;
                       const status = percentage === null ? null : percentage >= 100 ? "complete" : "partial";
+                      const clickableEmployeeId = user.role !== "employee" && row.employeeRowId ? row.employeeRowId : null;
                       return (
-                        <tr key={`${row.date}-${index}`}>
+                        <tr
+                          key={`${row.date}-${index}`}
+                          className={clickableEmployeeId ? "table-row-interactive" : undefined}
+                          onClick={() => clickableEmployeeId && setSelectedEmployeeId(clickableEmployeeId)}
+                        >
                           {user.role !== "employee" && (
                             <td>
-                              <div className="employee-cell-with-avatar">
-                                <UserAvatar
-                                  user={{ name: row.name || "Employee", photoUrl: row.photoUrl }}
-                                  className="table-avatar"
-                                />
-                                <div>
-                                  <div className="emp-name-with-id">
-                                    <strong>{row.name}</strong>
-                                    {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
+                              {clickableEmployeeId ? (
+                                <button
+                                  type="button"
+                                  className="table-person"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setSelectedEmployeeId(clickableEmployeeId);
+                                  }}
+                                >
+                                  <UserAvatar
+                                    user={{ name: row.name || "Employee", photoUrl: row.photoUrl }}
+                                    className="table-avatar"
+                                  />
+                                  <div>
+                                    <div className="emp-name-with-id">
+                                      <strong>{row.name}</strong>
+                                      {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
+                                    </div>
+                                    <small className="table-sub">{row.position || "Employee"}</small>
                                   </div>
-                                  <small className="table-sub">{row.position || "Employee"}</small>
+                                </button>
+                              ) : (
+                                <div className="employee-cell-with-avatar">
+                                  <UserAvatar
+                                    user={{ name: row.name || "Employee", photoUrl: row.photoUrl }}
+                                    className="table-avatar"
+                                  />
+                                  <div>
+                                    <div className="emp-name-with-id">
+                                      <strong>{row.name}</strong>
+                                      {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
+                                    </div>
+                                    <small className="table-sub">{row.position || "Employee"}</small>
+                                  </div>
                                 </div>
-                              </div>
+                              )}
                             </td>
                           )}
                           <td>{formatDate(row.date)}</td>

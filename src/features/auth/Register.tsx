@@ -348,7 +348,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     setForm((current) => ({ ...current, [key]: value }));
   }
 
-  const [photoDragOver, setPhotoDragOver] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState("");
@@ -385,7 +384,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
       setCameraError(name === "NotAllowedError"
         ? "Camera permission was denied. Allow camera access in your browser's site settings and try again."
         : name === "NotFoundError"
-          ? "No camera was found on this device. You can upload a photo instead."
+          ? "No camera was found on this device. Connect a camera or update your headshot later in Profile."
           : "Unable to open the camera. Close other apps using the camera and try again.");
       setShowCamera(true);
     }
@@ -423,21 +422,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     closeRegistrationCamera();
   }
 
-  function handlePhotoFile(file: File) {
-    if (!file.type.startsWith("image/")) {
-      setError("Please choose a valid image file (JPG, PNG, or WebP).");
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setError("Profile image must be less than 2MB.");
-      return;
-    }
-    setError("");
-    const reader = new FileReader();
-    reader.onload = () => update("photoUrl", reader.result as string);
-    reader.readAsDataURL(file);
-  }
-
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
@@ -455,6 +439,30 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         }
         if (!form.emergencyName.trim() || !form.emergencyRelationship.trim() || !form.emergencyPhone.trim()) {
           throw new Error("Please complete all emergency contact details.");
+        }
+        const normText = (v: string) => v.trim().toLowerCase().replace(/\s+/g, " ");
+        const normDigits = (v: string) => {
+          const d = v.replace(/\D/g, "");
+          return d.length > 10 ? d.slice(-10) : d;
+        };
+        const fNorm = normText(form.firstName);
+        const lNorm = normText(form.lastName);
+        const fullNorm = normText(`${form.firstName} ${form.lastName}`);
+        const eNorm = normText(form.emergencyName);
+        const fToken = fNorm.split(" ")[0] || "";
+        const eToken = eNorm.split(" ")[0] || "";
+        if (
+          eNorm === fNorm
+          || eNorm === fullNorm
+          || eNorm === lNorm
+          || (fToken.length >= 2 && eToken === fToken)
+        ) {
+          throw new Error("Emergency contact name cannot match your legal first name or full name.");
+        }
+        const pDigits = normDigits(form.phone);
+        const epDigits = normDigits(form.emergencyPhone);
+        if (pDigits && epDigits && pDigits === epDigits) {
+          throw new Error("Emergency contact phone number cannot match your personal mobile number.");
         }
         await api("/api/applications/verification/start", {
           method: "POST",
@@ -475,7 +483,8 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
       if (step === 3) {
         if (!form.position.trim()) throw new Error("Please specify your position / role.");
         if (!form.department.trim()) throw new Error("Please specify your department or practice area.");
-        if (!form.discussedSalary.trim()) throw new Error("Please provide your discussed salary.");
+        // Discussed salary validation temporarily commented out while payroll settings are paused.
+        // if (!form.discussedSalary.trim()) throw new Error("Please provide your discussed salary.");
         if (form.password.length < 12) throw new Error("Password must be at least 12 characters.");
         if (!/[A-Z]/.test(form.password)) throw new Error("Password must include at least one capital letter (A-Z).");
         if (!/[0-9]/.test(form.password)) throw new Error("Password must include at least one number (0-9).");
@@ -611,7 +620,8 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           <i className={step >= 3 ? "step-connector-active" : ""} aria-hidden="true" />
           <div className={`step-item ${step === 3 ? "step-active" : step > 3 ? "step-complete" : ""}`} role="listitem">
             <span className="step-number">{step > 3 ? <Check size={15} /> : "3"}</span>
-            <span className="step-copy"><small>STEP 03</small><strong>Role & Salary</strong></span>
+            {/* Temporarily renamed from Role & Salary while payroll settings are commented out */}
+            <span className="step-copy"><small>STEP 03</small><strong>Role &amp; Setup</strong></span>
           </div>
           <i className={step >= 4 ? "step-connector-active" : ""} aria-hidden="true" />
           <div className={`step-item ${step === 4 ? "step-active" : ""}`} role="listitem">
@@ -689,27 +699,18 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 />
               </label>
               <div
-                className={`photo-card-box full-width ${photoDragOver ? "photo-card-dragover" : ""} ${form.photoUrl ? "photo-card-filled" : ""}`}
-                onDragOver={(e) => { e.preventDefault(); setPhotoDragOver(true); }}
-                onDragLeave={() => setPhotoDragOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setPhotoDragOver(false);
-                  const file = e.dataTransfer.files?.[0];
-                  if (file) handlePhotoFile(file);
-                }}
+                className={`photo-card-box full-width ${form.photoUrl ? "photo-card-filled" : ""}`}
               >
                 <div className="photo-card-head">
                   <span className="photo-field-label">Profile Photograph (Headshot)</span>
-                  <p className="photo-field-desc">Upload a clean passport-style headshot for your official ID card and team directory.</p>
+                  <p className="photo-field-desc">Capture a live passport-style headshot using your camera for your official ID card and team directory. You can update it later in your Profile.</p>
                 </div>
 
                 <div className="photo-card-body">
                   <div
-
-  className="photo-avatar-wrap"
-  title="Employee profile photograph" 
-  >
+                    className="photo-avatar-wrap"
+                    title="Employee profile photograph"
+                  >
                     {form.photoUrl ? (
                       <img src={form.photoUrl} alt="Applicant headshot preview" className="photo-avatar-img" />
                     ) : (
@@ -718,32 +719,21 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                       </div>
                     )}
                     <button
-  type="button"
-  className="photo-avatar-badge"
-  aria-label="Open camera"
-  title="Open camera"
-  onClick={(event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    console.log("CAMERA BUTTON CLICKED");
-    void openRegistrationCamera();
-  }}
->
-  <Camera size={13} />
-</button>
+                      type="button"
+                      className="photo-avatar-badge"
+                      aria-label={form.photoUrl ? "Retake photo" : "Open camera"}
+                      title={form.photoUrl ? "Retake photo" : "Open camera"}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void openRegistrationCamera();
+                      }}
+                    >
+                      <Camera size={13} />
+                    </button>
                   </div>
 
                   <div className="photo-meta-col">
-                    <input
-                      type="file"
-                      id="reg-photo-upload"
-                      accept="image/png, image/jpeg, image/jpg, image/webp"
-                      style={{ display: "none" }}
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file) handlePhotoFile(file);
-                      }}
-                    />
                     <input
                       ref={mobileCameraInputRef}
                       type="file"
@@ -774,16 +764,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                         onClick={openRegistrationCamera}
                       >
                         <Camera size={14} />
-                        Open camera
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        className="photo-upload-btn"
-                        onClick={() => document.getElementById("reg-photo-upload")?.click()}
-                      >
-                        <Upload size={14} />
-                        {form.photoUrl ? "Change photograph" : "Upload photograph"}
+                        {form.photoUrl ? "Retake photo" : "Open camera"}
                       </Button>
                       {form.photoUrl && (
                         <Button
@@ -823,11 +804,11 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                       </div>
                     )}
                     <div className="photo-guidelines">
-                      <span>JPG, PNG or WebP</span>
-                      <span aria-hidden="true">•</span>
-                      <span>Max 2 MB</span>
+                      <span>Live camera capture</span>
                       <span aria-hidden="true">•</span>
                       <span>Passport headshot recommended</span>
+                      <span aria-hidden="true">•</span>
+                      <span>Editable later in Profile</span>
                     </div>
                   </div>
                 </div>
@@ -876,11 +857,13 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                   <option value="remote">Remote (India)</option>
                 </select>
               </label>
+              {/* Discussed Monthly Salary temporarily commented out while payroll settings are removed.
               <label className="full-width">
                 <span>Discussed Monthly Salary (₹ INR) <b>*</b></span>
                 <input required maxLength={50} value={form.discussedSalary} onChange={(event) => update("discussedSalary", event.target.value)} placeholder="e.g. ₹60,000 / month or 60000" />
                 <small className="field-help">Monthly compensation discussed during the interview for CEO review. This does not create a payroll structure or authorize payment.</small>
               </label>
+              */}
 
               {/* Explicit hidden username field with applicant email so browsers never associate position with password */}
               <input

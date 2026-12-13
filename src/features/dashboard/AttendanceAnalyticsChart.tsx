@@ -11,6 +11,7 @@ import {
 } from "recharts";
 import type { Dashboard } from "../../types";
 import { api } from "../../services/api";
+import { CustomSelect } from "../../components/ui/CustomSelect";
 import { LoadingState } from "../../components/ui/LoadingState";
 
 type AnalyticsRange = "day" | "month" | "year";
@@ -111,26 +112,33 @@ export function AttendanceAnalyticsChart({
           <p>Average recorded work hours across the selected team or employee.</p>
         </div>
         <div className="attendance-analytics-controls">
-          <select
-            aria-label="Team for attendance analytics"
-            value={selectedTeamId ?? ""}
-            onChange={(event) => changeTeam(event.target.value)}
-          >
-            <option value="">All teams</option>
-            {teamOptions.map((team) => (
-              <option key={team.id} value={team.id}>{team.name}</option>
-            ))}
-          </select>
-          <select
-            aria-label="Employee for attendance analytics"
-            value={selectedEmployeeId ?? ""}
-            onChange={(event) => setSelectedEmployeeId(event.target.value ? Number(event.target.value) : null)}
-          >
-            <option value="">All employees</option>
-            {employeeOptions.map((person) => (
-              <option key={person.id} value={person.id}>{person.name}</option>
-            ))}
-          </select>
+          <CustomSelect
+            ariaLabel="Team for attendance analytics"
+            searchable={false}
+            value={selectedTeamId ? String(selectedTeamId) : ""}
+            onChange={changeTeam}
+            placeholder="All teams"
+            options={[
+              { value: "", label: "All teams" },
+              ...teamOptions.map((team) => ({ value: String(team.id), label: team.name })),
+            ]}
+          />
+          <CustomSelect
+            ariaLabel="Employee for attendance analytics"
+            searchable
+            searchPlaceholder="Filter staff..."
+            value={selectedEmployeeId ? String(selectedEmployeeId) : ""}
+            onChange={(next) => setSelectedEmployeeId(next ? Number(next) : null)}
+            placeholder="All employees"
+            options={[
+              { value: "", label: "All employees" },
+              ...employeeOptions.map((person) => ({
+                value: String(person.id),
+                label: person.name,
+                hint: person.position || undefined,
+              })),
+            ]}
+          />
           <div className="analytics-range-tabs" aria-label="Attendance analytics period">
             {(["day", "month", "year"] as AnalyticsRange[]).map((option) => (
               <button
