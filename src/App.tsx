@@ -1,11 +1,13 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { Check, X } from "lucide-react";
+import { AlarmClock, BellRing, CalendarDays, Check, ClipboardList, X } from "lucide-react";
 
 import type { User, Section } from "./types";
 import { sectionTitles } from "./types";
 import { api } from "./services/api";
+import { bindNotificationAudioUnlock, playMeetingAlarmSound, playNotificationSound } from "./services/sound";
 
 import { BrandMark, LoadingState } from "./components/ui";
+import { UserAvatar } from "./components/ui/UserAvatar";
 import {
   Sidebar,
   Topbar,
@@ -35,6 +37,77 @@ import { EmployeeLeavePage } from "./features/leave/EmployeeLeavePage";
 // import { PayrollPage } from "./features/payroll";
 import { SettingsPage } from "./features/settings";
 import { AuditPage } from "./features/audit";
+
+type PortalNotificationItem = {
+  id: number;
+  category: string;
+  title: string;
+  message: string;
+  readAt: string | null;
+  createdAt: string;
+  metadata?: {
+    kind?: string;
+    eventId?: number;
+    eventDate?: string;
+    startTime?: string;
+    endTime?: string;
+    minutesUntilStart?: number;
+    startDate?: string;
+    endDate?: string;
+    workingDays?: number;
+    reasonLabel?: string;
+    details?: string;
+    exemption?: boolean;
+  } | null;
+  actor?: {
+    name: string;
+    employeeId: string | null;
+    photoUrl: string | null;
+    position: string | null;
+  } | null;
+};
+
+function isMeetingAlarmItem(item: PortalNotificationItem): boolean {
+  return item.category === "meeting_alarm" || item.metadata?.kind === "meeting_alarm";
+}
+
+function edgeAlertSubtitle(alert: PortalNotificationItem, isMeetingAlarm: boolean): string {
+  if (isMeetingAlarm) {
+    const cleanTitle = alert.title.replace(/^Meeting starting [^:]+:\s*/i, "");
+    const timeWindow = alert.metadata?.startTime
+      ? ` · ${alert.metadata.startTime}${alert.metadata.endTime ? `–${alert.metadata.endTime}` : ""}`
+      : "";
+    return `${cleanTitle}${timeWindow}`;
+  }
+  if (alert.category === "leave" && alert.metadata?.startDate) {
+    const range =
+      alert.metadata.startDate === alert.metadata.endDate || !alert.metadata.endDate
+        ? alert.metadata.startDate
+        : `${alert.metadata.startDate} – ${alert.metadata.endDate}`;
+    const days = alert.metadata.workingDays ? ` (${alert.metadata.workingDays}d)` : "";
+    return `${alert.metadata.reasonLabel || "Leave request"} · ${range}${days}`;
+  }
+  if (alert.actor) {
+    const escapedName = alert.actor.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return alert.message.replace(new RegExp(`^${escapedName}(?:\\s*\\([^)]+\\))?\\s*`), "").trim() || alert.title;
+  }
+  return alert.message;
+}
+
+export type AuthenticatorChallenge = {
+  authenticatorRequired: true;
+  challengeToken: string;
+  setupRequired: boolean;
+  expectedEmail: string;
+  officeHours: string;
+  manualKey?: string;
+  otpauthUri?: string;
+  qrSvg?: string;
+};
+
+export type LoginResult =
+  | { authenticated: true; user: User }
+  | AuthenticatorChallenge;
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -70,6 +143,7 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [messagesOpen, setMessagesOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [edgeAlerts, setEdgeAlerts] = useState<PortalNotificationItem[]>([]);
   const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null);
 
   const activationToken = useMemo(
@@ -100,6 +174,20 @@ export function App() {
   }
 
   const toastTimerRef = useRef<number | null>(null);
+  const edgeTimersRef = useRef<Map<number, number>>(new Map());
+
+  useEffect(() => {
+    bindNotificationAudioUnlock();
+  }, []);
+
+  const dismissEdgeAlert = useCallback((id: number) => {
+    const existingTimer = edgeTimersRef.current.get(id);
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
+      edgeTimersRef.current.delete(id);
+    }
+    setEdgeAlerts((current) => current.filter((item) => item.id !== id));
+  }, []);
 
   const notify = useCallback((message: string, kind: "success" | "error" = "success") => {
     setToast({ text: message, kind });
@@ -116,24 +204,138 @@ export function App() {
     setUser((current) => (current ? { ...current, photoUrl } : current));
   }, []);
 
+  const scheduleEdgeDismiss = useCallback((item: PortalNotificationItem) => {
+    const existing = edgeTimersRef.current.get(item.id);
+    if (existing) {
+      window.clearTimeout(existing);
+    }
+    const timeoutMs = isMeetingAlarmItem(item) ? 25000 : 7500;
+    const t = window.setTimeout(() => dismissEdgeAlert(item.id), timeoutMs);
+    edgeTimersRef.current.set(item.id, t);
+  }, [dismissEdgeAlert]);
+
+  const pauseEdgeDismiss = useCallback((id: number) => {
+    const existing = edgeTimersRef.current.get(id);
+    if (existing) {
+      window.clearTimeout(existing);
+      edgeTimersRef.current.delete(id);
+    }
+  }, []);
+
   const refreshHeaderStatus = useCallback(() => {
     if (!user) return;
-    api<Array<{ readAt: string | null }>>("/api/notifications")
-      .then((items) => setUnreadCount(items.filter((item) => !item.readAt).length))
+    api<PortalNotificationItem[]>("/api/notifications")
+      .then((items) => {
+        const unread = items.filter((item) => !item.readAt);
+        setUnreadCount(unread.length);
+        const activeUnreadIds = new Set(unread.map((item) => item.id));
+        setEdgeAlerts((current) => current.filter((entry) => activeUnreadIds.has(entry.id)));
+
+        const storageKey = `metaminds-popped-notifs-${user.id}`;
+        let seenIds = new Set<number>();
+        try {
+          const parsed = JSON.parse(window.sessionStorage.getItem(storageKey) || "[]");
+          if (Array.isArray(parsed)) seenIds = new Set(parsed.map(Number));
+        } catch {
+          seenIds = new Set<number>();
+        }
+
+        const freshUnread = unread.filter((item) => !seenIds.has(item.id));
+        if (freshUnread.length > 0) {
+          for (const item of freshUnread) seenIds.add(item.id);
+          try {
+            window.sessionStorage.setItem(storageKey, JSON.stringify([...seenIds].slice(-100)));
+          } catch {}
+
+          const meetingAlarms = freshUnread.filter(isMeetingAlarmItem);
+          if (meetingAlarms.length > 0) {
+            playMeetingAlarmSound(meetingAlarms[0].metadata?.eventId);
+          } else {
+            playNotificationSound();
+          }
+
+          const leadAnnouncement = meetingAlarms[0] || freshUnread[0];
+          const docWithAriaNotify = document as unknown as { ariaNotify?: (text: string) => void };
+          if (typeof docWithAriaNotify.ariaNotify === "function" && leadAnnouncement) {
+            docWithAriaNotify.ariaNotify(`${leadAnnouncement.title}. ${leadAnnouncement.message}`);
+          }
+
+          const newestSlice = freshUnread.slice(0, 3);
+          setEdgeAlerts((current) => {
+            const existingIds = new Set(current.map((entry) => entry.id));
+            const appended = newestSlice.filter((entry) => !existingIds.has(entry.id));
+            return [...appended, ...current].slice(0, 3);
+          });
+          for (const entry of newestSlice) {
+            if (!edgeTimersRef.current.has(entry.id)) {
+              scheduleEdgeDismiss(entry);
+            }
+          }
+        }
+      })
       .catch(() => {});
     api<{ emailConfigured: boolean }>("/api/health")
       .then((res) => setEmailConfigured(res.emailConfigured))
       .catch(() => {});
-  }, [user]);
+  }, [user, scheduleEdgeDismiss]);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const alarmTimers: number[] = [];
+
+    const scheduleUpcomingMeetingChecks = () => {
+      for (const timerId of alarmTimers.splice(0)) {
+        window.clearTimeout(timerId);
+      }
+      api<Array<{ id: number; startAtUtc?: string | null }>>("/api/events")
+        .then((events) => {
+          if (cancelled) return;
+          const nowMs = Date.now();
+          for (const ev of events) {
+            if (!ev.startAtUtc) continue;
+            const startMs = Date.parse(ev.startAtUtc);
+            if (!Number.isFinite(startMs)) continue;
+            const triggerAtMs = startMs - 5 * 60_000;
+            const delayMs = triggerAtMs - nowMs;
+            // Schedule exact check at T-5min (capped cleanly inside 24h to avoid Node/browser 32-bit timer overflow).
+            if (delayMs >= 0 && delayMs <= 24 * 60 * 60_000) {
+              const t = window.setTimeout(() => refreshHeaderStatus(), delayMs + 200);
+              alarmTimers.push(t);
+            }
+          }
+        })
+        .catch(() => {});
+    };
+
+    scheduleUpcomingMeetingChecks();
+    window.addEventListener("metaminds:events-updated", scheduleUpcomingMeetingChecks);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("metaminds:events-updated", scheduleUpcomingMeetingChecks);
+      for (const timerId of alarmTimers) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [user, refreshHeaderStatus]);
 
   useEffect(() => {
     if (!user) {
       setUnreadCount(0);
+      setEdgeAlerts([]);
       return;
     }
     refreshHeaderStatus();
-    const timer = window.setInterval(refreshHeaderStatus, 30000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(refreshHeaderStatus, 6000);
+    const onRefreshEvent = () => refreshHeaderStatus();
+    const onFocus = () => refreshHeaderStatus();
+    window.addEventListener("metaminds:refresh-notifications", onRefreshEvent);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("metaminds:refresh-notifications", onRefreshEvent);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [user, section, refreshHeaderStatus]);
 
   useEffect(() => {
@@ -148,25 +350,49 @@ export function App() {
       });
   }, []);
 
-  async function login(identifier: string, password: string) {
-    const result = await api<{ user: User; csrfToken: string }>("/api/auth/login", {
+  async function login(identifier: string, password: string): Promise<LoginResult> {
+    const result = await api<({ user: User; csrfToken: string } & { authenticatorRequired?: false }) | AuthenticatorChallenge>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ identifier, password }),
     });
-    setUser(result.user);
+    if ("authenticatorRequired" in result && result.authenticatorRequired) {
+      return result;
+    }
+    const loggedInUser = (result as { user: User }).user;
+    setUser(loggedInUser);
     setSection("overview");
+    return { authenticated: true, user: loggedInUser };
+  }
+
+  function completeAuthenticatorLogin(verifiedUser: User) {
+    setUser(verifiedUser);
+    setSection("overview");
+  }
+
+  async function openEdgeNotification(item: PortalNotificationItem) {
+    dismissEdgeAlert(item.id);
+    try {
+      await api("/api/notifications/read", { method: "POST", body: JSON.stringify({ id: item.id }) });
+      setUnreadCount((count) => Math.max(0, count - 1));
+    } catch {}
+    if (item.category === "task") setSection("team_work");
+    else if (item.category === "event" || item.category === "meeting_alarm") setSection("overview");
+    else if (item.category === "leave" || item.category === "holiday") setSection("leave");
+    else if (item.category === "attendance") setSection("attendance");
+    else if (item.category === "application" && user?.role === "ceo") setSection("applications");
+    else setNotificationsOpen(true);
   }
 
   async function logout() {
     try {
       await api("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
-      setUser(null);
       const session = await api<{ csrfToken: string }>("/api/auth/me");
       if (!session.csrfToken) {
         throw new Error(
           "A new sign-in session could not be prepared. Refresh the page and try again.",
         );
       }
+      setUser(null);
       notify("You have signed out.");
     } catch (caught) {
       notify(caught instanceof Error ? caught.message : "Unable to sign out.", "error");
@@ -238,7 +464,11 @@ export function App() {
       <>
         <Login
           onLogin={login}
+          onAuthenticatorSuccess={completeAuthenticatorLogin}
           onForgot={() => setResetMode(true)}
+          onRegister={(token) => {
+            if (token) setCandidateInviteToken(token);
+          }}
           initialIdentifier={prefilledIdentifier}
         />
         {error && (
@@ -277,7 +507,7 @@ export function App() {
       <main className="main-area">
         <Topbar
           user={user}
-          title={sectionTitles[section]}
+          title={section === "settings" && user.role === "team_lead" ? "Team Lead settings" : sectionTitles[section]}
           unreadCount={unreadCount}
           emailConfigured={emailConfigured}
           onMenu={() => setMenuOpen(true)}
@@ -290,14 +520,16 @@ export function App() {
         {/* {section === "intelligence" && <PeopleIntelligencePage user={user} notify={notify} />} */}
         {section === "team_work" && <TeamTasksPage user={user} notify={notify} />}
         {section === "applications" && user.role === "ceo" && (
-          <ApplicationsPage notify={notify} />
+          <ApplicationsPage notify={notify} onOpenSettings={() => setSection("settings")} />
         )}
         {section === "employees" && <DirectoryPage user={user} notify={notify} />}
         {section === "profile" && <EmployeeProfilePage user={user} notify={notify} onPhotoChange={updatePhotoUrl} />}
         {section === "attendance" && <AttendancePage user={user} notify={notify} />}
         {section === "leave" && (user.role === "employee" ? <EmployeeLeavePage user={user} notify={notify} /> : <ManageLeavePage user={user} notify={notify} />)}
         {/* {section === "payroll" && user.role === "ceo" && <PayrollPage />} */}
-        {section === "settings" && user.role === "ceo" && <SettingsPage notify={notify} />}
+        {section === "settings" && (user.role === "ceo" || user.role === "team_lead") && (
+          <SettingsPage user={user} notify={notify} onNavigate={setSection} />
+        )}
         {section === "audit" && user.role === "ceo" && <AuditPage notify={notify} />}
       </main>
       {notificationsOpen && (
@@ -319,6 +551,81 @@ export function App() {
         <div className={`toast ${toast.kind === "error" ? "toast-error" : ""}`} role="status">
           {toast.kind === "error" ? <X size={17} /> : <Check size={17} />}
           {toast.text}
+        </div>
+      )}
+      {!notificationsOpen && edgeAlerts.length > 0 && (
+        <div className="notification-edge-stack" role="region" aria-label="New notifications">
+          {edgeAlerts.map((alert) => {
+            const isMeetingAlarm = isMeetingAlarmItem(alert);
+            return (
+              <div
+                key={alert.id}
+                className={`notification-edge-card is-edge-capsule ${isMeetingAlarm ? "is-meeting-alarm" : ""}`}
+                role={isMeetingAlarm ? "alert" : "status"}
+                onMouseEnter={() => pauseEdgeDismiss(alert.id)}
+                onMouseLeave={() => scheduleEdgeDismiss(alert)}
+                onFocusCapture={() => pauseEdgeDismiss(alert.id)}
+                onBlurCapture={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    scheduleEdgeDismiss(alert);
+                  }
+                }}
+              >
+                {alert.actor ? (
+                  <UserAvatar
+                    user={{ name: alert.actor.name, photoUrl: alert.actor.photoUrl }}
+                    className={`notification-edge-avatar ${isMeetingAlarm ? "is-alarm" : ""}`}
+                  />
+                ) : (
+                  <div className={`notification-edge-icon ${isMeetingAlarm ? "is-alarm" : ""}`}>
+                    {isMeetingAlarm ? (
+                      <AlarmClock size={17} />
+                    ) : alert.category === "task" ? (
+                      <ClipboardList size={16} />
+                    ) : alert.category === "event" ? (
+                      <CalendarDays size={16} />
+                    ) : (
+                      <BellRing size={16} />
+                    )}
+                  </div>
+                )}
+                <div className="notification-edge-capsule-body">
+                  <div className="notification-edge-headline">
+                    {isMeetingAlarm ? (
+                      <span className="notification-edge-kicker is-alarm">
+                        {alert.metadata?.minutesUntilStart === 0
+                          ? "Meeting alarm · Now"
+                          : `Meeting alarm · In ${alert.metadata?.minutesUntilStart ?? 5}m`}
+                      </span>
+                    ) : alert.actor ? (
+                      <span className="notification-actor-meta">
+                        <span className="notification-actor-name">{alert.actor.name}</span>
+                        {alert.actor.employeeId && (
+                          <span className="notification-actor-id">{alert.actor.employeeId}</span>
+                        )}
+                      </span>
+                    ) : (
+                      <strong className="notification-edge-capsule-title">{alert.title}</strong>
+                    )}
+                  </div>
+                  <p className="notification-edge-subtitle">{edgeAlertSubtitle(alert, isMeetingAlarm)}</p>
+                </div>
+                <div className="notification-edge-capsule-actions">
+                  <button type="button" className="notification-edge-open-pill" onClick={() => void openEdgeNotification(alert)}>
+                    {isMeetingAlarm ? "View" : "Open"}
+                  </button>
+                  <button
+                    type="button"
+                    className="notification-edge-close"
+                    aria-label="Dismiss notification popup"
+                    onClick={() => dismissEdgeAlert(alert.id)}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CustomDatePicker } from "./components/ui/CustomDatePicker";
 import { durationLabel, formatTime } from "./services/api";
 
@@ -43,6 +43,8 @@ export type WorkHoursLollipopChartProps = {
   maxDate?: string;
   dateDetail?: WorkHoursDateDetail | null;
   timezone?: string;
+  targetConfigured?: boolean;
+  expectedTargetMinutes?: number;
   className?: string;
 };
 
@@ -62,11 +64,32 @@ export function WorkHoursLollipopChart({
   maxDate,
   dateDetail,
   timezone,
+  targetConfigured = true,
+  expectedTargetMinutes = 480,
   className = "",
 }: WorkHoursLollipopChartProps) {
   const chartId = useId().replace(/:/g, "_");
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const [containerWidth, setContainerWidth] = useState(720);
   const [internalPeriod, setInternalPeriod] = useState<PeriodType>("daily");
   const currentPeriod = externalPeriod ?? internalPeriod;
+
+  useLayoutEffect(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 240) setContainerWidth(Math.min(1200, Math.max(320, w)));
+    };
+    syncWidth();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => syncWidth());
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
 
   const dataset: WorkHoursItem[] = useMemo(() => {
     if (!data || data.length === 0) return [];
@@ -130,15 +153,15 @@ export function WorkHoursLollipopChart({
     }
   }
 
-  // Geometry
-  const svgWidth = 680;
-  const svgHeight = 270;
-  const chartLeft = 52;
-  const chartRight = 652;
-  const chartTop = 32;
-  const chartBottom = 206;
+  // Dynamic full-width SVG geometry matching container aspect 1:1
+  const svgWidth = containerWidth;
+  const svgHeight = 258;
+  const chartLeft = 36;
+  const chartRight = svgWidth - 14;
+  const chartTop = 28;
+  const chartBottom = 196;
   const chartPlotHeight = chartBottom - chartTop;
-  const chartPlotWidth = chartRight - chartLeft;
+  const chartPlotWidth = Math.max(120, chartRight - chartLeft);
 
   // Dynamic scale ensuring work hours exceeding 8h are fully visible without clipping
   const maxHoursInData = dataset.reduce((max, d) => Math.max(max, d.hours), 0);
@@ -164,10 +187,14 @@ export function WorkHoursLollipopChart({
   }
 
   const count = dataset.length;
-  const step = count > 1 ? chartPlotWidth / count : chartPlotWidth;
+  const sidePad = count > 1
+    ? Math.min(40, Math.max(18, chartPlotWidth * (count > 8 ? 0.035 : 0.06)))
+    : chartPlotWidth / 2;
+  const usableSpan = Math.max(1, chartPlotWidth - sidePad * 2);
+  const step = count > 1 ? usableSpan / (count - 1) : 0;
 
   const points = dataset.map((item, idx) => {
-    const cx = chartLeft + (idx + 0.5) * step;
+    const cx = count > 1 ? chartLeft + sidePad + idx * step : chartLeft + chartPlotWidth / 2;
     const isZero = !item.hasRecord || item.hours <= 0.02;
     const cy = isZero ? chartBottom : getY(item.hours);
     const isSelected = item.id === activeSelectedId;
@@ -186,11 +213,14 @@ export function WorkHoursLollipopChart({
   const tooltipHeight = 34;
   const beamWidth = 28;
 
-  const isRightEdge = selectedPoint ? selectedPoint.cx + beamWidth / 2 + tooltipWidth + 16 > chartRight : false;
+  const isRightEdge = selectedPoint ? selectedPoint.cx + beamWidth / 2 + tooltipWidth + 12 > chartRight : false;
   const tooltipX = selectedPoint
-    ? isRightEdge
-      ? selectedPoint.cx - beamWidth / 2 - tooltipWidth - 8
-      : selectedPoint.cx + beamWidth / 2 + 8
+    ? Math.max(
+        chartLeft + 6,
+        isRightEdge
+          ? selectedPoint.cx - beamWidth / 2 - tooltipWidth - 8
+          : selectedPoint.cx + beamWidth / 2 + 8,
+      )
     : 0;
 
   const benchmarkY = getY(8);
@@ -246,11 +276,23 @@ export function WorkHoursLollipopChart({
   }
 
   const tooltipInfo = getTooltipContent(selectedPoint);
+  const selectedMinutes = selectedPoint?.workedMinutes ?? Math.round((selectedPoint?.hours ?? 0) * 60);
+  const targetCompletionSummary = (() => {
+    if (!selectedPoint || selectedPoint.status === "weekly_off" || selectedPoint.status === "company_holiday") {
+      return "";
+    }
+    if (!targetConfigured) return "Target not configured";
+    if (currentPeriod === "daily" && selectedPoint.hasRecord && selectedMinutes > 0 && expectedTargetMinutes > 0) {
+      const pct = Math.min(100, Math.round((selectedMinutes / expectedTargetMinutes) * 100));
+      return `${pct}% of ${Math.round(expectedTargetMinutes / 60)}h completed`;
+    }
+    return "";
+  })();
 
   return (
     <section className={`panel chart-panel report-hours-panel work-hours-lollipop-card ${className}`}>
       <div className="panel-heading chart-heading-controls">
-        <div>
+        <div className="chart-heading-copy">
           <h2>{title}</h2>
           {selectedItem && (
             <p style={{ margin: "2px 0 0", fontSize: "0.8125rem", color: "#64748b" }}>
@@ -259,6 +301,7 @@ export function WorkHoursLollipopChart({
                 {tooltipInfo.title}
               </strong>
               {tooltipInfo.sub && <span style={{ marginLeft: "6px" }}>· {tooltipInfo.sub}</span>}
+              {targetCompletionSummary && <span style={{ marginLeft: "6px" }}>· {targetCompletionSummary}</span>}
             </p>
           )}
         </div>
@@ -303,7 +346,7 @@ export function WorkHoursLollipopChart({
         </div>
       </div>
 
-      <div className="chart-wrap report-hours-chart lollipop-chart-wrapper">
+      <div ref={wrapperRef} className="chart-wrap report-hours-chart lollipop-chart-wrapper">
         {dataset.length === 0 ? (
           <div
             style={{

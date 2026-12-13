@@ -1,3 +1,4 @@
+import "./load-env.mjs";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { db } from "./database.mjs";

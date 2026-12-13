@@ -9,20 +9,24 @@ export interface LateArrivalsDialogProps {
   open: boolean;
   lateArrivals: LateArrival[];
   scheduledStart: string;
+  graceMinutes?: number;
   timezone: string;
   today?: string;
   onClose: () => void;
   onSelectEmployee: (employeeId: number) => void;
 }
 
-export function formatShiftClock(hhmm = "10:00"): string {
+export function formatShiftClock(hhmm = "10:00", offsetMinutes = 0): string {
   const [hStr, mStr] = hhmm.split(":");
   const hour24 = Number(hStr);
   const minute = Number(mStr);
   if (!Number.isFinite(hour24) || !Number.isFinite(minute)) return hhmm;
-  const period = hour24 >= 12 ? "PM" : "AM";
-  const hour12 = hour24 % 12 || 12;
-  return `${hour12}:${String(minute).padStart(2, "0")} ${period}`;
+  const total = ((hour24 * 60 + minute + offsetMinutes) % 1440 + 1440) % 1440;
+  const adjHour24 = Math.floor(total / 60);
+  const adjMinute = total % 60;
+  const period = adjHour24 >= 12 ? "PM" : "AM";
+  const hour12 = adjHour24 % 12 || 12;
+  return `${hour12}:${String(adjMinute).padStart(2, "0")} ${period}`;
 }
 
 function formatLateOffset(lateMinutes: number): string {
@@ -34,6 +38,7 @@ export function LateArrivalsDialog({
   open,
   lateArrivals,
   scheduledStart,
+  graceMinutes = 15,
   timezone,
   today,
   onClose,
@@ -87,6 +92,7 @@ export function LateArrivalsDialog({
   if (!open) return null;
 
   const shiftLabel = formatShiftClock(scheduledStart);
+  const cutoffLabel = formatShiftClock(scheduledStart, graceMinutes);
 
   return (
     <dialog
@@ -107,7 +113,7 @@ export function LateArrivalsDialog({
           <div>
             <h1 id="late-arrivals-title">Late arrivals today</h1>
             <p>
-              Checked in after {shiftLabel} ({timezone}){today ? ` · ${formatDate(today)}` : ""}
+              Checked in after {cutoffLabel} ({graceMinutes}m grace after {shiftLabel} · {timezone}){today ? ` · ${formatDate(today)}` : ""}
             </p>
           </div>
         </div>
@@ -170,7 +176,7 @@ export function LateArrivalsDialog({
         ) : (
           <EmptyState
             title="No late arrivals today"
-            detail={`Everyone who checked in today arrived by ${shiftLabel}.`}
+            detail={`Everyone who checked in today arrived by ${cutoffLabel} (${graceMinutes}m grace).`}
             icon={<Clock3 size={22} />}
           />
         )}

@@ -1,5 +1,3 @@
-import type { ReactNode } from "react";
-import { Activity, CalendarDays } from "lucide-react";
 import type { User } from "../../types";
 
 export interface OverviewHeroProps {
@@ -7,10 +5,9 @@ export interface OverviewHeroProps {
   today?: string;
   label: string;
   description: string;
-  action?: ReactNode;
 }
 
-export function OverviewHero({ user, today, label, description, action }: OverviewHeroProps) {
+export function OverviewHero({ user, today, label, description }: OverviewHeroProps) {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const dateLabel = today
@@ -27,26 +24,15 @@ export function OverviewHero({ user, today, label, description, action }: Overvi
     <header className="overview-hero">
       <div className="overview-hero-copy">
         <div className="hero-meta">
-          <span className="hero-tag">
-            <Activity size={13} /> {label}
-          </span>
+          <span className="hero-tag">{label}</span>
           <span className="hero-sep">·</span>
-          <span className="hero-date">
-            <CalendarDays size={13} /> {dateLabel}
-          </span>
-          <span className="hero-sep">·</span>
-          <span className="hero-live-pill">
-            <span className="live-dot" />
-            Live Portal
-          </span>
+          <span className="hero-date">{dateLabel}</span>
         </div>
 
         <h1 className="hero-heading">
           {greeting}, <span className="hero-name">{displayName}</span>
         </h1>
         <p className="hero-desc">{description}</p>
-
-        {action && <div className="hero-action">{action}</div>}
       </div>
     </header>
   );

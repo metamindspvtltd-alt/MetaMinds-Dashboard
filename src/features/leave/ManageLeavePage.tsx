@@ -5,6 +5,7 @@ import { api, formatDate, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { UserAvatar } from "../../components/ui/UserAvatar";
+import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
 
 export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn }) {
   const [rows, setRows] = useState<Leave[]>([]);
@@ -14,6 +15,7 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -40,6 +42,7 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
       notify(decision === "approve" ? "Leave approved." : "Leave rejected.");
       setRejectId(null);
       setRejection("");
+      window.dispatchEvent(new Event("metaminds:refresh-notifications"));
       await reload();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to update request.");
@@ -138,8 +141,8 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
             <p>Submitted employee leave requests will appear here for review.</p>
           </div>
         ) : (
-          <div className="table-scroll">
-            <table>
+          <div className="table-scroll leave-manage-table-scroll">
+            <table className="leave-manage-table">
               <thead>
                 <tr>
                   <th>Employee</th>
@@ -151,17 +154,43 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
               </thead>
               <tbody>
                 {filteredRows.map((row) => (
-                  <tr key={row.id}>
+                  <tr
+                    key={row.id}
+                    className={row.employeeRowId ? "table-row-interactive" : undefined}
+                    onClick={(event) => {
+                      if ((event.target as HTMLElement).closest("button, input, form")) return;
+                      if (row.employeeRowId) setSelectedEmployeeId(row.employeeRowId);
+                    }}
+                  >
                     <td>
-                      <div className="employee-cell-with-avatar">
-                        <UserAvatar user={{ name: row.name ?? row.employeeId ?? "Employee", photoUrl: row.photoUrl }} className="table-avatar" />
-                        <div>
-                          <strong className="emp-name-with-id">
-                            <span>{row.name ?? row.employeeId ?? "Employee"}</span>
-                            {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
-                          </strong>
+                      {row.employeeRowId ? (
+                        <button
+                          type="button"
+                          className="table-person"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedEmployeeId(row.employeeRowId!);
+                          }}
+                        >
+                          <UserAvatar user={{ name: row.name ?? row.employeeId ?? "Employee", photoUrl: row.photoUrl }} className="table-avatar" />
+                          <div>
+                            <strong className="emp-name-with-id">
+                              <span>{row.name ?? row.employeeId ?? "Employee"}</span>
+                              {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
+                            </strong>
+                          </div>
+                        </button>
+                      ) : (
+                        <div className="employee-cell-with-avatar">
+                          <UserAvatar user={{ name: row.name ?? row.employeeId ?? "Employee", photoUrl: row.photoUrl }} className="table-avatar" />
+                          <div>
+                            <strong className="emp-name-with-id">
+                              <span>{row.name ?? row.employeeId ?? "Employee"}</span>
+                              {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
+                            </strong>
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </td>
                     <td>
                       <span className="leave-date-badge">
@@ -184,12 +213,22 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                       {row.status === "pending" ? (
                         user.role === "ceo" || (row.policyMode === "legacy" && !row.requiresCeoApproval) ? (
                           <div className="hub-management-actions">
-                            <Button type="button" disabled={busy === row.id} onClick={() => void decide(row.id, "approve")}>
-                              <Check size={15} /> Approve
-                            </Button>
-                            <Button type="button" variant="secondary" onClick={() => setRejectId(row.id)}>
-                              <X size={15} /> Reject
-                            </Button>
+                            <div className="hub-management-btn-row">
+                              <Button type="button" disabled={busy === row.id} onClick={() => void decide(row.id, "approve")}>
+                                <Check size={15} /> Approve
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                aria-expanded={rejectId === row.id}
+                                onClick={() => {
+                                  setRejectId((current) => (current === row.id ? null : row.id));
+                                  setRejection("");
+                                }}
+                              >
+                                <X size={15} /> Reject
+                              </Button>
+                            </div>
                             {rejectId === row.id && (
                               <form className="hub-reject-form" onSubmit={(event) => void decide(row.id, "reject", event)}>
                                 <input
@@ -201,7 +240,20 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                                   value={rejection}
                                   onChange={(event) => setRejection(event.target.value)}
                                 />
-                                <Button type="submit" disabled={busy === row.id}>Confirm</Button>
+                                <div className="hub-reject-form-actions">
+                                  <Button type="submit" disabled={busy === row.id}>Confirm</Button>
+                                  <Button
+                                    type="button"
+                                    variant="quiet"
+                                    disabled={busy === row.id}
+                                    onClick={() => {
+                                      setRejectId(null);
+                                      setRejection("");
+                                    }}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
                               </form>
                             )}
                           </div>
@@ -219,6 +271,13 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
           </div>
         )}
       </section>
+      {selectedEmployeeId && (
+        <EmployeeAttendanceDetail
+          employeeId={selectedEmployeeId}
+          onClose={() => setSelectedEmployeeId(null)}
+          onEmployeeChange={setSelectedEmployeeId}
+        />
+      )}
     </div>
   );
 }

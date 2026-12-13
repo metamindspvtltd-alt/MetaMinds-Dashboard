@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, CalendarDays, CheckCheck, ClipboardList, Clock3, FileCheck2, ShieldCheck, X } from "lucide-react";
+import { AlarmClock, Bell, CalendarDays, CheckCheck, ClipboardList, Clock3, FileCheck2, ShieldCheck, X } from "lucide-react";
 import type { NotifyFn, Section, User } from "../../types";
 import { api } from "../../services/api";
 import { EmptyState } from "../ui/EmptyState";
@@ -41,6 +41,9 @@ function sectionForNotificationCategory(category: string, role?: User["role"]): 
   switch (category) {
     case "task":
       return "team_work";
+    case "event":
+    case "meeting_alarm":
+      return "overview";
     case "application":
       return role === "ceo" ? "applications" : "overview";
     case "attendance":
@@ -59,6 +62,10 @@ function categoryIcon(category: string) {
   switch (category) {
     case "task":
       return <ClipboardList size={15} />;
+    case "meeting_alarm":
+      return <AlarmClock size={15} />;
+    case "event":
+      return <CalendarDays size={15} />;
     case "application":
       return <FileCheck2 size={15} />;
     case "attendance":
@@ -71,6 +78,23 @@ function categoryIcon(category: string) {
     default:
       return <Bell size={15} />;
   }
+}
+
+function formatPanelNotificationBody(item: {
+  category: string;
+  message: string;
+  metadata?: { details?: string } | null;
+  actor?: { name: string; employeeId: string | null } | null;
+}): string {
+  if (item.category === "leave" && item.metadata?.details) {
+    return item.metadata.details;
+  }
+  if (item.actor?.name) {
+    const escapedName = item.actor.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const stripped = item.message.replace(new RegExp(`^${escapedName}(?:\\s*\\([^)]+\\))?\\s*`), "").trim();
+    if (stripped) return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+  }
+  return item.message;
 }
 
 export function NotificationsPanel({
@@ -87,17 +111,39 @@ export function NotificationsPanel({
   onUpdated?: (unreadCount: number) => void;
 }) {
   const [items, setItems] = useState<
-    Array<{ id: number; category: string; title: string; message: string; readAt: string | null; createdAt: string }>
+    Array<{
+      id: number;
+      category: string;
+      title: string;
+      message: string;
+      readAt: string | null;
+      createdAt: string;
+      metadata?: {
+        leaveRequestId?: number;
+        startDate?: string;
+        endDate?: string;
+        workingDays?: number;
+        reasonLabel?: string;
+        details?: string;
+        exemption?: boolean;
+      } | null;
+      actor?: { name: string; employeeId: string | null; photoUrl: string | null; position: string | null } | null;
+    }>
   >([]);
   const [markingAll, setMarkingAll] = useState(false);
 
   useEffect(() => {
-    api<typeof items>("/api/notifications")
-      .then((rows) => {
-        setItems(rows);
-        onUpdated?.(rows.filter((item) => !item.readAt).length);
-      })
-      .catch((error) => notify(error instanceof Error ? error.message : "Could not load notifications.", "error"));
+    const loadNotifications = () => {
+      api<typeof items>("/api/notifications")
+        .then((rows) => {
+          setItems(rows);
+          onUpdated?.(rows.filter((item) => !item.readAt).length);
+        })
+        .catch((error) => notify(error instanceof Error ? error.message : "Could not load notifications.", "error"));
+    };
+    loadNotifications();
+    window.addEventListener("metaminds:refresh-notifications", loadNotifications);
+    return () => window.removeEventListener("metaminds:refresh-notifications", loadNotifications);
   }, [notify, onUpdated]);
 
   const unreadCount = items.filter((item) => !item.readAt).length;
@@ -174,23 +220,58 @@ export function NotificationsPanel({
             {items.map((item) => (
               <button
                 key={item.id}
-                className={`notification-item ${item.readAt ? "" : "notification-unread"}`}
+                className={`notification-item is-capsule ${item.readAt ? "" : "notification-unread"} ${item.category === "meeting_alarm" ? "is-meeting-alarm" : ""}`}
                 onClick={() => void markRead(item)}
               >
-                <span className={`notification-cat-icon cat-${item.category || "general"}`}>
-                  {categoryIcon(item.category)}
-                </span>
+                {item.actor ? (
+                  <span className="notification-actor-avatar-wrap">
+                    <UserAvatar
+                      user={{ name: item.actor.name, photoUrl: item.actor.photoUrl }}
+                      className="notification-actor-avatar"
+                    />
+                    <span className={`notification-actor-cat cat-${item.category || "general"}`}>
+                      {categoryIcon(item.category)}
+                    </span>
+                  </span>
+                ) : (
+                  <span className={`notification-cat-icon cat-${item.category || "general"}`}>
+                    {categoryIcon(item.category)}
+                  </span>
+                )}
                 <span className="notification-item-body">
-                  <strong>
-                    {item.title}
-                    {!item.readAt && <i className="notification-dot" />}
-                  </strong>
-                  <small>{item.message}</small>
-                  <time>
-                    {new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(
-                      new Date(item.createdAt),
-                    )}
-                  </time>
+                  <span className="notification-item-head-row">
+                    <strong>{item.title}</strong>
+                    <span className="notification-head-right">
+                      <time>
+                        {new Intl.DateTimeFormat("en-IN", { dateStyle: "short", timeStyle: "short" }).format(
+                          new Date(item.createdAt),
+                        )}
+                      </time>
+                      {!item.readAt && <i className="notification-dot" />}
+                    </span>
+                  </span>
+                  {item.actor && (
+                    <span className="notification-actor-meta">
+                      <span className="notification-actor-name">{item.actor.name}</span>
+                      {item.actor.employeeId && (
+                        <span className="notification-actor-id">{item.actor.employeeId}</span>
+                      )}
+                    </span>
+                  )}
+                  <small>{formatPanelNotificationBody(item)}</small>
+                  {item.category === "leave" && item.metadata?.startDate && (
+                    <span className="notification-leave-chips">
+                      {item.metadata.reasonLabel && (
+                        <span className="notification-leave-chip">{item.metadata.reasonLabel}</span>
+                      )}
+                      <span className="notification-leave-chip">
+                        {item.metadata.startDate === item.metadata.endDate || !item.metadata.endDate
+                          ? item.metadata.startDate
+                          : `${item.metadata.startDate} – ${item.metadata.endDate}`}
+                        {item.metadata.workingDays ? ` · ${item.metadata.workingDays} ${item.metadata.workingDays === 1 ? "day" : "days"}` : ""}
+                      </span>
+                    </span>
+                  )}
                 </span>
               </button>
             ))}

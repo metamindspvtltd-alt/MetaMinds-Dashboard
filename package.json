@@ -7,20 +7,21 @@
     "node": ">=26"
   },
   "scripts": {
-    "dev": "node --env-file-if-exists=.env scripts/start-demo.mjs",
-    "reset:all": "node --env-file-if-exists=.env scripts/reset-all-local-data.mjs",
-    "dev:server": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/server.mjs",
+    "dev": "node scripts/start-demo.mjs",
+    "reset:all": "node scripts/reset-all-local-data.mjs",
+    "dev:server": "node --disable-warning=ExperimentalWarning src/server.mjs",
     "dev:client": "node node_modules/vite/bin/vite.js",
     "build": "tsc -b && vite build",
-    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/server.mjs",
-    "setup:admin": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/setup-admin.mjs",
+    "start": "node --disable-warning=ExperimentalWarning src/server.mjs",
+    "setup:admin": "node --disable-warning=ExperimentalWarning src/setup-admin.mjs",
     "demo:setup": "node --disable-warning=ExperimentalWarning scripts/setup-demo-accounts.mjs",
-    "demo": "node --env-file-if-exists=.env scripts/start-demo.mjs",
-    "check:smtp": "node --env-file-if-exists=.env src/check-smtp.mjs",
+    "demo": "node scripts/start-demo.mjs",
+    "check:smtp": "node src/check-smtp.mjs",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "check": "tsc -b --pretty false"
   },
   "dependencies": {
+    "@fontsource/poppins": "^5.3.1",
     "lucide-react": "^0.468.0",
     "nodemailer": "^10.2.1",
     "react": "^19.0.0",

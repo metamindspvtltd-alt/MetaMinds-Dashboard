@@ -147,7 +147,7 @@ export function Sidebar({
             title={collapsed ? "Settings" : undefined}
             aria-label="Settings"
             onClick={() => {
-              if (user.role === "ceo") onNavigate("settings");
+              if (user.role === "ceo" || user.role === "team_lead") onNavigate("settings");
               else onAccount();
               onClose();
             }}

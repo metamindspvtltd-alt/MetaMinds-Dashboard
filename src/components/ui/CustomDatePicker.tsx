@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 
 export const CAL_MONTH_NAMES = [
@@ -47,7 +47,10 @@ export function CustomDatePicker({
   disabled,
 }: CustomDatePickerProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [shiftX, setShiftX] = useState(0);
+  const [openUpward, setOpenUpward] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   const initialDate = useMemo(() => {
     const seed = (value && /^\d{4}-\d{2}-\d{2}$/.test(value))
@@ -85,6 +88,48 @@ export function CustomDatePicker({
     }
     return () => document.removeEventListener("mousedown", handlePointerDown);
   }, [isOpen]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      setShiftX(0);
+      setOpenUpward(false);
+      return;
+    }
+
+    function updatePosition() {
+      const triggerEl = containerRef.current;
+      const popoverEl = popoverRef.current;
+      if (!triggerEl || !popoverEl) return;
+
+      popoverEl.style.setProperty("--cal-shift-x", "0px");
+      const trigRect = triggerEl.getBoundingClientRect();
+      const popRect = popoverEl.getBoundingClientRect();
+      const sidebarEl = document.querySelector("aside.sidebar");
+      const sidebarRight =
+        sidebarEl && getComputedStyle(sidebarEl).position === "fixed"
+          ? sidebarEl.getBoundingClientRect().right
+          : 0;
+      const mainShell = triggerEl.closest(".main-shell, main");
+      const mainLeft = mainShell ? mainShell.getBoundingClientRect().left : 0;
+      const safeLeft = Math.max(12, mainLeft + 12, sidebarRight > 0 && sidebarRight < window.innerWidth * 0.6 ? sidebarRight + 12 : 12);
+      const safeRight = window.innerWidth - 12;
+
+      let nextShift = 0;
+      if (popRect.left < safeLeft) {
+        nextShift = Math.min(safeLeft - popRect.left, Math.max(0, safeRight - popRect.right));
+      } else if (popRect.right > safeRight) {
+        nextShift = Math.max(safeRight - popRect.right, safeLeft - popRect.left);
+      }
+
+      popoverEl.style.setProperty("--cal-shift-x", `${Math.round(nextShift)}px`);
+      setShiftX(Math.round(nextShift));
+      setOpenUpward(popRect.bottom > window.innerHeight - 12 && trigRect.top > popRect.height + 16);
+    }
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
+  }, [isOpen, viewMonth, viewYear]);
 
   const todayStr = useMemo(() => {
     if (todayDate && /^\d{4}-\d{2}-\d{2}$/.test(todayDate)) return todayDate;
@@ -206,7 +251,9 @@ export function CustomDatePicker({
 
       {isOpen && (
         <div
-          className={`cal-popover ${align === "right" ? "cal-popover-right" : ""}`}
+          ref={popoverRef}
+          className={`cal-popover ${align === "right" ? "cal-popover-right" : ""} ${openUpward ? "cal-popover-up" : ""}`}
+          style={{ ["--cal-shift-x" as string]: `${shiftX}px` }}
           role="dialog"
           aria-label="Choose date"
         >
