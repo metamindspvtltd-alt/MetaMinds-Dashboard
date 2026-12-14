@@ -23,4 +23,4 @@ Copy the verified backup directory to a separate protected location and encrypt 
 5. Restrict permissions (`DATA_DIR` and backup directory `0700`; database and key `0600` on POSIX).
 6. Start the app and check `/api/health`, the startup log, and representative authorized records. Migrations run at startup; retain the pre-restore copy until the release is verified.
 
-Never restore into a different/empty production directory as a troubleshooting shortcut. Confirm `DATA_DIR` and the existing production files before any restore. Do not run `npm run reset:all`, demo seeders, or destructive cleanup against production.
+Never restore into a different/empty production directory as a troubleshooting shortcut. Confirm `DATA_DIR` and the existing production files before any restore. Do not run `npm run reset:all` or destructive cleanup against production.

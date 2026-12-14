@@ -598,15 +598,13 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null);
-  const [demoEmailVerification, setDemoEmailVerification] = useState(false);
   const [emailConfigurationMessage, setEmailConfigurationMessage] = useState("");
   const [invitation, setInvitation] = useState<{ email: string; fullName: string; expiresAt: string } | null>(null);
 
   useEffect(() => {
-    api<{ emailConfigured: boolean; emailConfigurationMessage: string; demoEmailVerification?: boolean }>("/api/health")
-      .then(({ emailConfigured: configured, emailConfigurationMessage: message, demoEmailVerification: demoMode }) => {
+    api<{ emailConfigured: boolean; emailConfigurationMessage: string }>("/api/health")
+      .then(({ emailConfigured: configured, emailConfigurationMessage: message }) => {
         setEmailConfigured(configured);
-        setDemoEmailVerification(Boolean(demoMode));
         setEmailConfigurationMessage(message);
       })
       .catch((caught) => {
@@ -917,24 +915,22 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   }
 
   async function sendOtp() {
-    if (emailConfigured === false && !demoEmailVerification) {
-      setError(emailConfigurationMessage || "Email verification is unavailable until the company administrator configures SMTP.");
+    if (emailConfigured === false) {
+      setError(emailConfigurationMessage || "Email verification is unavailable until the company mail provider is configured.");
       return;
     }
     setError("");
     setStatusMessage("");
     setBusy(true);
     try {
-      const result = await api<{ destination: string; expiresInMinutes: number; demoCode?: string; demoMode?: boolean }>(
+      const result = await api<{ destination: string; expiresInMinutes: number }>(
         "/api/applications/verification/email/send",
         { method: "POST", body: JSON.stringify({ email: form.email }) },
       );
       setEmailSent(true);
       setEmailVerified(false);
       setEmailCode("");
-      setStatusMessage(result.demoMode && result.demoCode
-        ? `Local demo only: no email was sent. Enter code ${result.demoCode}. It expires in ${result.expiresInMinutes} minutes.`
-        : `A verification email was sent to ${result.destination}. The code expires in ${result.expiresInMinutes} minutes.`);
+      setStatusMessage(`A verification email was sent to ${result.destination}. The code expires in ${result.expiresInMinutes} minutes.`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to send the email verification code.");
     } finally {
@@ -1266,13 +1262,11 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
 
           {step === 2 && (
             <div className="verification-grid full-width">
-              {emailConfigured === false && (demoEmailVerification
-                ? <div className="notice notice-warning full-width"><ShieldCheck size={17} /><span>Local demo verification is enabled. No email will be sent; the code will appear here after you select Send verification code.</span></div>
-                : <div className="notice notice-warning full-width"><ShieldCheck size={17} /><span>Email verification is unavailable. {emailConfigurationMessage || "The company administrator must configure SMTP before a code can be sent."}</span></div>)}
+              {emailConfigured === false && <div className="notice notice-warning full-width"><ShieldCheck size={17} /><span>Email verification is unavailable. {emailConfigurationMessage || "The company administrator must configure the mail provider before a code can be sent."}</span></div>}
               <section className={`verification-card ${emailVerified ? "verification-success" : ""}`}>
-                <div className="verification-heading"><span className="verification-icon"><Mail size={19} /></span><span><strong>Email Address Verification</strong><small>{demoEmailVerification ? "A local demo code will appear here; no email is sent." : "We will send a six-character verification code to your inbox."}</small></span>{emailVerified && <span className="verification-badge"><Check size={14} /> Verified</span>}</div>
+                <div className="verification-heading"><span className="verification-icon"><Mail size={19} /></span><span><strong>Email Address Verification</strong><small>We will send a six-character verification code to your inbox.</small></span>{emailVerified && <span className="verification-badge"><Check size={14} /> Verified</span>}</div>
                 <label><span>Invited Email <b>*</b></span><input required readOnly maxLength={254} type="email" autoComplete="email" value={form.email} placeholder="Loading invitation…" /></label>
-                <Button type="button" variant="secondary" disabled={busy || (emailConfigured === false && !demoEmailVerification) || !form.email.trim()} onClick={() => void sendOtp()}>{emailSent ? "Resend verification code" : "Send verification code"}</Button>
+                <Button type="button" variant="secondary" disabled={busy || emailConfigured === false || !form.email.trim()} onClick={() => void sendOtp()}>{emailSent ? "Resend verification code" : "Send verification code"}</Button>
                 {emailSent && !emailVerified && <div className="otp-entry"><label><span>Email verification code</span><input aria-label="Email verification code" required minLength={6} maxLength={6} autoComplete="one-time-code" value={emailCode} onChange={(event) => setEmailCode(event.target.value.toUpperCase())} placeholder="6-character code" /></label><Button type="button" disabled={busy || emailCode.length !== 6} onClick={() => void verifyOtp()}>Verify email</Button></div>}
               </section>
               <div className="privacy-note"><ShieldCheck size={19} /><span>Email confirmation guarantees you receive your approved employee ID and credential notices.</span></div>

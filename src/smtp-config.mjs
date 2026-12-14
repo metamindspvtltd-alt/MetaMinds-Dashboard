@@ -55,7 +55,7 @@ export function getSmtpConfiguration(env = process.env) {
 }
 
 /**
- * Parses EmailJS REST API configuration for demo or cloud HTTP email delivery.
+ * Parses EmailJS REST API configuration for cloud email delivery.
  */
 export function getEmailJsConfiguration(env = process.env) {
   const serviceId = env.EMAILJS_SERVICE_ID?.trim() ?? "";

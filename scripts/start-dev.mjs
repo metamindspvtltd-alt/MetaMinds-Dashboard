@@ -6,12 +6,12 @@ import {
   killProcessTree,
   parseDevCliArgs,
   prepareDevPorts,
-  resolveDemoLaunchConfig,
+  resolveDevLaunchConfig,
 } from "./dev-process-helpers.mjs";
 
 const repoRoot = process.cwd();
 const { replaceExisting } = parseDevCliArgs();
-const { apiHost, apiPort, vitePort, apiProxyTarget, appUrl, publicAppUrl } = resolveDemoLaunchConfig();
+const { apiHost, apiPort, vitePort, apiProxyTarget, appUrl, publicAppUrl } = resolveDevLaunchConfig();
 
 function openWebsite(url) {
   const command = process.platform === "win32"
@@ -40,20 +40,15 @@ const portReady = await prepareDevPorts({
   replaceExisting,
 });
 if (!portReady.ok) {
-  if (portReady.exitCode === 0) {
-    openWebsite(`${appUrl}/`);
-  }
+  if (portReady.exitCode === 0) openWebsite(`${appUrl}/`);
   process.exit(portReady.exitCode ?? 1);
 }
 
-const demoDataDir = resolve(repoRoot, ".meta-minds-demo");
-const demo = spawn(process.execPath, [resolve(repoRoot, "dev.mjs")], {
+const dev = spawn(process.execPath, [resolve(repoRoot, "dev.mjs")], {
   cwd: repoRoot,
   env: {
     ...process.env,
-    DATA_DIR: demoDataDir,
     NODE_ENV: "development",
-    DEMO_MODE: "true",
     HOST: apiHost,
     PORT: String(apiPort),
     VITE_PORT: String(vitePort),
@@ -72,7 +67,7 @@ let cleanedUp = false;
 function cleanupChild() {
   if (cleanedUp) return;
   cleanedUp = true;
-  killProcessTree(demo);
+  killProcessTree(dev);
 }
 
 function shutdown(exitCode = 0) {
@@ -84,7 +79,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]) {
   process.on(signal, () => shutdown(0));
 }
 process.on("exit", cleanupChild);
-demo.on("exit", (code) => {
+dev.on("exit", (code) => {
   cleanedUp = true;
   process.exit(code ?? 0);
 });
