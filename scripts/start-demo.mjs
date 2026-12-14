@@ -24,6 +24,7 @@ if (!portReady.ok) {
   process.exit(portReady.exitCode ?? 1);
 }
 
+const demoDataDir = resolve(repoRoot, ".meta-minds-demo");
 const demo = spawn(process.execPath, [resolve(repoRoot, "dev.mjs")], {
   cwd: repoRoot,
   env: {
