@@ -721,6 +721,8 @@ test("Scenario 13 — Calendar highlights company-local today and restores it af
 });
 
 test("Scenario 14 — 4-step registration collects 7 required encrypted documents and CEO can inspect & approve", async () => {
+  await page.goto(`${baseUrl}/employee/`);
+  await page.waitForLoadState("networkidle");
   if (await page.locator(".sidebar-logout").count()) {
     await page.locator(".sidebar-logout").click();
   }
@@ -738,9 +740,16 @@ test("Scenario 14 — 4-step registration collects 7 required encrypted document
   await inviteInput.waitFor({ state: "visible" });
   const invitationUrl = await inviteInput.inputValue();
   assert.match(invitationUrl, /[?&]invite=/);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(invitationUrl);
   await page.getByRole("heading", { name: "Employee Application", exact: true }).waitFor({ state: "visible" });
   await page.locator(".notice-success").waitFor({ state: "visible" });
+  const mobileLayout = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    content: document.documentElement.scrollWidth,
+  }));
+  assert.ok(mobileLayout.content <= mobileLayout.viewport, `Invitation registration page overflows mobile width: ${JSON.stringify(mobileLayout)}`);
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   assert.equal(await page.getByLabel(/Legal First Name/i).inputValue(), "Priya");
 assert.equal(await page.getByLabel(/Legal Last Name/i).inputValue(), "Nair");

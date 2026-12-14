@@ -22,16 +22,37 @@ test("parseDevCliArgs and resolveDemoLaunchConfig resolve defaults and overrides
   assert.deepEqual(parseDevCliArgs(["--replace"], {}), { replaceExisting: true });
   assert.deepEqual(parseDevCliArgs([], { METAMINDS_REPLACE_DEV: "1" }), { replaceExisting: true });
 
-  const defaults = resolveDemoLaunchConfig({});
+  const wifiInterfaces = {
+    WiFi: [{ address: "192.168.1.24", family: "IPv4", internal: false }],
+    Loopback: [{ address: "127.0.0.1", family: "IPv4", internal: true }],
+  };
+  const defaults = resolveDemoLaunchConfig({}, wifiInterfaces);
   assert.equal(defaults.apiHost, "127.0.0.1");
   assert.equal(defaults.apiPort, 3002);
   assert.equal(defaults.vitePort, 4173);
   assert.equal(defaults.apiProxyTarget, "http://127.0.0.1:3002");
   assert.equal(defaults.appUrl, "http://localhost:4173");
+  assert.equal(defaults.publicAppUrl, "http://192.168.1.24:4173");
 
-  const custom = resolveDemoLaunchConfig({ HOST: "127.0.0.1", PORT: "4100", VITE_PORT: "6100" });
+  const custom = resolveDemoLaunchConfig(
+    { HOST: "127.0.0.1", PORT: "4100", VITE_PORT: "6100", APP_URL: "http://localhost:5173" },
+    wifiInterfaces,
+  );
   assert.equal(custom.apiProxyTarget, "http://127.0.0.1:4100");
   assert.equal(custom.appUrl, "http://localhost:6100");
+  assert.equal(custom.publicAppUrl, "http://192.168.1.24:6100");
+
+  const configuredLan = resolveDemoLaunchConfig(
+    { APP_URL: "http://10.20.30.40:5173" },
+    wifiInterfaces,
+  );
+  assert.equal(configuredLan.publicAppUrl, "http://10.20.30.40:4173");
+  const publicAppUrlIsNotUsedForLocalDemo = resolveDemoLaunchConfig(
+    { APP_URL: "https://portal.example.test" },
+    wifiInterfaces,
+  );
+  assert.equal(publicAppUrlIsNotUsedForLocalDemo.publicAppUrl, "http://192.168.1.24:4173");
+  assert.equal(resolveDemoLaunchConfig({}, {}).publicAppUrl, "http://localhost:4173");
 
   assert.throws(() => resolveDemoLaunchConfig({ PORT: "not-a-port" }), /PORT must be an integer/);
   assert.deepEqual(hostsToProbeForPort("localhost"), ["127.0.0.1", "::1"]);

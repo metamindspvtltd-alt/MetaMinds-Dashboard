@@ -11,7 +11,7 @@ import {
 
 const repoRoot = process.cwd();
 const { replaceExisting } = parseDevCliArgs();
-const { apiHost, apiPort, vitePort, apiProxyTarget, appUrl } = resolveDemoLaunchConfig();
+const { apiHost, apiPort, vitePort, apiProxyTarget, appUrl, publicAppUrl } = resolveDemoLaunchConfig();
 
 function openWebsite(url) {
   const command = process.platform === "win32"
@@ -35,6 +35,7 @@ const portReady = await prepareDevPorts({
   apiHost,
   apiPort,
   vitePort,
+  publicAppUrl,
   repoRoot,
   replaceExisting,
 });
@@ -58,11 +59,14 @@ const demo = spawn(process.execPath, [resolve(repoRoot, "dev.mjs")], {
     VITE_PORT: String(vitePort),
     VITE_API_PROXY_TARGET: apiProxyTarget,
     METAMINDS_OPEN_SITE: "1",
-    APP_URL: appUrl,
+    APP_URL: publicAppUrl,
     METAMINDS_PORTS_CHECKED: "1",
   },
   stdio: "inherit",
 });
+if (publicAppUrl !== appUrl) {
+  console.log(`Mobile / invitation link: ${publicAppUrl}/employee/ (open on the same Wi-Fi network).`);
+}
 
 let cleanedUp = false;
 function cleanupChild() {

@@ -114,7 +114,13 @@ export function App() {
   const [section, setSection] = useState<Section>("overview");
   const [candidateInviteToken, setCandidateInviteToken] = useState(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get("invite") || window.sessionStorage.getItem("metaminds-candidate-invite") || "";
+    const urlToken = params.get("invite");
+    if (urlToken) return urlToken;
+    try {
+      return window.sessionStorage.getItem("metaminds-candidate-invite") || "";
+    } catch {
+      return "";
+    }
   });
   const [submission, setSubmission] = useState<{
     reference: string;
@@ -158,7 +164,11 @@ export function App() {
 
   useEffect(() => {
     if (!candidateInviteToken) return;
-    window.sessionStorage.setItem("metaminds-candidate-invite", candidateInviteToken);
+    try {
+      window.sessionStorage.setItem("metaminds-candidate-invite", candidateInviteToken);
+    } catch {
+      // The URL token remains in component state if browser storage is unavailable.
+    }
     const cleanUrl = new URL(window.location.href);
     if (cleanUrl.searchParams.has("invite")) {
       cleanUrl.searchParams.delete("invite");
@@ -167,7 +177,11 @@ export function App() {
   }, [candidateInviteToken]);
 
   function clearCandidateInvite() {
-    window.sessionStorage.removeItem("metaminds-candidate-invite");
+    try {
+      window.sessionStorage.removeItem("metaminds-candidate-invite");
+    } catch {
+      // Storage is optional; the invite token is cleared from component state below.
+    }
     setCandidateInviteToken("");
     const cleanUrl = new URL(window.location.href);
     cleanUrl.searchParams.delete("invite");

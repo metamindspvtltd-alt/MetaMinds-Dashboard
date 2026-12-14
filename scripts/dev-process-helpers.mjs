@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import net from "node:net";
+import { networkInterfaces } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,14 +18,44 @@ export function parseDevCliArgs(argv = process.argv.slice(2), env = process.env)
 /**
  * Resolve and validate port/host environment settings for the demo launcher.
  */
-export function resolveDemoLaunchConfig(env = process.env) {
+function localNetworkIpv4(interfaces) {
+  const addresses = Object.values(interfaces)
+    .flat()
+    .filter((entry) => entry && (entry.family === "IPv4" || entry.family === 4) && !entry.internal)
+    .map((entry) => entry.address)
+    .filter(isPrivateLanIpv4);
+  const priority = (address) => {
+    if (address.startsWith("192.168.")) return 0;
+    if (address.startsWith("10.")) return 1;
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(address)) return 2;
+    return 3;
+  };
+  return addresses.sort((left, right) => priority(left) - priority(right))[0] || "";
+}
+
+function isPrivateLanIpv4(address) {
+  if (net.isIP(address) !== 4) return false;
+  const [first, second] = address.split(".").map(Number);
+  return first === 10
+    || (first === 192 && second === 168)
+    || (first === 172 && second >= 16 && second <= 31);
+}
+
+export function resolveDemoLaunchConfig(env = process.env, interfaces = networkInterfaces()) {
   const apiHost = env.HOST || "127.0.0.1";
   const apiPort = parsePortNumber(env.PORT || "3002", "PORT");
   const vitePort = parsePortNumber(env.VITE_PORT || "4173", "VITE_PORT");
   const connectHost = apiHost === "0.0.0.0" || apiHost === "::" ? "127.0.0.1" : apiHost;
   const apiProxyTarget = env.VITE_API_PROXY_TARGET || `http://${connectHost}:${apiPort}`;
   const appUrl = `http://localhost:${vitePort}`;
-  return { apiHost, apiPort, vitePort, apiProxyTarget, appUrl };
+  const configuredAppUrl = env.APP_URL?.trim();
+  const configuredUrl = configuredAppUrl ? new URL(configuredAppUrl) : null;
+  const configuredLanHost = configuredUrl && isPrivateLanIpv4(configuredUrl.hostname)
+    ? configuredUrl.hostname
+    : "";
+  const lanHost = configuredLanHost || localNetworkIpv4(interfaces);
+  const publicAppUrl = `http://${lanHost || "localhost"}:${vitePort}`;
+  return { apiHost, apiPort, vitePort, apiProxyTarget, appUrl, publicAppUrl };
 }
 
 function parsePortNumber(rawValue, label) {
@@ -460,6 +491,7 @@ export async function prepareDevPorts({
   apiHost,
   apiPort,
   vitePort,
+  publicAppUrl,
   repoRoot = process.cwd(),
   replaceExisting = false,
 }) {
@@ -547,6 +579,9 @@ export async function prepareDevPorts({
   console.log("MetaMinds Portal is already running; no duplicate instance was started.");
   console.log(`  Website       : http://localhost:${vitePort}/`);
   console.log(`  Employee Login: http://localhost:${vitePort}/employee/`);
+  if (publicAppUrl && publicAppUrl !== `http://localhost:${vitePort}`) {
+    console.log(`  Mobile Link   : ${publicAppUrl}/employee/`);
+  }
   console.log(`  Backend API : http://${displayApiHost}:${apiPort}`);
   console.log(`  Active PIDs : ${pids}`);
   console.log("");

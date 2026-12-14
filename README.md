@@ -60,7 +60,7 @@ npm run dev
 
 Run `npm ci` after checking out or switching branches so Vite dependencies such as `@fontsource/poppins` are installed exactly from the lockfile. If Vite reports that it cannot resolve `@fontsource/poppins/400.css`, rerun `npm ci` from the repository root.
 
-`npm run dev` automatically opens the company website at `http://localhost:4173/`. Click **Employee Login** in the website navigation to open the portal on the same origin at `http://localhost:4173/employee/`. It uses the isolated `.meta-minds-demo` database without automatically creating demo employee records. Stop it with **Ctrl+C**.
+`npm run dev` automatically opens the company website at `http://localhost:4173/`. Click **Employee Login** in the website navigation to open the portal on the same origin at `http://localhost:4173/employee/`. Invitation links use a detected local network address when available; open that link on a phone connected to the same Wi-Fi while the development server is running. For candidates outside the local network, deploy the portal over HTTPS and set `APP_URL` to its public origin. It uses the isolated `.meta-minds-demo` database without automatically creating demo employee records. Stop it with **Ctrl+C**.
 
 ## Isolated local demo
 
