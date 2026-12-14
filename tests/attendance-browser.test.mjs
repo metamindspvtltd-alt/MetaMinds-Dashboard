@@ -131,6 +131,8 @@ before(async () => {
       PORT: String(port),
       APP_URL: baseUrl,
       NODE_ENV: "development",
+      ADMIN_BOOTSTRAP_EMAIL: "",
+      ADMIN_BOOTSTRAP_PASSWORD: "",
       EMAILJS_SERVICE_ID: "",
       EMAILJS_TEMPLATE_ID: "",
       EMAILJS_PUBLIC_KEY: "",

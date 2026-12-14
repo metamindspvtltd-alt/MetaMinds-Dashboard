@@ -294,6 +294,8 @@ before(async () => {
       PORT: String(port),
       APP_URL: "http://localhost:5173",
       NODE_ENV: "development",
+      ADMIN_BOOTSTRAP_EMAIL: "",
+      ADMIN_BOOTSTRAP_PASSWORD: "",
       EMAILJS_SERVICE_ID: "",
       EMAILJS_TEMPLATE_ID: "",
       EMAILJS_PUBLIC_KEY: "",
@@ -1718,6 +1720,8 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
   cleanEnv.EMAILJS_TEMPLATE_ID = "";
   cleanEnv.EMAILJS_PUBLIC_KEY = "";
   cleanEnv.EMAILJS_PRIVATE_KEY = "";
+  cleanEnv.ADMIN_BOOTSTRAP_EMAIL = "";
+  cleanEnv.ADMIN_BOOTSTRAP_PASSWORD = "";
 
   const startIsolatedServer = async (dir, extraEnv = {}) => {
     const port = await freePort();
@@ -1916,6 +1920,8 @@ test("Task/event notifications, strict application validation, approved Authenti
       PORT: String(isoPort),
       APP_URL: "http://localhost:5173",
       NODE_ENV: "development",
+      ADMIN_BOOTSTRAP_EMAIL: "",
+      ADMIN_BOOTSTRAP_PASSWORD: "",
       EMAILJS_SERVICE_ID: "",
       EMAILJS_TEMPLATE_ID: "",
       EMAILJS_PUBLIC_KEY: "",
@@ -2215,5 +2221,145 @@ test("Task/event notifications, strict application validation, approved Authenti
     isoDb?.close();
     await stopIso();
     rmSync(isoDir, { recursive: true, force: true });
+  }
+});
+
+test("ADMIN_BOOTSTRAP_PASSWORD creates the initial CEO once and clears mustChangePassword on password rotation", async () => {
+  const bootDir = mkdtempSync(join(tmpdir(), "meta-minds-admin-bootstrap-"));
+  const bootPort = await freePort();
+  const bootUrl = `http://127.0.0.1:${bootPort}`;
+  const bootPassword = "BootstrapCeo!Test#2025";
+  const rotatedPassword = "RotatedCeo!Final#2026";
+  let bootDb;
+  let bootProc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: "development",
+      PORT: String(bootPort),
+      HOST: "127.0.0.1",
+      APP_URL: "http://localhost:5173",
+      DATA_DIR: bootDir,
+      ADMIN_BOOTSTRAP_EMAIL: "support.metaminds@gmail.com",
+      ADMIN_BOOTSTRAP_PASSWORD: bootPassword,
+      SMTP_HOST: "",
+      SMTP_USER: "",
+      SMTP_PASSWORD: "",
+      EMAILJS_SERVICE_ID: "",
+      EMAILJS_TEMPLATE_ID: "",
+      EMAILJS_PUBLIC_KEY: "",
+      EMAILJS_PRIVATE_KEY: "",
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let bootStderr = "";
+  bootProc.stderr.on("data", (chunk) => { bootStderr += String(chunk); });
+
+  const stopBoot = async () => {
+    if (bootProc && bootProc.exitCode === null) {
+      bootProc.kill("SIGTERM");
+      await new Promise((resolve) => bootProc.once("exit", resolve));
+    }
+  };
+
+  try {
+    for (let i = 0; i < 60; i++) {
+      try {
+        const res = await fetch(`${bootUrl}/api/health`);
+        if (res.ok) break;
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    const jar = {};
+    bootDb = new DatabaseSync(join(bootDir, "portal.sqlite"));
+    const meInit = await request("/api/auth/me", { jar, url: bootUrl });
+    const loginRes = await loginWithAuthenticator(
+      {
+        url: bootUrl,
+        jar,
+        csrf: meInit.payload.csrfToken,
+        method: "POST",
+        body: { identifier: "support.metaminds@gmail.com", password: bootPassword },
+      },
+      { database: bootDb, directory: bootDir },
+    );
+    assert.equal(loginRes.status, 200, JSON.stringify(loginRes.payload));
+    assert.equal(loginRes.payload.user.email, "support.metaminds@gmail.com");
+    assert.equal(loginRes.payload.user.role, "ceo");
+    assert.equal(loginRes.payload.user.mustChangePassword, true);
+
+    const changeRes = await request("/api/auth/change-password", {
+      method: "POST",
+      jar,
+      csrf: loginRes.payload.csrfToken,
+      url: bootUrl,
+      body: { currentPassword: bootPassword, newPassword: rotatedPassword },
+    });
+    assert.equal(changeRes.status, 200, JSON.stringify(changeRes.payload));
+    assert.equal(changeRes.payload.mustChangePassword, false);
+
+    // Ensure subsequent session fetch preserves rotated state and restart does not overwrite rotated password
+    const meAfter = await request("/api/auth/me", { jar, url: bootUrl });
+    assert.equal(meAfter.payload.user.mustChangePassword, false);
+
+    bootDb.close();
+    bootDb = null;
+    await stopBoot();
+
+    bootProc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        NODE_ENV: "development",
+        PORT: String(bootPort),
+        HOST: "127.0.0.1",
+        APP_URL: "http://localhost:5173",
+        DATA_DIR: bootDir,
+        ADMIN_BOOTSTRAP_EMAIL: "support.metaminds@gmail.com",
+        ADMIN_BOOTSTRAP_PASSWORD: bootPassword,
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    for (let i = 0; i < 60; i++) {
+      try {
+        const res = await fetch(`${bootUrl}/api/health`);
+        if (res.ok) break;
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    bootDb = new DatabaseSync(join(bootDir, "portal.sqlite"));
+    const oldJar = {};
+    const oldMe = await request("/api/auth/me", { jar: oldJar, url: bootUrl });
+    const oldLoginRes = await request("/api/auth/login", {
+      method: "POST",
+      jar: oldJar,
+      csrf: oldMe.payload.csrfToken,
+      url: bootUrl,
+      body: { identifier: "support.metaminds@gmail.com", password: bootPassword },
+    });
+    assert.equal(oldLoginRes.status, 401, "Bootstrap password must NOT overwrite the admin's rotated password.");
+
+    const newJar = {};
+    const newMe = await request("/api/auth/me", { jar: newJar, url: bootUrl });
+    const newLoginRes = await loginWithAuthenticator(
+      {
+        url: bootUrl,
+        jar: newJar,
+        csrf: newMe.payload.csrfToken,
+        method: "POST",
+        body: { identifier: "support.metaminds@gmail.com", password: rotatedPassword },
+      },
+      { database: bootDb, directory: bootDir },
+    );
+    assert.equal(newLoginRes.status, 200, JSON.stringify(newLoginRes.payload));
+    assert.equal(newLoginRes.payload.user.mustChangePassword, false);
+  } finally {
+    bootDb?.close();
+    await stopBoot();
+    rmSync(bootDir, { recursive: true, force: true });
+    if (bootStderr && bootStderr.includes("Error")) {
+      // allow expected negative login attempt noise without failure
+    }
   }
 });

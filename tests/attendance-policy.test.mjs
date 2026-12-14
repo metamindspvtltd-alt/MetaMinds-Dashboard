@@ -108,6 +108,8 @@ before(async () => {
       PORT: String(port),
       APP_URL: "http://localhost:5173",
       NODE_ENV: "development",
+      ADMIN_BOOTSTRAP_EMAIL: "",
+      ADMIN_BOOTSTRAP_PASSWORD: "",
       COMPANY_TIMEZONE: "Asia/Kolkata",
       TEST_CURRENT_TIME: "08:30",
     },

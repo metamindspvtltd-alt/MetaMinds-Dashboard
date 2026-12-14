@@ -36,6 +36,8 @@ test("CEO approval assigns an ID and activates a verified application without SM
   for (const key of ["SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"]) {
     delete env[key];
   }
+  env.ADMIN_BOOTSTRAP_EMAIL = "";
+  env.ADMIN_BOOTSTRAP_PASSWORD = "";
   const server = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
     cwd: process.cwd(),
     env,

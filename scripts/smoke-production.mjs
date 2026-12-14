@@ -28,6 +28,8 @@ const server = spawn(process.execPath, ["--disable-warning=ExperimentalWarning",
     PORT: String(port),
     APP_URL: "https://metamindspvtltd.in",
     DATA_DIR: dataDir,
+    ADMIN_BOOTSTRAP_EMAIL: "",
+    ADMIN_BOOTSTRAP_PASSWORD: "",
     EMAILJS_SERVICE_ID: "",
     EMAILJS_TEMPLATE_ID: "",
     EMAILJS_PUBLIC_KEY: "",
@@ -75,6 +77,13 @@ try {
   const adminResponse = await fetch(`${baseUrl}/admin/`);
   assert.equal(adminResponse.status, 200);
   assert.match(await adminResponse.text(), /<title>MetaMinds Pvt\. Ltd\. \| People portal<\/title>/);
+
+  const spaRouteResponse = await fetch(`${baseUrl}/employee/applications`, { headers: { Accept: "text/html" } });
+  assert.equal(spaRouteResponse.status, 200);
+  assert.match(await spaRouteResponse.text(), /<title>MetaMinds Pvt\. Ltd\. \| People portal<\/title>/);
+
+  const missingAssetResponse = await fetch(`${baseUrl}/assets/nonexistent-chunk.js`, { headers: { Accept: "text/javascript" } });
+  assert.equal(missingAssetResponse.status, 404);
 
   const portalConfigResponse = await fetch(`${baseUrl}/MetaMinds/portal-config.js`);
   assert.equal(portalConfigResponse.status, 200);
