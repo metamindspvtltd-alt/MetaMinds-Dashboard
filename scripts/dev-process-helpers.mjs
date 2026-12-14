@@ -23,7 +23,7 @@ export function resolveDemoLaunchConfig(env = process.env) {
   const vitePort = parsePortNumber(env.VITE_PORT || "5174", "VITE_PORT");
   const connectHost = apiHost === "0.0.0.0" || apiHost === "::" ? "127.0.0.1" : apiHost;
   const apiProxyTarget = env.VITE_API_PROXY_TARGET || `http://${connectHost}:${apiPort}`;
-  const appUrl = env.APP_URL || `http://localhost:${vitePort}`;
+const appUrl = `http://localhost:${vitePort}`;
   return { apiHost, apiPort, vitePort, apiProxyTarget, appUrl };
 }
 
