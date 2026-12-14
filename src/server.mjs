@@ -6,6 +6,11 @@ import { createHash, randomBytes, createCipheriv, createDecipheriv, timingSafeEq
 import { setTimeout as delay } from "node:timers/promises";
 import nodemailer from "nodemailer";
 import { COMPANY_SUPPORT_EMAIL, getEmailJsConfiguration, getSmtpConfiguration } from "./smtp-config.mjs";
+import {
+  buildEmailJsTemplateParams,
+  emailJsTemplateParamsByteLength,
+  EMAILJS_TEMPLATE_PARAMS_MAX_BYTES,
+} from "./emailjs-template-params.mjs";
 import { db, dataDir, encryptionKey } from "./database.mjs";
 import {
   attendanceProgress,
@@ -812,7 +817,7 @@ function classifySmtpFailure(error) {
   if (["ECONNECTION", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "ESOCKET"].includes(safeCode)) {
     return {
       safeCode,
-      userMessage: `Could not connect to the local SMTP test server (${safeCode}). Configure EmailJS in Settings for company email delivery.`,
+      userMessage: `Could not connect to the local SMTP test server (${safeCode}). Check the server's EmailJS configuration for company email delivery.`,
     };
   }
   return {
@@ -851,32 +856,27 @@ function prepareSmtpMailOptions({ from, to, subject, text, html }) {
   };
 }
 
-function buildEmailJsTemplateParams(emailjsConfig, { to, toName, subject, text, html, meta }) {
-  const recipientName = (toName || meta?.fullName || to.split("@")[0] || "Candidate").trim();
-  return {
-    to_email: to,
-    email: to,
-    recipient: to,
-    to_name: recipientName,
-    name: recipientName,
-    from_name: emailjsConfig.fromName || "MetaMinds Pvt. Ltd.",
-    from_email: COMPANY_SUPPORT_EMAIL,
-    reply_to: COMPANY_SUPPORT_EMAIL,
-    logo_url: resolveEmailLogoSrc(appUrl.origin, emailjsConfig.logoUrl || resolvedCompanyLogoUrl()),
-    subject,
-    message: text,
-    message_html: html || text,
-    html: html || text,
-    invite_url: meta?.inviteUrl || "",
-    otp_code: meta?.otpCode || "",
-  };
-}
-
 /**
  * Dispatches an email through EmailJS REST API, flagging browser-only restrictions when no private access token is accepted.
  */
 async function sendViaEmailJs(emailjsConfig, { to, toName, subject, text, html, meta }) {
-  const templateParams = buildEmailJsTemplateParams(emailjsConfig, { to, toName, subject, text, html, meta });
+  const templateParams = buildEmailJsTemplateParams(emailjsConfig, {
+    to,
+    toName,
+    subject,
+    text,
+    html,
+    meta,
+    logoUrl: resolveEmailLogoSrc(appUrl.origin, emailjsConfig.logoUrl || resolvedCompanyLogoUrl()),
+  });
+  if (emailJsTemplateParamsByteLength(templateParams) > EMAILJS_TEMPLATE_PARAMS_MAX_BYTES) {
+    return {
+      ok: false,
+      browserRequired: false,
+      templateParams,
+      userMessage: "Email content exceeds the safe 48 KiB EmailJS template-variable limit. Shorten the message or remove embedded assets.",
+    };
+  }
   const requestBody = {
     service_id: emailjsConfig.serviceId,
     template_id: emailjsConfig.templateId,
@@ -904,7 +904,7 @@ async function sendViaEmailJs(emailjsConfig, { to, toName, subject, text, html, 
       browserRequired: nonBrowserBlocked,
       templateParams,
       userMessage: nonBrowserBlocked
-        ? "EmailJS API Settings must allow Hybrid/Server-side requests with your Private Key saved in Portal Settings."
+        ? "Enable Hybrid/Server-side requests in EmailJS and configure EMAILJS_PRIVATE_KEY on the server."
         : `EmailJS rejected delivery (${response.status}): ${bodyText || "Verify Service ID, Template ID, and Public Key."}`,
     };
   } catch (error) {

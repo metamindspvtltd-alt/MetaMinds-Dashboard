@@ -6,7 +6,6 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock3,
-  Copy,
   ExternalLink,
   Eye,
   EyeOff,
@@ -15,11 +14,7 @@ import {
   KeyRound,
   LayoutGrid,
   Lock,
-  Mail,
-  MailCheck,
   Plus,
-  RefreshCw,
-  Send,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -27,7 +22,6 @@ import {
 } from "lucide-react";
 import type { NotifyFn, Section, User } from "../../types";
 import { api, formatDate } from "../../services/api";
-import { sendEmailJsFromBrowser, type EmailJsBrowserRelay } from "../../services/emailjsRelay";
 import { Button } from "../../components/ui/Button";
 import { CustomDatePicker } from "../../components/ui/CustomDatePicker";
 import { CustomSelect } from "../../components/ui/CustomSelect";
@@ -41,7 +35,7 @@ export interface SettingsPageProps {
   onNavigate?: (section: Section) => void;
 }
 
-type CeoCategory = "all" | "general" | "holidays" | "mail" | "security";
+type CeoCategory = "all" | "general" | "holidays" | "security";
 type LeadCategory = "all" | "preferences" | "schedule" | "security";
 type AccountPrefs = {
   notifyLateArrivals: boolean;
@@ -555,23 +549,9 @@ function TeamLeadSettingsStudio({
  * Completely redesigned executive Settings Studio for the CEO Portal.
  */
 function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
-  const supportEmail = "support.metaminds@gmail.com";
   const [category, setCategory] = useState<CeoCategory>("all");
   const [settings, setSettings] = useState<Record<string, string>>({});
-  const [emailConfigured, setEmailConfigured] = useState(false);
   const [ceoNotificationConfigured, setCeoNotificationConfigured] = useState(false);
-  const [pendingEmails, setPendingEmails] = useState(0);
-  const [failedEmails, setFailedEmails] = useState(0);
-
-  const [emailjsSource, setEmailjsSource] = useState<"env" | "database" | "none">("none");
-  const [emailjsConfigured, setEmailjsConfigured] = useState(false);
-  const [emailjsServiceId, setEmailjsServiceId] = useState("");
-  const [emailjsTemplateId, setEmailjsTemplateId] = useState("");
-  const [emailjsPublicKey, setEmailjsPublicKey] = useState("");
-  const [emailjsPrivateKey, setEmailjsPrivateKey] = useState("");
-  const [emailjsHasPrivateKey, setEmailjsHasPrivateKey] = useState(false);
-  const [emailjsFromName, setEmailjsFromName] = useState("MetaMinds Pvt. Ltd.");
-  const [emailjsLogoUrl, setEmailjsLogoUrl] = useState("");
 
   const [holidays, setHolidays] = useState<Array<{
     id: number; holidayDate: string; name: string;
@@ -588,8 +568,6 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
   const [holidayName, setHolidayName] = useState("");
   const [holidayBusy, setHolidayBusy] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [emailActionBusy, setEmailActionBusy] = useState(false);
-  const [testEmailRecipient, setTestEmailRecipient] = useState(supportEmail);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -597,21 +575,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
       const [result, calendar] = await Promise.all([
         api<{
           settings: Record<string, string>;
-          emailConfigured: boolean;
           ceoNotificationConfigured: boolean;
-          pendingEmails: number;
-          failedEmails: number;
-          emailjsConfig?: {
-            source: "env" | "database" | "none";
-            configured: boolean;
-            serviceId: string;
-            templateId: string;
-            publicKey: string;
-            hasPrivateKey: boolean;
-            fromName: string;
-            fromEmail: string;
-            logoUrl?: string;
-          };
         }>("/api/settings"),
         api<{
           today: string;
@@ -625,25 +589,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
       setHolidays(calendar.holidays);
       setCompanyToday(calendar.today);
       setSettings(result.settings);
-      setEmailConfigured(result.emailConfigured);
       setCeoNotificationConfigured(result.ceoNotificationConfigured);
-      setPendingEmails(result.pendingEmails);
-      setFailedEmails(result.failedEmails);
-      if (result.emailjsConfig) {
-        setEmailjsSource(result.emailjsConfig.source);
-        setEmailjsConfigured(result.emailjsConfig.configured);
-        setEmailjsServiceId(result.emailjsConfig.serviceId);
-        setEmailjsTemplateId(result.emailjsConfig.templateId);
-        setEmailjsPublicKey(result.emailjsConfig.publicKey);
-        setEmailjsHasPrivateKey(result.emailjsConfig.hasPrivateKey);
-        setEmailjsFromName(result.emailjsConfig.fromName || "MetaMinds Pvt. Ltd.");
-        setEmailjsLogoUrl(result.emailjsConfig.logoUrl || "");
-      }
-      setTestEmailRecipient((current) =>
-        current.trim()
-          ? current
-          : supportEmail,
-      );
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not load settings.", "error");
     } finally {
@@ -752,120 +698,16 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
     } finally { setHolidayBusy(false); }
   }
 
-  async function saveEmailJsSettings() {
-    setEmailActionBusy(true);
-    try {
-      const result = await api<{ message: string }>("/api/settings/email/emailjs", {
-        method: "POST",
-        body: JSON.stringify({
-          serviceId: emailjsServiceId,
-          templateId: emailjsTemplateId,
-          publicKey: emailjsPublicKey,
-          privateKey: emailjsPrivateKey,
-          fromName: emailjsFromName,
-          fromEmail: supportEmail,
-          logoUrl: emailjsLogoUrl,
-        }),
-      });
-      setEmailjsPrivateKey("");
-      notify(result.message);
-      await load();
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not save EmailJS configuration.", "error");
-    } finally {
-      setEmailActionBusy(false);
-    }
-  }
-
-  async function clearEmailJsSettings() {
-    setEmailActionBusy(true);
-    try {
-      await api("/api/settings/email/emailjs", {
-        method: "POST",
-        body: JSON.stringify({ clear: true }),
-      });
-      setEmailjsServiceId("");
-      setEmailjsTemplateId("");
-      setEmailjsPublicKey("");
-      setEmailjsPrivateKey("");
-      setEmailjsLogoUrl("");
-      notify("EmailJS keys cleared. Re-enter the EmailJS credentials to restore company email delivery.");
-      await load();
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not clear EmailJS settings.", "error");
-    } finally {
-      setEmailActionBusy(false);
-    }
-  }
-
-  async function copyUniversalEmailJsTemplate() {
-    const templateHtml = "<div style=\"margin:0;padding:0;\">{{{message_html}}}</div>";
-    try {
-      await navigator.clipboard.writeText(templateHtml);
-      notify("Universal EmailJS template HTML copied! Paste it into EmailJS Source Code (<>) view.");
-    } catch {
-      notify("Clipboard blocked — copy {{{message_html}}} manually from the template box.", "error");
-    }
-  }
-
-  async function sendTestEmail() {
-    setEmailActionBusy(true);
-    try {
-      const result = await api<{
-        ok: boolean;
-        recipient?: string;
-        message: string;
-        browserRelay?: EmailJsBrowserRelay;
-      }>("/api/settings/email/test", {
-        method: "POST",
-        body: JSON.stringify(testEmailRecipient.trim() ? { recipient: testEmailRecipient.trim() } : {}),
-      });
-      if (!result.ok && result.browserRelay) {
-        await sendEmailJsFromBrowser(result.browserRelay);
-        notify(`EmailJS test delivered from browser to ${result.recipient || "recipient"}!`);
-      } else {
-        notify(result.message);
-      }
-      await load();
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Test email failed.", "error");
-    } finally {
-      setEmailActionBusy(false);
-    }
-  }
-
-  async function retryFailedEmails() {
-    setEmailActionBusy(true);
-    try {
-      const result = await api<{ queued: number; pendingEmails: number; failedEmails: number }>("/api/settings/email/retry", {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      notify(
-        result.failedEmails === 0
-          ? `Retried ${result.queued} queued email(s) successfully.`
-          : `Retried ${result.queued} email(s); ${result.pendingEmails} pending, ${result.failedEmails} failed.`,
-      );
-      await load();
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not retry queued emails.", "error");
-    } finally {
-      setEmailActionBusy(false);
-    }
-  }
-
   const upcomingHolidays = holidays.filter((item) => !companyToday || item.holidayDate >= companyToday);
   const showSection = (name: Exclude<CeoCategory, "all">) => category === "all" || category === name;
 
   if (loading) return <LoadingState />;
 
-  const providerLabel = emailConfigured ? "EmailJS Active" : "Setup required";
-
   return (
     <div className="page-content settings-studio-page">
       <PageHeader
         title="Executive Company Settings"
-        subtitle="Control attendance policy, office branch, holidays, company email delivery, and account security."
+        subtitle="Control attendance policy, office branch, holidays, and account security."
       />
 
       <div className="settings-summary-strip">
@@ -879,19 +721,6 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
           onClick={() => setCategory("general")}
         />
         <SummaryMetricCard
-          label="Mail Delivery Engine"
-          value={providerLabel}
-          meta={
-            !emailConfigured
-              ? `${supportEmail} · Configure EmailJS`
-              : `${supportEmail} · ${pendingEmails} queued · ${failedEmails} failed`
-          }
-          tone={emailConfigured ? "tone-blue" : "tone-rose"}
-          icon={<MailCheck size={18} />}
-          selected={category === "mail"}
-          onClick={() => setCategory("mail")}
-        />
-        <SummaryMetricCard
           label="Office Branch"
           value={settings.company_branch || "Head Office"}
           meta={settings.timezone || "Asia/Kolkata"}
@@ -903,7 +732,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
         <SummaryMetricCard
           label="Upcoming Holidays"
           value={`${upcomingHolidays.length} scheduled`}
-          meta={ceoNotificationConfigured ? `${supportEmail} receives system alerts` : "System alerts unavailable"}
+          meta={ceoNotificationConfigured ? "System alerts are active" : "System alerts unavailable"}
           tone="tone-amber"
           icon={<CalendarDays size={18} />}
           selected={category === "holidays"}
@@ -918,7 +747,6 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
             { id: "all" as const, label: "All settings", hint: "Overview of all controls", icon: <LayoutGrid size={17} /> },
             { id: "general" as const, label: "Branch & Attendance", hint: "Shift hours & timezone", icon: <Clock3 size={17} /> },
             { id: "holidays" as const, label: "Company Holidays", hint: `${upcomingHolidays.length} upcoming closure(s)`, icon: <CalendarDays size={17} /> },
-            { id: "mail" as const, label: "Mail Delivery", hint: "EmailJS · support.metaminds@gmail.com", icon: <Mail size={17} /> },
             { id: "security" as const, label: "Identity & Security", hint: "Employee IDs & password", icon: <ShieldCheck size={17} /> },
           ].map((item) => (
             <button
@@ -1277,183 +1105,6 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
                   icon={<CalendarDays size={22} />}
                 />
               )}
-            </section>
-          )}
-
-          {showSection("mail") && (
-            <section className="panel settings-panel settings-card-modern">
-              <div className="panel-heading">
-                <div>
-                  <h2>Company Email Delivery</h2>
-                  <p>
-                    All invitations, verification codes, approvals, password resets, and alerts use EmailJS from {supportEmail}.
-                  </p>
-                </div>
-                <span className="settings-section-icon tone-purple"><Mail size={18} /></span>
-              </div>
-
-              <div className="mail-config-surface">
-                  <div className="smtp-setup-head">
-                    <div>
-                      <strong>EmailJS Cloud Delivery Setup</strong>
-                      <small>
-                        {emailjsSource === "env"
-                          ? "Loaded from server .env EMAILJS_* variables."
-                          : "Set up EmailJS once to deliver all company email. The verified sender stays fixed."}
-                      </small>
-                    </div>
-                    {emailjsConfigured && <span className="mail-active-pill">Active</span>}
-                  </div>
-
-                  <div className="settings-grid">
-                    <label>
-                      EmailJS Service ID
-                      <input
-                        value={emailjsServiceId}
-                        disabled={emailjsSource === "env"}
-                        onChange={(e) => setEmailjsServiceId(e.target.value)}
-                        placeholder="e.g. service_xxxxxxx"
-                      />
-                    </label>
-                    <label>
-                      EmailJS Template ID
-                      <input
-                        value={emailjsTemplateId}
-                        disabled={emailjsSource === "env"}
-                        onChange={(e) => setEmailjsTemplateId(e.target.value)}
-                        placeholder="e.g. template_xxxxxxx"
-                      />
-                    </label>
-                    <label>
-                      EmailJS Public Key
-                      <input
-                        value={emailjsPublicKey}
-                        disabled={emailjsSource === "env"}
-                        onChange={(e) => setEmailjsPublicKey(e.target.value)}
-                        placeholder="e.g. your_public_key"
-                      />
-                    </label>
-                    <label>
-                      Private Key / Access Token (required)
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={emailjsPrivateKey}
-                        disabled={emailjsSource === "env"}
-                        onChange={(e) => setEmailjsPrivateKey(e.target.value)}
-                        placeholder={emailjsHasPrivateKey ? "•••••••••••• (saved — leave blank to keep)" : "Required for automatic email delivery"}
-                      />
-                    </label>
-                    <label>
-                      Sender display name
-                      <input
-                        value={emailjsFromName}
-                        disabled={emailjsSource === "env"}
-                        onChange={(e) => setEmailjsFromName(e.target.value)}
-                        placeholder="MetaMinds Pvt. Ltd."
-                      />
-                    </label>
-                    <label>
-                      Fixed sender and reply-to email
-                      <input type="email" value={supportEmail} readOnly />
-                    </label>
-                    <label className="full-span">
-                      Company Logo Public URL (HTTPS, optional for Gmail + EmailJS)
-                      <input
-                        type="url"
-                        value={emailjsLogoUrl}
-                        disabled={emailjsSource === "env"}
-                        onChange={(e) => setEmailjsLogoUrl(e.target.value)}
-                        placeholder="https://your-domain.com/Company_Logo.png (optional)"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="emailjs-blueprint-card">
-                    <div className="emailjs-blueprint-head">
-                      <div>
-                        <strong>One EmailJS template for all company mail</strong>
-                        <small>
-                          One template handles invitations, OTP codes, approvals, password resets, system alerts, and test emails.
-                        </small>
-                      </div>
-                      <Button type="button" variant="quiet" onClick={() => void copyUniversalEmailJsTemplate()}>
-                        <Copy size={14} /> Copy Template HTML
-                      </Button>
-                    </div>
-                    <div className="emailjs-blueprint-fields">
-                      <span><strong>To Email:</strong> <code>{"{{to_email}}"}</code></span>
-                      <span><strong>From Name:</strong> <code>{"{{from_name}}"}</code></span>
-                      <span><strong>Reply To:</strong> <code>{"{{reply_to}}"}</code></span>
-                      <span><strong>Subject:</strong> <code>{"{{subject}}"}</code></span>
-                      <span className="full-span"><strong>Content (Source Code &lt;&gt;):</strong> <code>{"<div style=\"margin:0;padding:0;\">{{{message_html}}}</div>"}</code></span>
-                    </div>
-                  </div>
-
-                  {emailjsSource !== "env" && (
-                    <div className="hub-save-actions" style={{ marginTop: "14px" }}>
-                      <Button
-                        type="button"
-                        disabled={
-                          emailActionBusy ||
-                          !emailjsServiceId.trim() ||
-                          !emailjsTemplateId.trim() ||
-                          !emailjsPublicKey.trim() ||
-                          (!emailjsPrivateKey.trim() && !emailjsHasPrivateKey)
-                        }
-                        onClick={() => void saveEmailJsSettings()}
-                      >
-                        {emailActionBusy ? "Saving EmailJS…" : "Save & Activate EmailJS"}
-                      </Button>
-                      {emailjsConfigured && (
-                        <Button
-                          type="button"
-                          variant="quiet"
-                          disabled={emailActionBusy}
-                          onClick={() => void clearEmailJsSettings()}
-                        >
-                          Switch / Clear EmailJS Keys
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              {/* SMTP setup is intentionally commented out; EmailJS remains the only active provider. */}
-
-              <div className="settings-test-bar">
-                <label>
-                  Test live mail delivery
-                  <input
-                    type="email"
-                    maxLength={254}
-                    value={testEmailRecipient}
-                    onChange={(event) => setTestEmailRecipient(event.target.value)}
-                    placeholder={supportEmail}
-                  />
-                </label>
-                <div className="hub-save-actions">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={!emailConfigured || emailActionBusy}
-                    onClick={() => void sendTestEmail()}
-                  >
-                    <Send size={14} />
-                    {emailActionBusy ? "Sending…" : "Send test email"}
-                  </Button>
-                  {failedEmails > 0 && (
-                    <Button
-                      type="button"
-                      variant="quiet"
-                      disabled={!emailConfigured || emailActionBusy}
-                      onClick={() => void retryFailedEmails()}
-                    >
-                      <RefreshCw size={14} />
-                      Retry {failedEmails} failed
-                    </Button>
-                  )}
-                </div>
-              </div>
             </section>
           )}
 
