@@ -382,18 +382,46 @@ function OverviewCharts({
     });
   }
 
-  // Latest 6 calendar days strictly up to activeToday for the Attendance Report panel
-  const dailyRows = buildSixDayWindow(activeToday);
+  function buildSixDayWindowStarting(windowStartKey: string): WorkHoursItem[] {
+    return Array.from({ length: 6 }, (_, index) => {
+      const d = new Date(`${windowStartKey}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + index);
+      return buildDayRow(d.toISOString().slice(0, 10));
+    });
+  }
 
-  // If employee inspects a specific older date, center/frame the 6-day Daily chart around that date
+  function isSaturdayWeeklyOffForMonday(mondayKey: string): boolean {
+    const monday = new Date(`${mondayKey}T00:00:00Z`);
+    if (monday.getUTCDay() !== 1) return false;
+    const saturday = new Date(monday);
+    saturday.setUTCDate(saturday.getUTCDate() - 2);
+    return classifyIndianCalendarDay(saturday.toISOString().slice(0, 10), holidayMap).offReason === "second_saturday";
+  }
+
+  // Keep today in the third position: two past dates and three future dates.
+  const futureWindowEnd = new Date(`${activeToday}T00:00:00Z`);
+  futureWindowEnd.setUTCDate(futureWindowEnd.getUTCDate() + 3);
+  const dailyRows = isSaturdayWeeklyOffForMonday(activeToday)
+    ? buildSixDayWindowStarting(activeToday)
+    : buildSixDayWindow(futureWindowEnd.toISOString().slice(0, 10));
+
+  // When inspecting an older date, keep it in the third position as well.
   const chartEndKey = (() => {
-    if (!selectedDate || selectedDate >= dailyRows[0].id) return activeToday;
+    if (!selectedDate || selectedDate >= dailyRows[0].id) {
+      return futureWindowEnd.toISOString().slice(0, 10);
+    }
     const candidate = new Date(`${selectedDate}T00:00:00Z`);
-    candidate.setUTCDate(candidate.getUTCDate() + 2);
+    candidate.setUTCDate(candidate.getUTCDate() + 3);
     const candidateIso = candidate.toISOString().slice(0, 10);
-    return candidateIso > activeToday ? activeToday : candidateIso;
+    return candidateIso > futureWindowEnd.toISOString().slice(0, 10)
+      ? futureWindowEnd.toISOString().slice(0, 10)
+      : candidateIso;
   })();
-  const lookupDailyRows = chartEndKey === activeToday ? dailyRows : buildSixDayWindow(chartEndKey);
+  const lookupDailyRows = selectedDate && isSaturdayWeeklyOffForMonday(selectedDate)
+    ? buildSixDayWindowStarting(selectedDate)
+    : chartEndKey === futureWindowEnd.toISOString().slice(0, 10)
+      ? dailyRows
+      : buildSixDayWindow(chartEndKey);
 
   // Weekly View: 6 weekly windows up to activeToday
   const weeklyRows: WorkHoursItem[] = Array.from({ length: 6 }, (_, index) => {
