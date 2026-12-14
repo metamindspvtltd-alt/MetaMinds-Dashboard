@@ -1,7 +1,7 @@
-import { stats } from "./data/content.js";
-import { jobs } from "./data/jobs.js";
-import { services } from "./data/services.js";
-import { testimonials } from "./data/testimonials.js";
+import { stats } from "./site-data/content.js";
+import { jobs } from "./site-data/jobs.js";
+import { services } from "./site-data/services.js";
+import { testimonials } from "./site-data/testimonials.js";
 
 const config = window.METAMINDS_SITE_CONFIG || {};
 const siteRoot = new URL("../../", import.meta.url);
@@ -710,8 +710,8 @@ function showJob(job) {
       <span class="rounded-full bg-gray-100 px-3 py-1 text-sm text-gray-700 dark:bg-white/10 dark:text-gray-200">${escapeHTML(job.location)} · ${escapeHTML(job.experience)}</span>
     </div>
     <p class="mb-6 leading-relaxed text-gray-600 dark:text-gray-300">${escapeHTML(job.description)}</p>
-    <h3 class="font-bold">Responsibilities</h3>${list(job.responsibilities)}
-    <h3 class="mt-6 font-bold">Requirements</h3>${list(job.requirements)}
+    ${job.responsibilities.length ? `<h3 class="font-bold">Responsibilities</h3>${list(job.responsibilities)}` : ""}
+    ${job.requirements.length ? `<h3 class="mt-6 font-bold">Requirements</h3>${list(job.requirements)}` : ""}
     <div class="mt-8">
       <a class="inline-flex rounded-lg bg-brand-600 px-5 py-3 font-semibold text-white transition-colors hover:bg-brand-500" href="${routeUrl("contact")}" data-site-route="contact">Apply for this role</a>
     </div>`;
