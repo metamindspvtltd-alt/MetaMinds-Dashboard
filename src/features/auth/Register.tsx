@@ -1,4 +1,12 @@
-import { useState, useEffect, useMemo, useRef, type FormEvent, type ReactNode } from "react";
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import {
   BriefcaseBusiness,
   Check,
@@ -15,6 +23,7 @@ import {
   GraduationCap,
   CreditCard,
   IdCard,
+  PenLine,
 } from "lucide-react";
 import { api } from "../../services/api";
 import { BrandMark, Button } from "../../components/ui";
@@ -27,7 +36,7 @@ const MAX_DOC_BYTES = 2 * 1024 * 1024;
 
 const DOCUMENT_SPECS: Array<{
   key: ApplicationDocumentType;
-  group: "education" | "identity";
+  group: "education" | "identity" | "intern";
   label: string;
   helper: string;
   icon: ReactNode;
@@ -80,6 +89,27 @@ const DOCUMENT_SPECS: Array<{
     label: "Aadhaar Card (Back)",
     helper: "Upload the back side of your Aadhaar card.",
     icon: <IdCard size={16} />,
+  },
+  {
+    key: "experienceLetter",
+    group: "intern",
+    label: "Experience Letter",
+    helper: "Upload the experience letter from your previous company.",
+    icon: <FileText size={16} />,
+  },
+  {
+    key: "paySlip",
+    group: "intern",
+    label: "Pay Slip",
+    helper: "Upload a recent pay slip from your previous company.",
+    icon: <FileText size={16} />,
+  },
+  {
+    key: "offerLetter",
+    group: "intern",
+    label: "Offer Letter",
+    helper: "Upload the offer letter from your previous company.",
+    icon: <FileText size={16} />,
   },
 ];
 
@@ -203,6 +233,247 @@ function DocumentUploadBox({
   );
 }
 
+function SignatureCapture({
+  value,
+  onChange,
+  onError,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onError: (message: string) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawingRef = useRef(false);
+  const [mode, setMode] = useState<"draw" | "upload">("draw");
+
+  useEffect(() => {
+    if (mode !== "draw" || !value || !canvasRef.current) return;
+    const canvas = canvasRef.current;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const image = new Image();
+    image.onload = () => {
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    };
+    image.src = value;
+  }, [mode, value]);
+
+  function pointFromEvent(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) * (canvas.width / rect.width),
+      y: (event.clientY - rect.top) * (canvas.height / rect.height),
+    };
+  }
+
+  function startDrawing(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const canvas = canvasRef.current;
+    const point = pointFromEvent(event);
+    if (!canvas || !point) return;
+    event.preventDefault();
+    canvas.setPointerCapture(event.pointerId);
+    drawingRef.current = true;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.strokeStyle = "#0f172a";
+    context.lineWidth = 2.5;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.moveTo(point.x, point.y);
+  }
+
+  function draw(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (!drawingRef.current) return;
+    const canvas = canvasRef.current;
+    const point = pointFromEvent(event);
+    if (!canvas || !point) return;
+    event.preventDefault();
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.lineTo(point.x, point.y);
+    context.stroke();
+  }
+
+  function finishDrawing() {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    const canvas = canvasRef.current;
+    if (canvas) onChange(canvas.toDataURL("image/png"));
+  }
+
+  function clear() {
+    const canvas = canvasRef.current;
+    canvas?.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+    onChange("");
+  }
+
+  function upload(file?: File) {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/jpg", "image/webp"].includes(file.type)) {
+      onError("Signature: please choose a JPG, PNG, or WebP image.");
+      return;
+    }
+    if (file.size > MAX_DOC_BYTES) {
+      onError("Signature: file size must be less than 2 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") onChange(reader.result);
+    };
+    reader.onerror = () => onError("Signature: unable to read the selected file.");
+    reader.readAsDataURL(file);
+  }
+
+  return (
+    <div className="intern-signature-capture">
+      <div className="intern-signature-tabs" role="group" aria-label="Signature method">
+        <button type="button" className={mode === "draw" ? "is-active" : ""} onClick={() => setMode("draw")}>
+          <PenLine size={15} /> Draw signature
+        </button>
+        <button type="button" className={mode === "upload" ? "is-active" : ""} onClick={() => setMode("upload")}>
+          <Upload size={15} /> Upload signature
+        </button>
+      </div>
+      {mode === "draw" ? (
+        <div className="intern-signature-draw">
+          <canvas
+            ref={canvasRef}
+            width={720}
+            height={180}
+            aria-label="Draw your signature"
+            onPointerDown={startDrawing}
+            onPointerMove={draw}
+            onPointerUp={finishDrawing}
+            onPointerCancel={finishDrawing}
+          />
+          <button type="button" onClick={clear}>Clear signature</button>
+        </div>
+      ) : (
+        <label className="intern-signature-upload">
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/jpg,image/webp"
+            onChange={(event) => {
+              upload(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+          <Upload size={18} />
+          <span>{value ? "Replace uploaded signature" : "Choose signature image"}</span>
+        </label>
+      )}
+      {value && mode === "upload" && <img src={value} alt="Uploaded signature preview" className="intern-signature-preview" />}
+    </div>
+  );
+}
+
+type InternAgreementForm = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  position: string;
+  department: string;
+  proposedJoiningDate: string;
+  internReportingManager: string;
+  internAgreementRead: boolean;
+  internAgreementTerms: boolean;
+  internAgreementTruth: boolean;
+  internAgreementLegalName: string;
+};
+
+function InternAgreementDialog({
+  open,
+  form,
+  onClose,
+  onUpdate,
+  onAccept,
+}: {
+  open: boolean;
+  form: InternAgreementForm;
+  onClose: () => void;
+  onUpdate: (key: keyof InternAgreementForm, value: string | boolean) => void;
+  onAccept: () => void;
+}) {
+  if (!open) return null;
+  const fullName = `${form.firstName} ${form.lastName}`.trim();
+  const canAccept =
+    form.internAgreementRead
+    && form.internAgreementTerms
+    && form.internAgreementTruth
+    && form.internAgreementLegalName.trim().length >= 2;
+
+  return (
+    <div
+      className="intern-agreement-overlay"
+      role="presentation"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section role="dialog" aria-modal="true" aria-labelledby="intern-agreement-title" className="intern-agreement-dialog">
+        <header className="intern-agreement-header">
+          <div>
+            <h2 id="intern-agreement-title">Online Unpaid Internship Terms, Confidentiality &amp; Intellectual Property Agreement</h2>
+            <p>Read the complete agreement and submit the electronic acceptance form.</p>
+          </div>
+          <button type="button" aria-label="Close agreement" onClick={onClose}><X size={18} /></button>
+        </header>
+        <div className="intern-agreement-layout">
+          <div className="intern-agreement-document">
+            <iframe
+              src="/meta-minds-intern-agreement.pdf#toolbar=1&navpanes=0"
+              title="Meta Minds unpaid internship agreement"
+            />
+          </div>
+          <div className="intern-agreement-form">
+            <h3>Intern electronic acceptance</h3>
+            <div className="intern-agreement-readonly-grid">
+              <label><span>Full name *</span><input readOnly value={fullName} /></label>
+              <label><span>Email *</span><input readOnly value={form.email} /></label>
+              <label><span>Mobile *</span><input readOnly value={form.phone} /></label>
+              <label><span>Position *</span><input readOnly value={form.position || "Intern"} /></label>
+              <label><span>Department *</span><input readOnly value={form.department} /></label>
+              <label><span>Internship start date *</span><input readOnly value={form.proposedJoiningDate} /></label>
+              <label className="full-width"><span>Reporting manager / mentor</span><input readOnly value={form.internReportingManager || "Assigned by HR"} /></label>
+            </div>
+            <div className="intern-agreement-checks">
+              <label>
+                <input type="checkbox" checked={form.internAgreementRead} onChange={(event) => onUpdate("internAgreementRead", event.target.checked)} />
+                <span>I have read and understood the complete agreement. *</span>
+              </label>
+              <label>
+                <input type="checkbox" checked={form.internAgreementTerms} onChange={(event) => onUpdate("internAgreementTerms", event.target.checked)} />
+                <span>I agree to the terms and conditions of the Meta Minds unpaid internship agreement. *</span>
+              </label>
+              <label>
+                <input type="checkbox" checked={form.internAgreementTruth} onChange={(event) => onUpdate("internAgreementTruth", event.target.checked)} />
+                <span>I confirm that the information provided by me is true and correct. *</span>
+              </label>
+            </div>
+            <label className="intern-agreement-legal-name">
+              <span>Type your full legal name to accept *</span>
+              <input
+                value={form.internAgreementLegalName}
+                onChange={(event) => onUpdate("internAgreementLegalName", event.target.value)}
+                placeholder="Full legal name"
+              />
+            </label>
+            <button type="button" className="intern-agreement-submit" disabled={!canAccept} onClick={onAccept}>
+              <ShieldCheck size={17} /> I Agree &amp; Accept
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export interface RegisterProps {
   inviteToken: string;
   onBack: () => void;
@@ -237,6 +508,17 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     password: "",
     confirmPassword: "",
     privacyAcknowledged: false,
+    internDesignation: "",
+    internExperienceLevel: "",
+    internCompanyName: "",
+    internCompanyContact: "",
+    internReportingManager: "",
+    internAgreementAccepted: false,
+    internAgreementRead: false,
+    internAgreementTerms: false,
+    internAgreementTruth: false,
+    internAgreementLegalName: "",
+    internSignatureDataUrl: "",
   });
   const [documents, setDocuments] = useState<Record<ApplicationDocumentType, UploadedDoc | null>>({
     education10thDoc: null,
@@ -246,9 +528,13 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     panBack: null,
     aadharFront: null,
     aadharBack: null,
+    experienceLetter: null,
+    paySlip: null,
+    offerLetter: null,
   });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [internAgreementOpen, setInternAgreementOpen] = useState(false);
 
   const passwordStrength = useMemo(() => {
     const pwd = form.password;
@@ -345,7 +631,36 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   }, [inviteToken]);
 
   function update(key: keyof typeof form, value: string | boolean) {
-    setForm((current) => ({ ...current, [key]: value }));
+    const agreementFields = new Set([
+      "position",
+      "department",
+      "proposedJoiningDate",
+      "internReportingManager",
+      "internDesignation",
+    ]);
+    setForm((current) => ({
+      ...current,
+      [key]: value,
+      ...(agreementFields.has(key) && current.internAgreementAccepted
+        ? { internAgreementAccepted: false }
+        : {}),
+    }));
+  }
+
+  function acceptInternAgreement() {
+    const fullName = `${form.firstName} ${form.lastName}`.trim();
+    if (
+      !form.internAgreementRead
+      || !form.internAgreementTerms
+      || !form.internAgreementTruth
+      || form.internAgreementLegalName.trim().toLowerCase() !== fullName.toLowerCase()
+    ) {
+      setError("Type your full legal name exactly as shown to accept the agreement.");
+      return;
+    }
+    setForm((current) => ({ ...current, internAgreementAccepted: true }));
+    setInternAgreementOpen(false);
+    setError("");
   }
 
   const [showCamera, setShowCamera] = useState(false);
@@ -483,6 +798,20 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
       if (step === 3) {
         if (!form.position.trim()) throw new Error("Please specify your position / role.");
         if (!form.department.trim()) throw new Error("Please specify your department or practice area.");
+        if (form.employmentType === "intern") {
+          if (!form.internDesignation.trim()) throw new Error("Please select your internship designation.");
+          if (!["fresher", "experienced"].includes(form.internExperienceLevel)) {
+            throw new Error("Please select your experience level.");
+          }
+          if (!form.proposedJoiningDate) throw new Error("Please select your internship start date.");
+          if (!form.internReportingManager.trim()) throw new Error("Please enter your reporting manager or mentor.");
+          if (!form.internAgreementAccepted) throw new Error("Read and accept the internship agreement before continuing.");
+          if (!form.internSignatureDataUrl) throw new Error("Upload or draw your signature before continuing.");
+          if (form.internExperienceLevel === "experienced") {
+            if (!form.internCompanyName.trim()) throw new Error("Please enter your previous company name.");
+            if (!form.internCompanyContact.trim()) throw new Error("Please enter your previous company contact number.");
+          }
+        }
         // Discussed salary validation temporarily commented out while payroll settings are paused.
         // if (!form.discussedSalary.trim()) throw new Error("Please provide your discussed salary.");
         if (form.password.length < 12) throw new Error("Password must be at least 12 characters.");
@@ -495,7 +824,13 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         return;
       }
       // Step 4: Validate required encrypted onboarding documents and privacy acknowledgement.
-      const missingDocs = DOCUMENT_SPECS.filter((spec) => !documents[spec.key]).map((spec) => spec.label);
+      const missingDocs = DOCUMENT_SPECS.filter((spec) =>
+        !documents[spec.key]
+        && (spec.group !== "intern" || (
+          form.employmentType === "intern"
+          && form.internExperienceLevel === "experienced"
+        ))
+      ).map((spec) => spec.label);
       if (missingDocs.length > 0) {
         throw new Error(`Please upload all required documents: ${missingDocs.join(", ")}.`);
       }
@@ -522,6 +857,22 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           privacyAcknowledged: form.privacyAcknowledged,
           password: form.password,
           photoUrl: form.photoUrl || undefined,
+          internProfile: form.employmentType === "intern"
+            ? {
+                experienceLevel: form.internExperienceLevel,
+                designation: form.internDesignation,
+                reportingManager: form.internReportingManager,
+                companyName: form.internCompanyName,
+                companyContact: form.internCompanyContact,
+                signatureDataUrl: form.internSignatureDataUrl,
+                agreement: {
+                  readComplete: form.internAgreementRead,
+                  agreeTerms: form.internAgreementTerms,
+                  trueInformation: form.internAgreementTruth,
+                  legalName: form.internAgreementLegalName,
+                },
+              }
+            : undefined,
           ...documents,
         }),
       });
@@ -843,12 +1194,109 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
               </label>
               <label>
                 <span>Position / Designation <b>*</b></span>
-                <input required maxLength={120} value={form.position} onChange={(event) => update("position", event.target.value)} placeholder="e.g. Senior Frontend Engineer" />
+                {form.employmentType === "intern" ? (
+                  <select required value={form.position} onChange={(event) => update("position", event.target.value)}>
+                    <option value="">Select position</option>
+                    <option value="Intern">Intern</option>
+                  </select>
+                ) : (
+                  <input required maxLength={120} value={form.position} onChange={(event) => update("position", event.target.value)} placeholder="e.g. Senior Frontend Engineer" />
+                )}
               </label>
               <label>
                 <span>Department or Practice Area <b>*</b></span>
-                <input required maxLength={100} value={form.department} onChange={(event) => update("department", event.target.value)} placeholder="e.g. Engineering, Product Design, Operations" />
+                {form.employmentType === "intern" ? (
+                  <select required value={form.department} onChange={(event) => update("department", event.target.value)}>
+                    <option value="">Select department</option>
+                    {["IT", "Engineering", "Marketing", "Sales", "HR", "Finance", "Operations"].map((department) => (
+                      <option key={department} value={department}>{department}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input required maxLength={100} value={form.department} onChange={(event) => update("department", event.target.value)} placeholder="e.g. Engineering, Product Design, Operations" />
+                )}
               </label>
+              {form.employmentType === "intern" && (
+                <>
+                  <label>
+                    <span>Internship Designation <b>*</b></span>
+                    <select required value={form.internDesignation} onChange={(event) => update("internDesignation", event.target.value)}>
+                      <option value="">Choose designation</option>
+                      {[
+                        "CEO",
+                        "Manager",
+                        "HR",
+                        "Frontend TL",
+                        "Frontend Employee",
+                        "Frontend Intern",
+                        "Backend TL",
+                        "Backend Employee",
+                        "Backend Intern",
+                      ].map((designation) => (
+                        <option key={designation} value={designation}>{designation}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Experience Level <b>*</b></span>
+                    <select
+                      required
+                      value={form.internExperienceLevel}
+                      onChange={(event) => {
+                        update("internExperienceLevel", event.target.value);
+                        if (event.target.value === "fresher") {
+                          update("internCompanyName", "");
+                          update("internCompanyContact", "");
+                        }
+                      }}
+                    >
+                      <option value="">Select experience level</option>
+                      <option value="fresher">Fresher</option>
+                      <option value="experienced">Experienced</option>
+                    </select>
+                  </label>
+                  {form.internExperienceLevel === "experienced" && (
+                    <>
+                      <label>
+                        <span>Previous Company Name <b>*</b></span>
+                        <input required maxLength={120} value={form.internCompanyName} onChange={(event) => update("internCompanyName", event.target.value)} placeholder="Enter company name" />
+                      </label>
+                      <label>
+                        <span>Company Contact Number <b>*</b></span>
+                        <input required type="tel" minLength={10} maxLength={25} value={form.internCompanyContact} onChange={(event) => update("internCompanyContact", event.target.value)} placeholder="Enter company contact number" />
+                      </label>
+                    </>
+                  )}
+                  <label>
+                    <span>Internship Start Date <b>*</b></span>
+                    <input required type="date" value={form.proposedJoiningDate} onChange={(event) => update("proposedJoiningDate", event.target.value)} />
+                  </label>
+                  <label>
+                    <span>Reporting Manager / Mentor <b>*</b></span>
+                    <input required maxLength={120} value={form.internReportingManager} onChange={(event) => update("internReportingManager", event.target.value)} placeholder="Assigned by HR" />
+                  </label>
+                  <div className="full-width intern-agreement-card">
+                    <div>
+                      <ShieldCheck size={20} />
+                      <span>
+                        <strong>Internship agreement acceptance</strong>
+                        <small>Read the complete PDF and complete the electronic acceptance form.</small>
+                      </span>
+                    </div>
+                    <Button type="button" variant={form.internAgreementAccepted ? "secondary" : "primary"} onClick={() => setInternAgreementOpen(true)}>
+                      {form.internAgreementAccepted ? <Check size={15} /> : <FileText size={15} />}
+                      {form.internAgreementAccepted ? "Agreement accepted" : "Read & accept agreement"}
+                    </Button>
+                  </div>
+                  <div className="full-width intern-signature-section">
+                    <div>
+                      <strong>Signature <b>*</b></strong>
+                      <p>Draw your signature or upload a clear signature image.</p>
+                    </div>
+                    <SignatureCapture value={form.internSignatureDataUrl} onChange={(value) => update("internSignatureDataUrl", value)} onError={setError} />
+                  </div>
+                </>
+              )}
               <label className="full-width">
                 <span>Preferred Work Mode</span>
                 <select value={form.workMode || "hybrid"} onChange={(event) => update("workMode", event.target.value)}>
@@ -976,6 +1424,25 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 <span>Highest Educational Qualification Summary</span>
                 <textarea rows={3} maxLength={1000} value={form.education} onChange={(event) => update("education", event.target.value)} placeholder="e.g. B.Tech in Computer Science, institution and graduation year" />
               </label>
+              {form.employmentType === "intern" && form.internExperienceLevel === "experienced" && (
+                <div className="full-width">
+                  <h3 className="doc-section-heading">Previous Employment Documents</h3>
+                  <div className="doc-grid">
+                    {DOCUMENT_SPECS.filter((spec) => spec.group === "intern").map((spec) => (
+                      <DocumentUploadBox
+                        key={spec.key}
+                        id={`doc-${spec.key}`}
+                        label={spec.label}
+                        helper={spec.helper}
+                        icon={spec.icon}
+                        value={documents[spec.key]}
+                        onChange={(doc) => setDocuments((current) => ({ ...current, [spec.key]: doc }))}
+                        onError={setError}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="full-width">
                 <h3 className="doc-section-heading">Educational Certificates</h3>
                 <div className="doc-grid">
@@ -1032,6 +1499,13 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           </div>
         </form>
       </section>
+      <InternAgreementDialog
+        open={internAgreementOpen}
+        form={form}
+        onClose={() => setInternAgreementOpen(false)}
+        onUpdate={(key, value) => update(key, value)}
+        onAccept={acceptInternAgreement}
+      />
       <p className="auth-footnote">Employee accounts remain pending until approved by the CEO. Once approved, you receive an automated confirmation email with your employee ID.</p>
     </main>
   );

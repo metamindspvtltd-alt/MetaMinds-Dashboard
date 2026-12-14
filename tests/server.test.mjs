@@ -300,7 +300,7 @@ before(async () => {
     .run("ceo@example.test", hashPassword("Test-only CEO password 9876!"));
 assert.deepEqual(
   adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version),
-  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32, 33, 34],
+  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32, 33, 34, 35],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("test@example.test").status, "sending");
@@ -643,6 +643,25 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
     email: "rejected@example.test",
     employmentType: "intern",
     position: "Test intern",
+    extraFields: {
+      internProfile: {
+        experienceLevel: "experienced",
+        designation: "Frontend Intern",
+        reportingManager: "Synthetic Mentor",
+        companyName: "Synthetic Previous Company",
+        companyContact: "+91 98765 43212",
+        signatureDataUrl: SAMPLE_PNG_DATA_URL,
+        agreement: {
+          readComplete: true,
+          agreeTerms: true,
+          trueInformation: true,
+          legalName: "Synthetic Rejected Applicant",
+        },
+      },
+      experienceLetter: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "experience-letter.pdf" },
+      paySlip: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "pay-slip.pdf" },
+      offerLetter: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "offer-letter.pdf" },
+    },
   });
   assert.equal(secondApplication.status, 201);
   const rejected = await request(`/api/applications/${secondApplication.payload.id}/reject`, {

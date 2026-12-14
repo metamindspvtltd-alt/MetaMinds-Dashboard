@@ -56,6 +56,12 @@ const REQUIRED_APPLICATION_DOCUMENTS = [
   { key: "aadharFront", label: "Aadhaar Card (Front)", defaultFileName: "aadhaar-front" },
   { key: "aadharBack", label: "Aadhaar Card (Back)", defaultFileName: "aadhaar-back" },
 ];
+const INTERN_EXPERIENCE_DOCUMENTS = [
+  { key: "experienceLetter", label: "Experience Letter", defaultFileName: "experience-letter" },
+  { key: "paySlip", label: "Pay Slip", defaultFileName: "pay-slip" },
+  { key: "offerLetter", label: "Offer Letter", defaultFileName: "offer-letter" },
+];
+const ALL_APPLICATION_DOCUMENTS = [...REQUIRED_APPLICATION_DOCUMENTS, ...INTERN_EXPERIENCE_DOCUMENTS];
 const sessions = db.prepare(`
   SELECT s.token_hash, s.csrf_hash, s.expires_at, u.id AS user_id, u.email, u.role, u.active,
          e.id AS employee_row_id, e.employee_id, e.full_name, e.employment_type, e.position,
@@ -689,6 +695,77 @@ function requiredString(value, field, maxLength, minLength = 1) {
   const result = value.trim();
   if (result.length < minLength || result.length > maxLength) fail(400, `${field} must be ${minLength}-${maxLength} characters.`);
   return result;
+}
+
+function validateInternProfile(value, employmentType, application) {
+  if (employmentType !== "intern") return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    fail(400, "Intern agreement details are required.");
+  }
+  const experienceLevel = value.experienceLevel;
+  if (!["fresher", "experienced"].includes(experienceLevel)) {
+    fail(400, "Choose Fresher or Experienced.");
+  }
+  const designation = requiredString(value.designation, "Intern designation", 120, 2);
+  const reportingManager = requiredString(value.reportingManager, "Reporting manager", 120, 2);
+  const companyName = typeof value.companyName === "string" ? value.companyName.trim().slice(0, 120) : "";
+  const companyContact = typeof value.companyContact === "string" ? value.companyContact.trim().slice(0, 25) : "";
+  if (experienceLevel === "experienced") {
+    requiredString(companyName, "Previous company name", 120, 2);
+    requiredString(companyContact, "Previous company contact number", 25, 10);
+  }
+
+  const agreement = value.agreement;
+  if (!agreement || typeof agreement !== "object" || Array.isArray(agreement)) {
+    fail(400, "Intern agreement acceptance is required.");
+  }
+  const legalName = requiredString(agreement.legalName, "Typed legal name", 120, 2);
+  if (normalizeIdentityText(legalName) !== normalizeIdentityText(application.fullName)) {
+    fail(400, "Typed legal name must match your full legal name.");
+  }
+  if (
+    agreement.readComplete !== true
+    || agreement.agreeTerms !== true
+    || agreement.trueInformation !== true
+  ) {
+    fail(400, "Complete all three intern agreement acknowledgements.");
+  }
+
+  const signatureDataUrl = requiredString(value.signatureDataUrl, "Intern signature", 3 * 1024 * 1024, 20);
+  let signature;
+  try {
+    signature = validateUploadedDataUrl(signatureDataUrl, {
+      allowPdf: false,
+      maxBytes: 2 * 1024 * 1024,
+      fieldLabel: "Intern signature",
+    }).dataUrl;
+  } catch (error) {
+    fail(400, error instanceof Error ? error.message : "Intern signature is invalid.");
+  }
+
+  return {
+    profile: {
+      experienceLevel,
+      designation,
+      reportingManager,
+      ...(experienceLevel === "experienced" ? { companyName, companyContact } : {}),
+      agreement: {
+        fullName: application.fullName,
+        email: application.email,
+        mobile: application.phone,
+        position: application.position,
+        department: application.department,
+        startDate: application.proposedJoiningDate,
+        reportingManager,
+        workMode: application.workMode,
+        legalName,
+        readComplete: true,
+        agreeTerms: true,
+        trueInformation: true,
+      },
+    },
+    signature,
+  };
 }
 
 function requiredPositiveInteger(value, field) {
@@ -1967,6 +2044,16 @@ function createApplication(body, context) {
   const passwordHash = hashPassword(rawPassword);
   if (body.privacyAcknowledged !== true) fail(400, "Please acknowledge the privacy notice to submit.");
 
+  const internAcceptance = validateInternProfile(body.internProfile, employmentType, {
+    fullName,
+    email,
+    phone,
+    position,
+    department,
+    proposedJoiningDate,
+    workMode,
+  });
+
   let photoUrl = null;
   if (typeof body.photoUrl === "string" && body.photoUrl.trim()) {
     try {
@@ -1981,7 +2068,10 @@ function createApplication(body, context) {
   }
 
   const encryptedDocs = [];
-  for (const spec of REQUIRED_APPLICATION_DOCUMENTS) {
+  const requiredDocuments = employmentType === "intern" && internAcceptance?.profile.experienceLevel === "experienced"
+    ? ALL_APPLICATION_DOCUMENTS
+    : REQUIRED_APPLICATION_DOCUMENTS;
+  for (const spec of requiredDocuments) {
     const raw = body[spec.key];
     let rawDataUrl = raw;
     let rawFileName = "";
@@ -2035,9 +2125,11 @@ function createApplication(body, context) {
         reference, full_name, first_name, last_name, email, mobile, phone, address,
         emergency_name, emergency_relationship, emergency_phone, employment_type,
         position, department, proposed_joining_date, education, discussed_salary, work_mode,
-        privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at, photo_url, invitation_id
+        privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at, photo_url,
+        intern_profile_json, intern_agreement_accepted_at, intern_agreement_version,
+        intern_signature_enc, invitation_id
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       reference,
       fullName,
@@ -2062,6 +2154,10 @@ function createApplication(body, context) {
       verification.email_verified_at,
       null,
       photoUrl,
+      internAcceptance ? JSON.stringify(internAcceptance.profile) : null,
+      internAcceptance ? timestamp() : null,
+      internAcceptance ? "1.0" : null,
+      internAcceptance ? encryptPayload({ dataUrl: internAcceptance.signature }) : null,
       invitation.id,
     );
     const applicationId = Number(result.lastInsertRowid);
@@ -3088,7 +3184,11 @@ async function route(req, res, context, body, url) {
       a.email, a.phone, a.employment_type AS employmentType, a.position, a.department,
       a.proposed_joining_date AS proposedJoiningDate, a.discussed_salary AS discussedSalary,
       a.education, a.status, a.rejection_reason AS rejectionReason,
-      a.photo_url AS photoUrl, a.created_at AS createdAt, e.employee_id AS employeeId
+      a.photo_url AS photoUrl, a.created_at AS createdAt, e.employee_id AS employeeId,
+      a.intern_profile_json AS internProfileJson,
+      a.intern_agreement_accepted_at AS internAgreementAcceptedAt,
+      a.intern_agreement_version AS internAgreementVersion,
+      a.intern_signature_enc AS internSignatureEnc
     `;
     const rawStatus = url.searchParams.get("status");
     const statusParam = rawStatus ? rawStatus.toLowerCase().trim() : "pending";
@@ -3106,7 +3206,29 @@ async function route(req, res, context, body, url) {
     `);
     return {
       status: 200,
-      body: rows.map((row) => ({ ...row, documents: listDocs.all(row.id) })),
+      body: rows.map((row) => {
+        let internProfile = null;
+        try {
+          internProfile = row.internProfileJson ? JSON.parse(row.internProfileJson) : null;
+        } catch {
+          internProfile = null;
+        }
+        let internSignatureDataUrl = null;
+        try {
+          internSignatureDataUrl = row.internSignatureEnc
+            ? decryptPayload(row.internSignatureEnc)?.dataUrl ?? null
+            : null;
+        } catch {
+          internSignatureDataUrl = null;
+        }
+        const { internProfileJson, internSignatureEnc, ...application } = row;
+        return {
+          ...application,
+          internProfile,
+          internSignatureDataUrl,
+          documents: listDocs.all(row.id),
+        };
+      }),
     };
   }
   const applicationDocumentMatch = path.match(/^\/api\/applications\/(\d+)\/documents\/([A-Za-z0-9_]+)$/);
@@ -3115,7 +3237,7 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo");
     const applicationId = requiredPositiveInteger(applicationDocumentMatch[1], "Application ID");
     const docType = applicationDocumentMatch[2];
-    if (!REQUIRED_APPLICATION_DOCUMENTS.some((item) => item.key === docType)) {
+    if (!ALL_APPLICATION_DOCUMENTS.some((item) => item.key === docType)) {
       fail(404, "Document type not found.");
     }
     const doc = db.prepare(`

@@ -24,7 +24,32 @@ export type ApplicationDocumentType =
   | "panFront"
   | "panBack"
   | "aadharFront"
-  | "aadharBack";
+  | "aadharBack"
+  | "experienceLetter"
+  | "paySlip"
+  | "offerLetter";
+
+export type InternProfile = {
+  experienceLevel: "fresher" | "experienced";
+  designation: string;
+  reportingManager: string;
+  companyName?: string;
+  companyContact?: string;
+  agreement: {
+    fullName: string;
+    email: string;
+    mobile: string;
+    position: string;
+    department: string;
+    startDate: string;
+    reportingManager: string;
+    workMode: string;
+    legalName: string;
+    readComplete: boolean;
+    agreeTerms: boolean;
+    trueInformation: boolean;
+  };
+};
 
 export type ApplicationDocumentMeta = {
   id: number;
@@ -55,6 +80,10 @@ export type Application = {
   employeeId?: string | null;
   activationUrl?: string;
   photoUrl?: string | null;
+  internProfile?: InternProfile | null;
+  internAgreementAcceptedAt?: string | null;
+  internAgreementVersion?: string | null;
+  internSignatureDataUrl?: string | null;
   documents?: ApplicationDocumentMeta[];
 };
 

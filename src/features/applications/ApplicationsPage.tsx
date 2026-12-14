@@ -34,6 +34,9 @@ const DOC_LABELS: Array<{ key: ApplicationDocumentType; title: string; icon: Rea
   { key: "panBack", title: "PAN Card (Back)", icon: <CreditCard size={15} /> },
   { key: "aadharFront", title: "Aadhaar Card (Front)", icon: <IdCard size={15} /> },
   { key: "aadharBack", title: "Aadhaar Card (Back)", icon: <IdCard size={15} /> },
+  { key: "experienceLetter", title: "Experience Letter", icon: <FileText size={15} /> },
+  { key: "paySlip", title: "Pay Slip", icon: <FileText size={15} /> },
+  { key: "offerLetter", title: "Offer Letter", icon: <FileText size={15} /> },
 ];
 
 type DecryptedDoc = {
@@ -160,6 +163,19 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
       );
     });
   }, [rows, filter, searchQuery]);
+
+  const reviewDocumentLabels = selected
+    ? DOC_LABELS.filter((item) =>
+      item.key !== "experienceLetter"
+      && item.key !== "paySlip"
+      && item.key !== "offerLetter"
+        ? true
+        : selected.internProfile?.experienceLevel === "experienced"
+    )
+    : [];
+  const attachedDocumentCount = reviewDocumentLabels.filter((item) =>
+    selected?.documents?.some((document) => document.docType === item.key)
+  ).length;
 
   async function decide(decision: "approve" | "reject") {
     if (!selected) return;
@@ -720,6 +736,38 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
               </div>
             </div>
 
+            {selected.internProfile && (
+              <div className="intern-review-card modal-detail-wide">
+                <div className="intern-review-head">
+                  <ShieldCheck size={19} />
+                  <div>
+                    <strong>Intern agreement &amp; profile</strong>
+                    <span>
+                      Agreement {selected.internAgreementVersion || "1.0"} accepted
+                      {selected.internAgreementAcceptedAt ? ` on ${formatDate(selected.internAgreementAcceptedAt)}` : ""}
+                    </span>
+                  </div>
+                </div>
+                <div className="intern-review-grid">
+                  <div><small>Experience level</small><strong>{selected.internProfile.experienceLevel === "experienced" ? "Experienced" : "Fresher"}</strong></div>
+                  <div><small>Designation</small><strong>{selected.internProfile.designation}</strong></div>
+                  <div><small>Reporting manager</small><strong>{selected.internProfile.reportingManager}</strong></div>
+                  {selected.internProfile.experienceLevel === "experienced" && (
+                    <>
+                      <div><small>Previous company</small><strong>{selected.internProfile.companyName || "—"}</strong></div>
+                      <div><small>Company contact</small><strong>{selected.internProfile.companyContact || "—"}</strong></div>
+                    </>
+                  )}
+                </div>
+                {selected.internSignatureDataUrl && (
+                  <div className="intern-review-signature">
+                    <small>Accepted signature</small>
+                    <img src={selected.internSignatureDataUrl} alt="Intern accepted signature" />
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Agreed compensation preview temporarily commented out while payroll settings are paused.
             <div className="salary-overview-box modal-detail-wide">
               <div className="salary-overview-head">
@@ -739,11 +787,11 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
               <div className="kyc-section-header">
                 <h3>Encrypted Educational &amp; KYC Certificates</h3>
                 <span className="kyc-badge">
-                  {DOC_LABELS.filter((item) => selected.documents?.some((d) => d.docType === item.key)).length} / 7 Attached
+                  {attachedDocumentCount} / {reviewDocumentLabels.length} Attached
                 </span>
               </div>
               <div className="kyc-docs-grid">
-                {DOC_LABELS.map((item) => {
+                {reviewDocumentLabels.map((item) => {
                   const meta = selected.documents?.find((d) => d.docType === item.key);
                   return (
                     <div key={item.key} className={`kyc-doc-card ${meta ? "kyc-doc-ready" : "kyc-doc-empty"}`}>
