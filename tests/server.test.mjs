@@ -284,6 +284,9 @@ before(async () => {
   const spaRouteResponse = await fetch(`${baseUrl}/applications`, { headers: { Accept: "text/html" } });
   assert.equal(spaRouteResponse.status, 200, "Client-side application routes should receive the SPA entry point.");
   assert.match(spaRouteResponse.headers.get("content-type") ?? "", /text\/html/i);
+  const marketingSiteResponse = await fetch(`${baseUrl}/MetaMinds/?page=home`, { headers: { Accept: "text/html" } });
+  assert.equal(marketingSiteResponse.status, 200, "The marketing site directory should resolve to its own index page.");
+  assert.match(await marketingSiteResponse.text(), /Meta Minds \| Engineering Digital Experiences/);
   const missingAssetResponse = await fetch(`${baseUrl}/assets/missing-chunk.js`, { headers: { Accept: "text/javascript" } });
   assert.equal(missingAssetResponse.status, 404, "Missing static assets must not receive index.html.");
 
@@ -876,6 +879,32 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   assert.equal(createdTeam.status, 201);
   const employeeRow = adminDb.prepare("SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = ?)").get("applicant@example.test");
   const leadRow = adminDb.prepare("SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = ?)").get("team-lead@example.test");
+  const updatedPosition = await request(`/api/employees/${employeeRow.id}/position`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { position: "Senior Product Engineer" },
+  });
+  assert.equal(updatedPosition.status, 200);
+  assert.equal(updatedPosition.payload.position, "Senior Product Engineer");
+  const deniedPositionUpdate = await request(`/api/employees/${employeeRow.id}/position`, {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: { position: "Unauthorized title change" },
+  });
+  assert.equal(deniedPositionUpdate.status, 403);
+  assert.equal(
+    adminDb.prepare("SELECT position FROM employees WHERE id = ?").get(employeeRow.id).position,
+    "Senior Product Engineer",
+  );
+  const invalidPositionUpdate = await request(`/api/employees/${employeeRow.id}/position`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { position: " " },
+  });
+  assert.equal(invalidPositionUpdate.status, 400);
   const employeeAssignment = await request("/api/teams/assign", {
     jar: adminJar,
     csrf: adminCsrf,

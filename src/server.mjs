@@ -3246,6 +3246,25 @@ async function route(req, res, context, body, url) {
     if (!["ceo", "hr", "team_lead", "employee"].includes(user.role)) fail(403, "Not authorized.");
     return { status: 200, body: listVisibleEmployees(user) };
   }
+  const employeePositionMatch = path.match(/^\/api\/employees\/(\d+)\/position$/);
+  if (method === "POST" && employeePositionMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(employeePositionMatch[1], "Employee ID");
+    const position = requiredString(body.position, "Position", 120, 2).replace(/\s+/g, " ");
+    const employee = db.prepare(`
+      SELECT e.id, u.role
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE e.id = ?
+    `).get(employeeId);
+    if (!employee) fail(404, "Employee not found.");
+    if (employee.role === "ceo") fail(403, "The admin position cannot be changed here.");
+
+    db.prepare("UPDATE employees SET position = ? WHERE id = ?").run(position, employeeId);
+    audit(user.user_id, "employee.position_updated", "employee", employeeId);
+    return { status: 200, body: { ok: true, employeeId, position } };
+  }
   if (method === "GET" && path === "/api/attendance/analytics") {
     const user = requireUser(context);
     const selected = url.searchParams.get("employeeId");
@@ -5170,6 +5189,9 @@ function serveStatic(req, res, pathname) {
   if (!target.startsWith(`${dist}${sep}`) && target !== resolve(dist, "index.html")) {
     res.writeHead(403).end("Forbidden");
     return;
+  }
+  if (existsSync(target) && statSync(target).isDirectory()) {
+    target = resolve(target, "index.html");
   }
   if (!existsSync(target) || !statSync(target).isFile()) {
     const acceptsHtml = (req.headers.accept ?? "").includes("text/html");

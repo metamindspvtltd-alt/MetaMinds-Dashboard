@@ -25,9 +25,9 @@ test("parseDevCliArgs and resolveDemoLaunchConfig resolve defaults and overrides
   const defaults = resolveDemoLaunchConfig({});
   assert.equal(defaults.apiHost, "127.0.0.1");
   assert.equal(defaults.apiPort, 3002);
-  assert.equal(defaults.vitePort, 5174);
+  assert.equal(defaults.vitePort, 4173);
   assert.equal(defaults.apiProxyTarget, "http://127.0.0.1:3002");
-  assert.equal(defaults.appUrl, "http://localhost:5174");
+  assert.equal(defaults.appUrl, "http://localhost:4173");
 
   const custom = resolveDemoLaunchConfig({ HOST: "127.0.0.1", PORT: "4100", VITE_PORT: "6100" });
   assert.equal(custom.apiProxyTarget, "http://127.0.0.1:4100");
