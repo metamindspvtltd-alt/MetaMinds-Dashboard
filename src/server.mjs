@@ -38,6 +38,7 @@ import { generateTotpSecret, buildTotpUri, verifyTotpCode, renderQrCodeSvg } fro
 const port = Number(process.env.PORT || 3001);
 const host = process.env.HOST || "0.0.0.0";
 const appUrl = new URL(process.env.APP_URL || "http://localhost:5173");
+const employeePortalUrl = new URL("/employee/", appUrl).href;
 const isProduction = process.env.NODE_ENV === "production";
 const isDemoMode = process.env.DEMO_MODE === "true" && !isProduction;
 if (isProduction && appUrl.protocol !== "https:") throw new Error("Production APP_URL must use HTTPS.");
@@ -1736,7 +1737,7 @@ async function createApplicationInvitation(body, context) {
   const email = getVerifiedEmail(body.email);
   const rawToken = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-  const inviteUrl = `${appUrl.origin}/?invite=${encodeURIComponent(rawToken)}`;
+  const inviteUrl = `${employeePortalUrl}?invite=${encodeURIComponent(rawToken)}`;
   const expiryLabel = new Intl.DateTimeFormat("en", {
     dateStyle: "medium", timeStyle: "short", timeZone: process.env.COMPANY_TIMEZONE || "Asia/Kolkata",
   }).format(new Date(expiresAt));
@@ -1803,7 +1804,7 @@ async function resendApplicationInvitation(invitationId, context) {
   rateLimit(context.req, `application-invites:${user.user_id}`, 30, 60 * 60 * 1000);
   const rawToken = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-  const inviteUrl = `${appUrl.origin}/?invite=${encodeURIComponent(rawToken)}`;
+  const inviteUrl = `${employeePortalUrl}?invite=${encodeURIComponent(rawToken)}`;
   const expiryLabel = new Intl.DateTimeFormat("en", {
     dateStyle: "medium", timeStyle: "short", timeZone: process.env.COMPANY_TIMEZONE || "Asia/Kolkata",
   }).format(new Date(expiresAt));
@@ -2151,6 +2152,7 @@ function createApplication(body, context) {
       position,
       employmentType,
       appUrl: appUrl.origin,
+      portalUrl: employeePortalUrl,
       logoUrl: resolvedCompanyLogoUrl(),
     });
     const confirmationEmailQueued = queueEmail(email, confirmation.subject, confirmation.text, confirmation.html);
@@ -2159,7 +2161,7 @@ function createApplication(body, context) {
     }
     const ceoEmail = ceoNotificationEmailAddress();
     if (ceoEmail) {
-      queueEmail(ceoEmail, "Registration application requires review", `A new application (${reference}) from ${fullName} is pending. Sign in at ${appUrl.origin} to review it.`);
+      queueEmail(ceoEmail, "Registration application requires review", `A new application (${reference}) from ${fullName} is pending. Sign in at ${employeePortalUrl} to review it.`);
     }
     return { id: applicationId, reference, fullName, email, position, confirmationEmailQueued };
   });
@@ -2324,6 +2326,7 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
       employeeId,
       email: application.email,
       appUrl: appUrl.origin,
+      portalUrl: employeePortalUrl,
       logoUrl: resolvedCompanyLogoUrl(),
     });
     let emailQueued = false;
@@ -2332,7 +2335,7 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
       emailQueued = queueEmail(application.email, approvalEmail.subject, approvalEmail.text, approvalEmail.html);
     } else {
       const rawToken = randomBytes(32).toString("base64url");
-      activationUrl = `${appUrl.origin}/?activate=${encodeURIComponent(rawToken)}`;
+      activationUrl = `${employeePortalUrl}?activate=${encodeURIComponent(rawToken)}`;
       db.prepare("INSERT INTO activation_tokens(user_id, token_hash, expires_at) VALUES (?, ?, ?)").run(
         userRowId,
         hash(rawToken),
@@ -3003,7 +3006,7 @@ async function route(req, res, context, body, url) {
           new Date(Date.now() + 60 * 60 * 1000).toISOString(),
         );
       });
-      const resetUrl = `${appUrl.origin}/?reset=${encodeURIComponent(rawToken)}`;
+      const resetUrl = `${employeePortalUrl}?reset=${encodeURIComponent(rawToken)}`;
       const resetMail = portalNoticeEmail({
         heading: "Reset your MetaMinds Pvt. Ltd. password",
         preheader: "One-time link to reset your MetaMinds password",
@@ -4239,7 +4242,7 @@ async function route(req, res, context, body, url) {
         roleEmailMessageId = queueEmailMessage(
           targetAccount.email,
           `MetaMinds Pvt. Ltd. | ${roleTitle} Access Assigned`,
-          `Hello ${targetAccount.fullName},\n\nYour MetaMinds workspace access has been updated to ${roleTitle} for team "${teamRow?.name || "Assigned Team"}". Please sign in at ${appUrl.origin} to access your updated portal.\n`,
+          `Hello ${targetAccount.fullName},\n\nYour MetaMinds workspace access has been updated to ${roleTitle} for team "${teamRow?.name || "Assigned Team"}". Please sign in at ${employeePortalUrl} to access your updated portal.\n`,
         );
       }
       audit(user.user_id, "team.member_assigned", "employee", employeeId);
@@ -4775,14 +4778,14 @@ async function route(req, res, context, body, url) {
     const testSubject = mailConfiguration.provider === "smtp"
       ? "MetaMinds Pvt. Ltd. | SMTP Test Email"
       : "MetaMinds Pvt. Ltd. | Mail Delivery Test";
-    const testBody = `This is a live mail verification message from MetaMinds People Portal (${appUrl.origin}) using ${mailConfiguration.provider.toUpperCase()}. Registration invitations, verification codes, approval notifications, and password resets are ready to send.`;
+    const testBody = `This is a live mail verification message from MetaMinds People Portal (${employeePortalUrl}) using ${mailConfiguration.provider.toUpperCase()}. Registration invitations, verification codes, approval notifications, and password resets are ready to send.`;
 
     const testMail = portalNoticeEmail({
       heading: testSubject,
       preheader: "Mail delivery verification test from MetaMinds People Portal",
       message: testBody,
       ctaLabel: "Open MetaMinds Portal",
-      ctaUrl: appUrl.origin,
+      ctaUrl: employeePortalUrl,
       appUrl: appUrl.origin,
       logoUrl: resolvedCompanyLogoUrl(),
     });
@@ -5175,17 +5178,21 @@ function mimeType(path) {
   })[extname(path)] || "application/octet-stream";
 }
 
-function serveStatic(req, res, pathname) {
+function serveStatic(req, res, url) {
   const dist = resolve("dist");
   if (!existsSync(dist)) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Frontend build not found. Run npm run build.");
     return;
   }
-  const decodedPathname = decodeURIComponent(pathname);
-  // The site root must resolve to the SPA entry point, not the dist directory.
-  let target = decodedPathname === "/"
-    ? resolve(dist, "index.html")
-    : resolve(dist, `.${decodedPathname}`);
+  const decodedPathname = decodeURIComponent(url.pathname);
+  const portalActionAtRoot = decodedPathname === "/" &&
+    ["invite", "activate", "reset"].some((key) => url.searchParams.has(key));
+  const employeePortalPath = decodedPathname === "/employee" || decodedPathname.startsWith("/employee/");
+  let target = decodedPathname === "/" && !portalActionAtRoot
+    ? resolve(dist, "MetaMinds", "index.html")
+    : employeePortalPath || portalActionAtRoot
+      ? resolve(dist, "index.html")
+      : resolve(dist, `.${decodedPathname}`);
   if (!target.startsWith(`${dist}${sep}`) && target !== resolve(dist, "index.html")) {
     res.writeHead(403).end("Forbidden");
     return;
@@ -5249,7 +5256,7 @@ const server = createServer(async (req, res) => {
         fail(403, "Request origin is not allowed.");
       }
     }
-    serveStatic(req, res, url.pathname);
+    serveStatic(req, res, url);
   } catch (error) {
     const status = error instanceof HttpError ? error.status : error instanceof URIError ? 400 : 500;
     if (status >= 500) {

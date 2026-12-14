@@ -46,7 +46,50 @@ body {
 }
 
 .site-header-mobile-actions {
-  gap: 0.5rem;
+  align-items: center;
+  gap: 0.75rem;
+  height: 2.75rem;
+}
+
+.site-header-mobile-actions .site-theme-toggle,
+.site-menu-toggle {
+  width: 2.75rem;
+  height: 2.75rem;
+  min-height: 2.75rem;
+  flex: 0 0 2.75rem;
+  box-sizing: border-box;
+}
+
+.site-menu-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: #334155;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.75rem;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.site-menu-toggle:hover {
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.dark .site-menu-toggle {
+  color: #e2e8f0;
+}
+
+.dark .site-menu-toggle:hover {
+  color: #bfdbfe;
+  background: rgb(255 255 255 / 8%);
+}
+
+.site-menu-toggle:focus-visible {
+  outline: 3px solid rgb(59 130 246 / 55%);
+  outline-offset: 3px;
 }
 
 .site-theme-toggle,
@@ -250,7 +293,41 @@ main section:has(> .absolute[class*="from-slate-950"]) li {
   backdrop-filter: blur(18px);
 }
 
+.site-contact-section {
+  padding-top: 3rem;
+}
+
+.site-contact-info {
+  min-width: 0;
+}
+
+.site-contact-section select {
+  color-scheme: light;
+}
+
+.site-contact-section select option {
+  color: #1f2937;
+  background-color: #fff;
+}
+
+.dark .site-contact-section select {
+  color-scheme: dark;
+}
+
+.dark .site-contact-section select option {
+  color: #e5e7eb;
+  background-color: #1e293b;
+}
+
 @media (min-width: 1024px) {
+  .site-contact-section {
+    padding-top: 5rem;
+  }
+
+  .site-contact-info {
+    padding-top: 2rem;
+  }
+
   #site-footer footer > div > .grid {
     grid-template-columns: repeat(8, minmax(0, 1fr));
     column-gap: clamp(1rem, 2vw, 2rem);
@@ -272,7 +349,9 @@ main section:has(> .absolute[class*="from-slate-950"]) li {
 .site-mobile-menu {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 60;
+  height: 100vh;
+  height: 100dvh;
   display: block;
   visibility: hidden;
   opacity: 0;
@@ -295,18 +374,40 @@ main section:has(> .absolute[class*="from-slate-950"]) li {
 }
 
 .site-mobile-menu-panel {
-  position: absolute;
+  position: fixed;
   top: 0;
   right: 0;
-  width: 20rem;
-  max-width: 85vw;
-  height: 100%;
-  padding: 6rem 2rem 2rem;
+  width: 25rem;
+  max-width: 88vw;
+  height: 100vh;
+  height: 100dvh;
+  padding: 6rem 1.5rem 1.5rem;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   background: #fff;
+  border-left: 1px solid rgb(148 163 184 / 16%);
   box-shadow: 0 25px 50px rgb(0 0 0 / 25%);
   transform: translateX(100%);
   transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-mobile-menu-panel::-webkit-scrollbar {
+  display: none;
+}
+
+.site-mobile-links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.site-mobile-links .site-mobile-portal-login {
+  margin-top: 1rem;
+}
+
+.site-mobile-links .site-mobile-contact-link {
+  margin-top: 0.5rem;
 }
 
 .dark .site-mobile-menu-panel {

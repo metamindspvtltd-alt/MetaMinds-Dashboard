@@ -183,7 +183,7 @@ after(async () => {
 });
 
 test("Scenario 1 — Employee login and dashboard initial rendering", async () => {
-  await page.goto(baseUrl);
+  await page.goto(`${baseUrl}/employee/`);
   await page.waitForLoadState("networkidle");
 
   const title = await page.title();
@@ -1216,7 +1216,7 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
 
 test("Scenario 20 — Camera-only registration without salary, strict emergency validation, edge notification popup, and office-hours Authenticator", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  if (page.url() === "about:blank") await page.goto(baseUrl);
+  if (page.url() === "about:blank") await page.goto(`${baseUrl}/employee/`);
   if (await page.locator(".sidebar-logout").count()) {
     await page.locator(".sidebar-logout").click();
   }
@@ -1310,7 +1310,7 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
 
 test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, CEO chart+events layout, vertical shift timeline, capsule shadow, and compact Leave", async () => {
   await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "19:00" });
-  await page.goto(baseUrl);
+  await page.goto(`${baseUrl}/employee/`);
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
   // 1. Verify CEO Overview places Future Events next to Attendance Analytics Chart with chart priority and edge scrollbar
@@ -1955,7 +1955,7 @@ test("Scenario 26 — Closing browser by mistake during office hours preserves s
       extraHTTPHeaders: { "x-test-date": "2026-11-04", "x-test-time": "10:10" },
     });
     const empPage1 = await empCtx1.newPage();
-    await empPage1.goto(baseUrl);
+    await empPage1.goto(`${baseUrl}/employee/`);
     await empPage1.fill("#login-identifier", "close.safe@metaminds.local");
     await empPage1.fill("#login-password", "CloseSafe@123!");
     await empPage1.click("button[type='submit']");
@@ -1990,7 +1990,7 @@ test("Scenario 26 — Closing browser by mistake during office hours preserves s
       extraHTTPHeaders: { "x-test-date": "2026-11-04", "x-test-time": "14:20" },
     });
     const empPage2 = await empCtx2.newPage();
-    await empPage2.goto(baseUrl);
+    await empPage2.goto(`${baseUrl}/employee/`);
     await empPage2.locator(".attendance-indicator.indicator-active").waitFor({ state: "visible" });
     assert.equal(await empPage2.locator(".time-row > div:nth-child(1) strong").innerText(), initialCheckIn);
     assert.ok((await empPage2.locator(".today-panel").innerText()).includes("Check out"));
@@ -2007,7 +2007,7 @@ test("Scenario 26 — Closing browser by mistake during office hours preserves s
       extraHTTPHeaders: { "x-test-date": "2026-11-04", "x-test-time": "17:45" },
     });
     const empPage3 = await empCtx3.newPage();
-    await empPage3.goto(baseUrl);
+    await empPage3.goto(`${baseUrl}/employee/`);
     await empPage3.locator(".attendance-indicator.indicator-break").waitFor({ state: "visible" });
     await empPage3.locator(".attendance-actions button:has-text('Resume Work')").click();
     await empPage3.locator(".attendance-indicator.indicator-active").waitFor({ state: "visible" });

@@ -2,9 +2,9 @@
 
 ## Static company website
 
-The supplied Meta Minds marketing website is available as a plain HTML, CSS, and JavaScript site under [public/MetaMinds/](./public/MetaMinds/). The Vite build serves it at `/MetaMinds/`; its page templates, source content modules, compiled styles, logo, and videos are kept separate from the employee portal application.
+The supplied Meta Minds marketing website is available as a plain HTML, CSS, and JavaScript site under [public/MetaMinds/](./public/MetaMinds/). It is served from the local site root (`/`); the employee portal is available at `/employee/` on the same origin. The website files remain separate from the employee portal application.
 
-The desktop and mobile **Employee Login** links use `employeePortalUrl` in [portal-config.js](./public/MetaMinds/portal-config.js), which defaults to `/` for the same-origin employee portal. If the portal is hosted on another path or domain, change that value to its login URL. The contact form endpoint is configured in the same file as `contactApiUrl`; cross-origin hosting requires the API to allow the website origin.
+The desktop and mobile **Employee Login** links use `employeePortalUrl` in [portal-config.js](./public/MetaMinds/portal-config.js), which points to `/employee/` for the same-origin portal. If the portal is hosted on another path or domain, change that value to its login URL. The contact form endpoint is configured in the same file as `contactApiUrl`; cross-origin hosting requires the API to allow the website origin.
 
 ## Repository audit
 
@@ -60,7 +60,7 @@ npm run dev
 
 Run `npm ci` after checking out or switching branches so Vite dependencies such as `@fontsource/poppins` are installed exactly from the lockfile. If Vite reports that it cannot resolve `@fontsource/poppins/400.css`, rerun `npm ci` from the repository root.
 
-`npm run dev` opens the integrated app at `http://localhost:4173`. The company website is at `http://localhost:4173/MetaMinds/?page=home`, and its **Employee Login** link opens the portal on the same origin. It uses the isolated `.meta-minds-demo` database without automatically creating demo employee records. Stop it with **Ctrl+C**.
+`npm run dev` automatically opens the company website at `http://localhost:4173/`. Click **Employee Login** in the website navigation to open the portal on the same origin at `http://localhost:4173/employee/`. It uses the isolated `.meta-minds-demo` database without automatically creating demo employee records. Stop it with **Ctrl+C**.
 
 ## Isolated local demo
 
