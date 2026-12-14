@@ -932,8 +932,13 @@ test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance,
 
   await collapseBtn.focus();
   await page.keyboard.press("ArrowLeft");
-  await page.waitForTimeout(250);
-  assert.equal(await collapseBtn.getAttribute("aria-expanded"), "false");
+  await page.waitForFunction(() => {
+    const sidebar = document.querySelector("aside.sidebar");
+    const button = document.querySelector(".sidebar-collapse-btn");
+    return button?.getAttribute("aria-expanded") === "false"
+      && sidebar !== null
+      && Math.abs(sidebar.getBoundingClientRect().width - 78) < 0.1;
+  }, null, { timeout: 3000 });
   const collapsedAsideBox = await sidebarAside.boundingBox();
   const collapsedBtnBox = await collapseBtn.boundingBox();
   assert.ok(collapsedAsideBox && collapsedBtnBox);
@@ -942,8 +947,13 @@ test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance,
     "Expected collapse button to remain centered on border line when collapsed"
   );
   await page.keyboard.press("ArrowRight");
-  await page.waitForTimeout(250);
-  assert.equal(await collapseBtn.getAttribute("aria-expanded"), "true");
+  await page.waitForFunction(() => {
+    const sidebar = document.querySelector("aside.sidebar");
+    const button = document.querySelector(".sidebar-collapse-btn");
+    return button?.getAttribute("aria-expanded") === "true"
+      && sidebar !== null
+      && Math.abs(sidebar.getBoundingClientRect().width - 268) < 0.1;
+  }, null, { timeout: 3000 });
 
   // 2. CEO Manual Employee ID assignment on Applications modal
   db.prepare(`

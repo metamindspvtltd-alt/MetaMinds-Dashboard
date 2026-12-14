@@ -17,9 +17,11 @@ Use Hostinger's managed **Node.js Web App** Git deployment, not its static Git-t
 5. Configure production environment variables as described in [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md). The host supplies `PORT`; set `HOST=0.0.0.0`, `NODE_ENV=production`, and the HTTPS public `APP_URL`.
 6. Before deployment, identify the existing production `DATA_DIR` and confirm that it is outside versioned/replaced deployment directories and persists across releases. Keep `portal.sqlite` and `.application-key` together. Do not select a new empty directory if the existing database is elsewhere.
 7. Confirm from Hostinger's deployment and runtime logs that install, build, and `src/server.mjs` startup all succeeded.
-8. Smoke-test `/`, `/MetaMinds/`, `/employee/`, and `/api/health`. The root must show the marketing page, `/employee/` must load the portal, and `/api/health` must return JSON with HTTP 200.
+8. Smoke-test `/`, `/MetaMinds/`, `/employee/`, `/admin/`, and `/api/health`. The root must show the marketing page, `/employee/` opens the employee login, `/admin/` opens the unlisted admin entry, and `/api/health` returns JSON with HTTP 200.
 
 The custom Node server serves both the public site and React employee portal from `dist/`, and handles `/api/*`. A static-only deployment can publish source HTML while leaving the API and SPA routes unavailable.
+
+The public site's **Employee Login** links go to `/employee/`. The private admin entry is `/admin/` and is not shown in public navigation; authentication and server-side role authorization—not the URL's obscurity—protect admin features.
 
 ## Main-branch release flow
 
