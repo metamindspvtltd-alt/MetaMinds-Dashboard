@@ -43,8 +43,6 @@ export interface SettingsPageProps {
 
 type CeoCategory = "all" | "general" | "holidays" | "mail" | "security";
 type LeadCategory = "all" | "preferences" | "schedule" | "security";
-type MailProvider = "smtp" | "emailjs";
-
 type AccountPrefs = {
   notifyLateArrivals: boolean;
   notifyLeaveRequests: boolean;
@@ -557,24 +555,13 @@ function TeamLeadSettingsStudio({
  * Completely redesigned executive Settings Studio for the CEO Portal.
  */
 function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
+  const supportEmail = "support.metaminds@gmail.com";
   const [category, setCategory] = useState<CeoCategory>("all");
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [emailConfigured, setEmailConfigured] = useState(false);
-  const [activeProvider, setActiveProvider] = useState<MailProvider>("emailjs");
-  const [emailModalView, setEmailModalView] = useState<MailProvider>("emailjs");
   const [ceoNotificationConfigured, setCeoNotificationConfigured] = useState(false);
   const [pendingEmails, setPendingEmails] = useState(0);
   const [failedEmails, setFailedEmails] = useState(0);
-
-  const [smtpSource, setSmtpSource] = useState<"env" | "database" | "none">("none");
-  const [smtpHost, setSmtpHost] = useState("");
-  const [smtpPort, setSmtpPort] = useState("587");
-  const [smtpSecure, setSmtpSecure] = useState(false);
-  const [smtpUser, setSmtpUser] = useState("");
-  const [smtpFrom, setSmtpFrom] = useState("");
-  const [smtpPassword, setSmtpPassword] = useState("");
-  const [smtpHasPassword, setSmtpHasPassword] = useState(false);
-  const [ceoAlertEmail, setCeoAlertEmail] = useState("vijaykumaryenuganti1@gmail.com");
 
   const [emailjsSource, setEmailjsSource] = useState<"env" | "database" | "none">("none");
   const [emailjsConfigured, setEmailjsConfigured] = useState(false);
@@ -584,7 +571,6 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
   const [emailjsPrivateKey, setEmailjsPrivateKey] = useState("");
   const [emailjsHasPrivateKey, setEmailjsHasPrivateKey] = useState(false);
   const [emailjsFromName, setEmailjsFromName] = useState("MetaMinds Pvt. Ltd.");
-  const [emailjsFromEmail, setEmailjsFromEmail] = useState("vijaykumaryenuganti1@gmail.com");
   const [emailjsLogoUrl, setEmailjsLogoUrl] = useState("");
 
   const [holidays, setHolidays] = useState<Array<{
@@ -603,7 +589,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
   const [holidayBusy, setHolidayBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [emailActionBusy, setEmailActionBusy] = useState(false);
-  const [testEmailRecipient, setTestEmailRecipient] = useState("vijaykumaryenuganti1@gmail.com");
+  const [testEmailRecipient, setTestEmailRecipient] = useState(supportEmail);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -612,20 +598,9 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
         api<{
           settings: Record<string, string>;
           emailConfigured: boolean;
-          mailProvider?: MailProvider;
           ceoNotificationConfigured: boolean;
           pendingEmails: number;
           failedEmails: number;
-          smtpConfig?: {
-            source: "env" | "database" | "none";
-            host: string;
-            port: string;
-            secure: boolean;
-            user: string;
-            from: string;
-            hasPassword: boolean;
-            ceoNotificationEmail: string;
-          };
           emailjsConfig?: {
             source: "env" | "database" | "none";
             configured: boolean;
@@ -651,22 +626,9 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
       setCompanyToday(calendar.today);
       setSettings(result.settings);
       setEmailConfigured(result.emailConfigured);
-      const resolvedProvider: MailProvider = result.mailProvider === "smtp" && result.emailConfigured ? "smtp" : "emailjs";
-      setActiveProvider(resolvedProvider);
-      setEmailModalView(resolvedProvider);
       setCeoNotificationConfigured(result.ceoNotificationConfigured);
       setPendingEmails(result.pendingEmails);
       setFailedEmails(result.failedEmails);
-      if (result.smtpConfig) {
-        setSmtpSource(result.smtpConfig.source);
-        setSmtpHost(result.smtpConfig.host);
-        setSmtpPort(result.smtpConfig.port || "587");
-        setSmtpSecure(result.smtpConfig.secure);
-        setSmtpUser(result.smtpConfig.user);
-        setSmtpFrom(result.smtpConfig.from);
-        setSmtpHasPassword(result.smtpConfig.hasPassword);
-        setCeoAlertEmail(result.smtpConfig.ceoNotificationEmail || "vijaykumaryenuganti1@gmail.com");
-      }
       if (result.emailjsConfig) {
         setEmailjsSource(result.emailjsConfig.source);
         setEmailjsConfigured(result.emailjsConfig.configured);
@@ -675,13 +637,12 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
         setEmailjsPublicKey(result.emailjsConfig.publicKey);
         setEmailjsHasPrivateKey(result.emailjsConfig.hasPrivateKey);
         setEmailjsFromName(result.emailjsConfig.fromName || "MetaMinds Pvt. Ltd.");
-        setEmailjsFromEmail(result.emailjsConfig.fromEmail || "vijaykumaryenuganti1@gmail.com");
         setEmailjsLogoUrl(result.emailjsConfig.logoUrl || "");
       }
       setTestEmailRecipient((current) =>
         current.trim()
           ? current
-          : result.emailjsConfig?.fromEmail || result.smtpConfig?.ceoNotificationEmail || "vijaykumaryenuganti1@gmail.com",
+          : supportEmail,
       );
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not load settings.", "error");
@@ -791,26 +752,6 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
     } finally { setHolidayBusy(false); }
   }
 
-  function applySmtpPreset(preset: "gmail" | "workspace" | "outlook") {
-    if (preset === "gmail") {
-      setSmtpHost("smtp.gmail.com");
-      setSmtpPort("465");
-      setSmtpSecure(true);
-      notify("Gmail SSL preset applied. Enter your Gmail address and 16-char Google App Password, then click Save & Verify SMTP.");
-    } else if (preset === "workspace") {
-      setSmtpHost("smtp.gmail.com");
-      setSmtpPort("587");
-      setSmtpSecure(false);
-      notify("Google Workspace STARTTLS (587) preset applied.");
-    } else {
-      setSmtpHost("smtp.office365.com");
-      setSmtpPort("587");
-      setSmtpSecure(false);
-      notify("Microsoft 365 / Outlook STARTTLS (587) preset applied.");
-    }
-    if (!smtpFrom.trim() && smtpUser.trim()) setSmtpFrom(smtpUser.trim());
-  }
-
   async function saveEmailJsSettings() {
     setEmailActionBusy(true);
     try {
@@ -822,7 +763,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
           publicKey: emailjsPublicKey,
           privateKey: emailjsPrivateKey,
           fromName: emailjsFromName,
-          fromEmail: emailjsFromEmail,
+          fromEmail: supportEmail,
           logoUrl: emailjsLogoUrl,
         }),
       });
@@ -848,7 +789,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
       setEmailjsPublicKey("");
       setEmailjsPrivateKey("");
       setEmailjsLogoUrl("");
-      notify("EmailJS keys cleared cleanly. Enter new credentials or switch to Official Company SMTP anytime.");
+      notify("EmailJS keys cleared. Re-enter the EmailJS credentials to restore company email delivery.");
       await load();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not clear EmailJS settings.", "error");
@@ -864,47 +805,6 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
       notify("Universal EmailJS template HTML copied! Paste it into EmailJS Source Code (<>) view.");
     } catch {
       notify("Clipboard blocked — copy {{{message_html}}} manually from the template box.", "error");
-    }
-  }
-
-  async function switchMailProvider(provider: MailProvider) {
-    setEmailActionBusy(true);
-    try {
-      const res = await api<{ message: string }>("/api/settings/email/provider", {
-        method: "POST",
-        body: JSON.stringify({ provider }),
-      });
-      notify(res.message);
-      await load();
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not switch active email provider.", "error");
-    } finally {
-      setEmailActionBusy(false);
-    }
-  }
-
-  async function saveSmtpSettings() {
-    setEmailActionBusy(true);
-    try {
-      const result = await api<{ message: string }>("/api/settings/email/config", {
-        method: "POST",
-        body: JSON.stringify({
-          host: smtpHost,
-          port: smtpPort,
-          secure: smtpSecure,
-          user: smtpUser,
-          from: smtpFrom || smtpUser,
-          password: smtpPassword,
-          ceoNotificationEmail: ceoAlertEmail,
-        }),
-      });
-      setSmtpPassword("");
-      notify(result.message);
-      await load();
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not save SMTP settings.", "error");
-    } finally {
-      setEmailActionBusy(false);
     }
   }
 
@@ -959,17 +859,13 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
 
   if (loading) return <LoadingState />;
 
-  const providerLabel = !emailConfigured
-    ? "Setup required"
-    : activeProvider === "emailjs"
-    ? "EmailJS Active"
-    : "Official SMTP Active";
+  const providerLabel = emailConfigured ? "EmailJS Active" : "Setup required";
 
   return (
     <div className="page-content settings-studio-page">
       <PageHeader
         title="Executive Company Settings"
-        subtitle="Control attendance policy, office branch, holidays, EmailJS/SMTP mail delivery, and account security."
+        subtitle="Control attendance policy, office branch, holidays, company email delivery, and account security."
       />
 
       <div className="settings-summary-strip">
@@ -986,9 +882,9 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
           label="Mail Delivery Engine"
           value={providerLabel}
           meta={
-            !emailConfigured && emailjsFromEmail
-              ? `${emailjsFromEmail} · Add EmailJS keys`
-              : `${pendingEmails} queued · ${failedEmails} failed`
+            !emailConfigured
+              ? `${supportEmail} · Configure EmailJS`
+              : `${supportEmail} · ${pendingEmails} queued · ${failedEmails} failed`
           }
           tone={emailConfigured ? "tone-blue" : "tone-rose"}
           icon={<MailCheck size={18} />}
@@ -1007,7 +903,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
         <SummaryMetricCard
           label="Upcoming Holidays"
           value={`${upcomingHolidays.length} scheduled`}
-          meta={ceoNotificationConfigured ? "CEO alerts enabled" : "CEO alert email optional"}
+          meta={ceoNotificationConfigured ? `${supportEmail} receives system alerts` : "System alerts unavailable"}
           tone="tone-amber"
           icon={<CalendarDays size={18} />}
           selected={category === "holidays"}
@@ -1022,7 +918,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
             { id: "all" as const, label: "All settings", hint: "Overview of all controls", icon: <LayoutGrid size={17} /> },
             { id: "general" as const, label: "Branch & Attendance", hint: "Shift hours & timezone", icon: <Clock3 size={17} /> },
             { id: "holidays" as const, label: "Company Holidays", hint: `${upcomingHolidays.length} upcoming closure(s)`, icon: <CalendarDays size={17} /> },
-            { id: "mail" as const, label: "Mail Delivery", hint: "EmailJS, SMTP & Demo", icon: <Mail size={17} /> },
+            { id: "mail" as const, label: "Mail Delivery", hint: "EmailJS · support.metaminds@gmail.com", icon: <Mail size={17} /> },
             { id: "security" as const, label: "Identity & Security", hint: "Employee IDs & password", icon: <ShieldCheck size={17} /> },
           ].map((item) => (
             <button
@@ -1388,66 +1284,25 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
             <section className="panel settings-panel settings-card-modern">
               <div className="panel-heading">
                 <div>
-                  <h2>Mail Delivery Studio (EmailJS &amp; Official Company SMTP)</h2>
+                  <h2>Company Email Delivery</h2>
                   <p>
-                    Send live invitations, OTP verifications, and notifications using EmailJS with your official email
-                    or Official Company SMTP anytime.
+                    All invitations, verification codes, approvals, password resets, and alerts use EmailJS from {supportEmail}.
                   </p>
                 </div>
                 <span className="settings-section-icon tone-purple"><Mail size={18} /></span>
               </div>
 
-              <div className="mail-provider-selector" role="tablist" aria-label="Select mail delivery mode">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={emailModalView === "emailjs"}
-                  className={`mail-provider-tab ${emailModalView === "emailjs" ? "is-selected" : ""}`}
-                  onClick={() => setEmailModalView("emailjs")}
-                >
-                  <div className="mail-provider-tab-head">
-                    <strong>EmailJS API</strong>
-                    {activeProvider === "emailjs" && emailjsConfigured && <span className="mail-active-pill">Active</span>}
-                  </div>
-                  <small>Sends live emails over HTTPS port 443 using your official email — bypasses local SMTP blocks.</small>
-                </button>
-
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={emailModalView === "smtp"}
-                  className={`mail-provider-tab ${emailModalView === "smtp" ? "is-selected" : ""}`}
-                  onClick={() => setEmailModalView("smtp")}
-                >
-                  <div className="mail-provider-tab-head">
-                    <strong>Official Company SMTP</strong>
-                    {activeProvider === "smtp" && emailConfigured && <span className="mail-active-pill">Active</span>}
-                  </div>
-                  <small>Gmail / Google Workspace / Outlook / custom company domain mail server.</small>
-                </button>
-              </div>
-
-              {emailModalView === "emailjs" && (
-                <div className="mail-config-surface">
+              <div className="mail-config-surface">
                   <div className="smtp-setup-head">
                     <div>
                       <strong>EmailJS Cloud Delivery Setup</strong>
                       <small>
                         {emailjsSource === "env"
                           ? "Loaded from server .env EMAILJS_* variables."
-                          : "Enter your EmailJS Service ID, Template ID, and Public Key to deliver invites & notifications immediately."}
+                          : "Set up EmailJS once to deliver all company email. The verified sender stays fixed."}
                       </small>
                     </div>
-                    {emailjsConfigured && activeProvider !== "emailjs" && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={emailActionBusy}
-                        onClick={() => void switchMailProvider("emailjs")}
-                      >
-                        Activate EmailJS
-                      </Button>
-                    )}
+                    {emailjsConfigured && <span className="mail-active-pill">Active</span>}
                   </div>
 
                   <div className="settings-grid">
@@ -1479,14 +1334,14 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
                       />
                     </label>
                     <label>
-                      Private Key / Access Token (recommended)
+                      Private Key / Access Token (required)
                       <input
                         type="password"
                         autoComplete="new-password"
                         value={emailjsPrivateKey}
                         disabled={emailjsSource === "env"}
                         onChange={(e) => setEmailjsPrivateKey(e.target.value)}
-                        placeholder={emailjsHasPrivateKey ? "•••••••••••• (saved — leave blank to keep)" : "Required for background OTP & approval emails"}
+                        placeholder={emailjsHasPrivateKey ? "•••••••••••• (saved — leave blank to keep)" : "Required for automatic email delivery"}
                       />
                     </label>
                     <label>
@@ -1499,14 +1354,8 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
                       />
                     </label>
                     <label>
-                      Official sender / Reply-To email
-                      <input
-                        type="email"
-                        value={emailjsFromEmail}
-                        disabled={emailjsSource === "env"}
-                        onChange={(e) => setEmailjsFromEmail(e.target.value)}
-                        placeholder="vijaykumaryenuganti1@gmail.com"
-                      />
+                      Fixed sender and reply-to email
+                      <input type="email" value={supportEmail} readOnly />
                     </label>
                     <label className="full-span">
                       Company Logo Public URL (HTTPS, optional for Gmail + EmailJS)
@@ -1515,7 +1364,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
                         value={emailjsLogoUrl}
                         disabled={emailjsSource === "env"}
                         onChange={(e) => setEmailjsLogoUrl(e.target.value)}
-                        placeholder="https://your-domain.com/Company_Logo.png (optional — auto-embedded via CID on Official SMTP)"
+                        placeholder="https://your-domain.com/Company_Logo.png (optional)"
                       />
                     </label>
                   </div>
@@ -1523,11 +1372,9 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
                   <div className="emailjs-blueprint-card">
                     <div className="emailjs-blueprint-head">
                       <div>
-                        <strong>1 Universal EmailJS Template Setup (Switchable to Company Mail Anytime)</strong>
+                        <strong>One EmailJS template for all company mail</strong>
                         <small>
-                          {!emailjsConfigured && emailjsFromEmail
-                            ? `Pre-configured for ${emailjsFromEmail} now. Replace Official sender email or switch to Official Company SMTP whenever your company mailbox is ready.`
-                            : "One EmailJS template handles invites, OTP codes, approvals, password resets, and test emails automatically."}
+                          One template handles invitations, OTP codes, approvals, password resets, system alerts, and test emails.
                         </small>
                       </div>
                       <Button type="button" variant="quiet" onClick={() => void copyUniversalEmailJsTemplate()}>
@@ -1551,7 +1398,8 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
                           emailActionBusy ||
                           !emailjsServiceId.trim() ||
                           !emailjsTemplateId.trim() ||
-                          !emailjsPublicKey.trim()
+                          !emailjsPublicKey.trim() ||
+                          (!emailjsPrivateKey.trim() && !emailjsHasPrivateKey)
                         }
                         onClick={() => void saveEmailJsSettings()}
                       >
@@ -1570,133 +1418,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
                     </div>
                   )}
                 </div>
-              )}
-
-              {emailModalView === "smtp" && (
-                <div className="smtp-setup-card">
-                  <div className="smtp-setup-head">
-                    <div>
-                      <strong>Official Company SMTP Server</strong>
-                      <small>
-                        {smtpSource === "env"
-                          ? "Loaded from server .env SMTP_* variables."
-                          : smtpSource === "database"
-                          ? "Encrypted in company settings · Auto-retries companion TLS port (465 ↔ 587) if blocked."
-                          : "Configure Gmail, Google Workspace, Outlook, or custom domain SMTP for company email delivery."}
-                      </small>
-                    </div>
-                    <div className="hub-save-actions">
-                      <Button type="button" variant="quiet" disabled={smtpSource === "env"} onClick={() => applySmtpPreset("gmail")}>
-                        Gmail (465 SSL)
-                      </Button>
-                      <Button type="button" variant="quiet" disabled={smtpSource === "env"} onClick={() => applySmtpPreset("workspace")}>
-                        Workspace (587)
-                      </Button>
-                      <Button type="button" variant="quiet" disabled={smtpSource === "env"} onClick={() => applySmtpPreset("outlook")}>
-                        Outlook (587)
-                      </Button>
-                      {smtpHost && smtpFrom && activeProvider !== "smtp" && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          disabled={emailActionBusy}
-                          onClick={() => void switchMailProvider("smtp")}
-                        >
-                          Activate SMTP
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="settings-grid">
-                    <label>
-                      SMTP host
-                      <input
-                        value={smtpHost}
-                        disabled={smtpSource === "env"}
-                        onChange={(event) => setSmtpHost(event.target.value)}
-                        placeholder="smtp.gmail.com"
-                      />
-                    </label>
-                    <label>
-                      SMTP port
-                      <input
-                        type="number"
-                        min={1}
-                        max={65535}
-                        value={smtpPort}
-                        disabled={smtpSource === "env"}
-                        onChange={(event) => setSmtpPort(event.target.value)}
-                        placeholder="465"
-                      />
-                    </label>
-                    <label>
-                      SMTP username / email
-                      <input
-                        type="email"
-                        value={smtpUser}
-                        disabled={smtpSource === "env"}
-                        onChange={(event) => {
-                          const next = event.target.value;
-                          setSmtpUser(next);
-                          if (!smtpFrom || smtpFrom === smtpUser) setSmtpFrom(next);
-                        }}
-                        placeholder="notifications@yourcompany.com"
-                      />
-                    </label>
-                    <label>
-                      SMTP App Password / Password
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={smtpPassword}
-                        disabled={smtpSource === "env"}
-                        onChange={(event) => setSmtpPassword(event.target.value)}
-                        placeholder={smtpHasPassword ? "•••••••••••• (saved — leave blank to keep)" : "16-char Google App Password"}
-                      />
-                    </label>
-                    <label>
-                      From email address
-                      <input
-                        type="email"
-                        value={smtpFrom}
-                        disabled={smtpSource === "env"}
-                        onChange={(event) => setSmtpFrom(event.target.value)}
-                        placeholder="notifications@yourcompany.com"
-                      />
-                    </label>
-                    <label>
-                      CEO alert email (optional)
-                      <input
-                        type="email"
-                        value={ceoAlertEmail}
-                        disabled={smtpSource === "env"}
-                        onChange={(event) => setCeoAlertEmail(event.target.value)}
-                        placeholder="ceo@yourcompany.com"
-                      />
-                    </label>
-                    <label className="full-width consent-row">
-                      <input
-                        type="checkbox"
-                        checked={smtpSecure}
-                        disabled={smtpSource === "env"}
-                        onChange={(event) => setSmtpSecure(event.target.checked)}
-                      />
-                      <span>Use implicit SSL/TLS (port 465 SSL; port 587 STARTTLS auto-aligns securely).</span>
-                    </label>
-                  </div>
-                  {smtpSource !== "env" && (
-                    <div className="hub-save-actions" style={{ marginTop: "12px" }}>
-                      <Button
-                        type="button"
-                        disabled={emailActionBusy || !smtpHost.trim() || !(smtpFrom.trim() || smtpUser.trim())}
-                        onClick={() => void saveSmtpSettings()}
-                      >
-                        {emailActionBusy ? "Verifying SMTP…" : "Save & Verify Official SMTP"}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
+              {/* SMTP setup is intentionally commented out; EmailJS remains the only active provider. */}
 
               <div className="settings-test-bar">
                 <label>
@@ -1706,7 +1428,7 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
                     maxLength={254}
                     value={testEmailRecipient}
                     onChange={(event) => setTestEmailRecipient(event.target.value)}
-                    placeholder="vijaykumaryenuganti1@gmail.com"
+                    placeholder={supportEmail}
                   />
                 </label>
                 <div className="hub-save-actions">

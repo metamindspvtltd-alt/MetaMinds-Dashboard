@@ -1,3 +1,5 @@
+export const COMPANY_SUPPORT_EMAIL = "support.metaminds@gmail.com";
+
 /**
  * Parses and normalizes SMTP transport configuration from environment or database settings.
  */
@@ -61,13 +63,13 @@ export function getEmailJsConfiguration(env = process.env) {
   const publicKey = env.EMAILJS_PUBLIC_KEY?.trim() ?? "";
   const privateKey = env.EMAILJS_PRIVATE_KEY?.trim() ?? "";
   const fromName = env.EMAILJS_FROM_NAME?.trim() || "MetaMinds Pvt. Ltd.";
-  const fromEmail = env.EMAILJS_FROM_EMAIL?.trim() || env.SMTP_FROM?.trim() || "";
   const logoUrl = env.COMPANY_LOGO_URL?.trim() || env.EMAILJS_LOGO_URL?.trim() || "";
   const missing = [];
 
   if (!serviceId) missing.push("EMAILJS_SERVICE_ID");
   if (!templateId) missing.push("EMAILJS_TEMPLATE_ID");
   if (!publicKey) missing.push("EMAILJS_PUBLIC_KEY");
+  if (!privateKey) missing.push("EMAILJS_PRIVATE_KEY");
 
   return {
     configured: missing.length === 0,
@@ -78,7 +80,7 @@ export function getEmailJsConfiguration(env = process.env) {
     privateKey,
     hasPrivateKey: Boolean(privateKey),
     fromName,
-    fromEmail,
+    fromEmail: COMPANY_SUPPORT_EMAIL,
     logoUrl,
   };
 }

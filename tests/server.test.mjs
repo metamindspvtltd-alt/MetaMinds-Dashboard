@@ -1520,8 +1520,21 @@ test("Registration invite links, resends, email OTP verification, and CEO SMTP t
   assert.ok(notifUser);
 });
 
-test("EmailJS configuration, removal of Demo Inbox provider, Team Lead workspace preferences, and change-password endpoints work cleanly", async () => {
-  // CEO can configure EmailJS with official sender email and Demo Inbox provider is rejected
+test("EmailJS uses the fixed support sender, Demo Inbox is rejected, and Team Lead settings remain available", async () => {
+  const missingPrivateKey = await request("/api/settings/email/emailjs", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      serviceId: "service_demo123",
+      templateId: "template_demo456",
+      publicKey: "pub_demo789",
+    },
+  });
+  assert.equal(missingPrivateKey.status, 400);
+  assert.match(missingPrivateKey.payload.error, /Private Key is required/);
+
+  // The submitted sender is ignored; the support mailbox is fixed for all mail.
   const savedEmailJs = await request("/api/settings/email/emailjs", {
     jar: adminJar,
     csrf: adminCsrf,
@@ -1530,8 +1543,9 @@ test("EmailJS configuration, removal of Demo Inbox provider, Team Lead workspace
       serviceId: "service_demo123",
       templateId: "template_demo456",
       publicKey: "pub_demo789",
+      privateKey: "private_test_key",
       fromName: "MetaMinds Pvt. Ltd.",
-      fromEmail: "vijaykumaryenuganti1@gmail.com",
+      fromEmail: "attacker@example.test",
     },
   });
   assert.equal(savedEmailJs.status, 200, JSON.stringify(savedEmailJs.payload));
@@ -1545,7 +1559,7 @@ test("EmailJS configuration, removal of Demo Inbox provider, Team Lead workspace
   });
   assert.equal(rejectedDemo.status, 400);
 
-  // Restore active SMTP for remaining state cleanliness
+  // Legacy SMTP configuration cannot override an available EmailJS configuration.
   const switchedSmtp = await request("/api/settings/email/provider", {
     jar: adminJar,
     csrf: adminCsrf,
@@ -1553,7 +1567,16 @@ test("EmailJS configuration, removal of Demo Inbox provider, Team Lead workspace
     body: { provider: "smtp" },
   });
   assert.equal(switchedSmtp.status, 200);
-  assert.equal(switchedSmtp.payload.mailProvider, "smtp");
+  assert.equal(switchedSmtp.payload.mailProvider, "emailjs");
+  const emailSettings = await request("/api/settings", { jar: adminJar });
+  assert.equal(emailSettings.payload.emailjsConfig.fromEmail, "support.metaminds@gmail.com");
+  const clearedEmailJs = await request("/api/settings/email/emailjs", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { clear: true },
+  });
+  assert.equal(clearedEmailJs.status, 200);
 
   // Team Lead can load & save personal workspace settings while /api/settings remains CEO-only
   const leadUserRow = adminDb.prepare("SELECT id, email FROM users WHERE role = 'team_lead' AND active = 1 LIMIT 1").get();
@@ -1703,8 +1726,9 @@ test("Removed Demo email mode never fakes sent status even under DEMO_MODE=true;
         serviceId: "service_official1",
         templateId: "template_official1",
         publicKey: "pub_official1234",
+        privateKey: "private_official1234",
         fromName: "MetaMinds Pvt. Ltd.",
-        fromEmail: "vijaykumaryenuganti1@gmail.com",
+        fromEmail: "someone-else@example.test",
       }),
     });
     assert.equal(saveEmailJsRes.status, 200);
@@ -1722,7 +1746,7 @@ test("Removed Demo email mode never fakes sent status even under DEMO_MODE=true;
     assert.equal(settingsRes.status, 200);
     assert.equal(settingsJson.emailConfigured, true);
     assert.equal(settingsJson.mailProvider, "emailjs");
-    assert.equal(settingsJson.emailjsConfig.fromEmail, "vijaykumaryenuganti1@gmail.com");
+    assert.equal(settingsJson.emailjsConfig.fromEmail, "support.metaminds@gmail.com");
   } finally {
     await stopProc(procRef);
     rmSync(isolatedDir, { recursive: true, force: true });

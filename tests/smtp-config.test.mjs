@@ -1,6 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getSmtpConfiguration } from "../src/smtp-config.mjs";
+import { COMPANY_SUPPORT_EMAIL, getEmailJsConfiguration, getSmtpConfiguration } from "../src/smtp-config.mjs";
+
+test("EmailJS has one fixed support sender and requires server credentials", () => {
+  const incomplete = getEmailJsConfiguration({
+    EMAILJS_SERVICE_ID: "service_test",
+    EMAILJS_TEMPLATE_ID: "template_test",
+    EMAILJS_PUBLIC_KEY: "public_test",
+    EMAILJS_FROM_EMAIL: "someone-else@example.test",
+  });
+  assert.equal(incomplete.configured, false);
+  assert.match(incomplete.message, /EMAILJS_PRIVATE_KEY/);
+  assert.equal(incomplete.fromEmail, COMPANY_SUPPORT_EMAIL);
+
+  const complete = getEmailJsConfiguration({
+    EMAILJS_SERVICE_ID: "service_test",
+    EMAILJS_TEMPLATE_ID: "template_test",
+    EMAILJS_PUBLIC_KEY: "public_test",
+    EMAILJS_PRIVATE_KEY: "private_test",
+    EMAILJS_FROM_EMAIL: "someone-else@example.test",
+  });
+  assert.equal(complete.configured, true);
+  assert.equal(complete.fromEmail, "support.metaminds@gmail.com");
+});
 
 test("SMTP setup is incomplete when Gmail credentials are missing", () => {
   const configuration = getSmtpConfiguration({

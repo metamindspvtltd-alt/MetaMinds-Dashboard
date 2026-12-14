@@ -975,7 +975,7 @@ test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance,
   await lookupBar.waitFor({ state: "hidden" });
 });
 
-test("Scenario 17 — Modern Topbar, live Bell Notifications & Mark All Read, KPI card hovers, Company Work & Settings SMTP UI", async () => {
+test("Scenario 17 — Modern Topbar, live Bell Notifications & Mark All Read, KPI card hovers, Company Work & EmailJS Settings", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator(".sidebar-logout").click();
   await page.click("#login-identifier");
@@ -1011,10 +1011,12 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications & Mark All Read, KP
   assert.equal(await page.locator(".tw-priority-pills .tw-priority-pill.is-high").getAttribute("aria-checked"), "true");
   await capture("19_company_work_redesigned.png");
 
-  // Verify Settings page SMTP configuration panel & branch field
+  // Verify Settings exposes the fixed EmailJS sender without enabling SMTP controls.
   await page.locator(".sidebar-footer button:has-text('Settings'), .sidebar-footer .sidebar-action:has-text('Settings')").click();
-  await page.locator(".smtp-setup-card").waitFor({ state: "visible" });
-  await capture("20_settings_smtp_setup.png");
+  await page.locator(".mail-config-surface").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".mail-provider-tab").count(), 0);
+  assert.equal(await page.locator(".mail-config-surface input[readonly]").inputValue(), "support.metaminds@gmail.com");
+  await capture("20_settings_emailjs_setup.png");
 });
 
 test("Scenario 18 — Classic Login with moving background icons and Team Lead weighted side-by-side layout with real data", async () => {
@@ -1160,7 +1162,7 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await capture("26_directory_custom_select.png");
   await page.keyboard.press("Escape");
 
-  // 5. Redesigned CEO Settings Studio (Attendance, Holidays, EmailJS/SMTP/Demo, Security) + Sticky Left Rail & Centered Card Icon Check
+  // 5. Redesigned CEO Settings Studio (Attendance, Holidays, EmailJS, Security) + Sticky Left Rail & Centered Card Icon Check
   await page.locator(".sidebar-footer button:has-text('Settings')").click();
   await page.locator(".settings-studio-shell").waitFor({ state: "visible" });
   await page.locator(".holiday-schedule-list .holiday-row-card").first().waitFor({ state: "visible" });
@@ -1178,8 +1180,10 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   const railBox = await page.locator(".settings-rail").boundingBox();
   assert.ok(railBox && railBox.y >= 70 && railBox.y <= 115, `Expected sticky settings rail near y=88 after scroll, got y=${railBox?.y}`);
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.locator(".mail-provider-tab", { hasText: "EmailJS" }).click();
   await page.getByText("EmailJS Cloud Delivery Setup").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".mail-provider-tab").count(), 0, "Expected the mail provider switcher to remain hidden.");
+  assert.equal(await page.locator('input[readonly][value="support.metaminds@gmail.com"]').count(), 1);
+  assert.equal(await page.getByText("Official Company SMTP Server").count(), 0);
   await capture("27_ceo_settings_studio.png");
 
   // 6. Switch to Team Lead and verify redesigned Team Lead Settings Studio + zero-overflow FE add form

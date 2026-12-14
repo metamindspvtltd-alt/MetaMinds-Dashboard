@@ -568,8 +568,8 @@ try {
     db.prepare("DELETE FROM company_settings WHERE key = 'mail_provider' AND value = 'demo'").run();
     for (const [key, value] of [
       ["emailjs_from_name", "MetaMinds Pvt. Ltd."],
-      ["emailjs_from_email", "vijaykumaryenuganti1@gmail.com"],
-      ["ceo_notification_email", "vijaykumaryenuganti1@gmail.com"],
+      ["emailjs_from_email", "support.metaminds@gmail.com"],
+      ["ceo_notification_email", "support.metaminds@gmail.com"],
     ]) {
       db.prepare("INSERT OR IGNORE INTO company_settings(key, value) VALUES (?, ?)").run(key, value);
     }

@@ -284,7 +284,7 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
       notify(
         sent
           ? `Candidate invitation created and emailed to ${targetEmail}.`
-          : errMsg || "Invitation link generated. Connect EmailJS or SMTP in Settings, or copy the link.",
+          : errMsg || "Invitation link generated. Configure EmailJS in Settings, or copy the link.",
         sent ? "success" : "error",
       );
       await loadInvitations();
@@ -351,7 +351,7 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
       notify(
         sent
           ? `Invitation link refreshed and emailed to ${existingRow?.email || "the candidate"}.`
-          : errMsg || "Invitation refreshed. Configure EmailJS / SMTP in Settings or copy the link.",
+          : errMsg || "Invitation refreshed. Configure EmailJS in Settings or copy the link.",
         sent ? "success" : "error",
       );
       await loadInvitations();
@@ -456,8 +456,8 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
                 <strong>
                   {createdInvite.emailQueued
                     ? `Official onboarding invitation sent to ${createdInvite.recipientEmail || "the candidate"}.`
-                    : createdInvite.emailError?.includes("SMTP setup incomplete")
-                      ? "No automated mail sender connected yet — connect EmailJS or Official Company SMTP in Settings to auto-send."
+                    : createdInvite.emailError?.includes("EmailJS setup incomplete")
+                      ? "No automated mail sender connected yet — configure EmailJS in Settings to auto-send."
                       : createdInvite.emailError || "Automated email could not be delivered; share the private link directly below."}
                 </strong>
                 <input aria-label="Candidate invitation link" readOnly value={createdInvite.invitationUrl} />
@@ -475,7 +475,7 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
                   )}
                   {!createdInvite.emailQueued && onOpenSettings && (
                     <Button type="button" onClick={onOpenSettings}>
-                      Configure EmailJS / SMTP <ArrowUpRight size={15} />
+                      Configure EmailJS <ArrowUpRight size={15} />
                     </Button>
                   )}
                 </div>
