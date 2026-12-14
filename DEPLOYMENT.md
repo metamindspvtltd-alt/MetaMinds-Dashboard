@@ -7,18 +7,42 @@ The application is a full-stack Node.js app: a Vite-built React frontend and a s
 Use Hostinger's managed **Node.js Web App** Git deployment, not its static Git-to-`public_html` publishing flow.
 
 1. Connect the GitHub repository and deploy from its repository root (the directory containing `package.json`).
-2. Select Node.js 24 or newer. Node 24 was validated locally with a clean dependency install, production build, and server smoke test.
-3. Configure the app as a custom Node server (Hostinger's **Other**/custom app option where framework selection is shown), with:
+2. Select `main` as the deployment branch and enable automatic deployment on updates to that branch.
+3. Select Node.js 24 or newer. Node 24 is used by CI and validated with a clean install, production build, route smoke test, and application tests.
+4. Configure the app as a custom Node server (Hostinger's **Other**/custom app option where framework selection is shown), with:
    - Build command: `npm run build`
    - Start command: `npm start`
    - Entry file: `src/server.mjs`
    - Output directory: leave unset when the custom server entry is selected; the server serves the Vite `dist/` build itself.
-4. Configure production environment variables as described in [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md). The host supplies `PORT`; set `HOST=0.0.0.0`, `NODE_ENV=production`, and the HTTPS public `APP_URL`.
-5. Before deployment, identify the existing production `DATA_DIR` and confirm that it is outside versioned/replaced deployment directories and persists across releases. Keep `portal.sqlite` and `.application-key` together. Do not select a new empty directory if the existing database is elsewhere.
-6. Confirm from Hostinger's deployment and runtime logs that install, build, and `src/server.mjs` startup all succeeded.
-7. Smoke-test `/`, `/MetaMinds/`, `/employee/`, and `/api/health`. The root response must reference built assets and must not reference `/src/main.tsx`; the API health response must be JSON with HTTP 200.
+5. Configure production environment variables as described in [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md). The host supplies `PORT`; set `HOST=0.0.0.0`, `NODE_ENV=production`, and the HTTPS public `APP_URL`.
+6. Before deployment, identify the existing production `DATA_DIR` and confirm that it is outside versioned/replaced deployment directories and persists across releases. Keep `portal.sqlite` and `.application-key` together. Do not select a new empty directory if the existing database is elsewhere.
+7. Confirm from Hostinger's deployment and runtime logs that install, build, and `src/server.mjs` startup all succeeded.
+8. Smoke-test `/`, `/MetaMinds/`, `/employee/`, and `/api/health`. The root must show the marketing page, `/employee/` must load the portal, and `/api/health` must return JSON with HTTP 200.
 
 The custom Node server serves both the public site and React employee portal from `dist/`, and handles `/api/*`. A static-only deployment can publish source HTML while leaving the API and SPA routes unavailable.
+
+## Main-branch release flow
+
+The GitHub workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) runs on pull requests to `main` and on pushes to `main`. It installs from the lockfile, type-checks, builds the app, starts the built production server for route smoke checks, and runs the test suite on Node 24.
+
+For a protected release process:
+
+1. In GitHub repository settings, add a ruleset for `main` that requires pull requests and the `CI / validate` check; disallow force pushes and deletion.
+2. Develop on a feature branch, open a pull request to `main`, and wait for CI to pass.
+3. Merge the reviewed pull request. Hostinger's Node Web App then pulls the new `main` commit and builds/starts it automatically.
+4. Verify Hostinger's deployment log and public routes after deployment completes.
+
+CI does not deploy to Hostinger itself. Hostinger's connected-app branch and auto-deploy settings must be configured in hPanel. A direct push can deploy immediately if branch protection is not enabled.
+
+## Initial administrator
+
+After the Node app has started once, create the first CEO/admin in the Hostinger app terminal using the same `DATA_DIR` configured for the running service:
+
+```sh
+DATA_DIR=/the/existing/private/data/path npm run setup:admin
+```
+
+Press Enter at the email prompt to use `support.metaminds@gmail.com`, then enter a unique temporary portal password at the hidden prompt. Do not reuse the mailbox password or put a password in GitHub, source files, `.env.example`, or deployment ZIPs. First sign-in requires authenticator enrollment. Change the temporary portal password after signing in. The interactive command cannot create an account on a static-only deployment.
 
 ## Hostinger VPS with SSH
 

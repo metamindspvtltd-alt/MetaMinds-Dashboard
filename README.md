@@ -71,7 +71,7 @@ npm start
 
 Set `APP_URL` to the actual frontend origin. In production, use `NODE_ENV=production`, an HTTPS reverse proxy, and an `https://` `APP_URL`; the API sets `Secure` cookies in production mode.
 
-All roles must enroll an authenticator during first sign-in and verify a current code on every new sign-in. Production startup requires the hosting platform's `PORT` and an explicitly configured `HOST`. See [DEPLOYMENT.md](./DEPLOYMENT.md) and [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) before deploying.
+All roles must enroll an authenticator during first sign-in and verify a current code on every new sign-in. Production startup requires the hosting platform's `PORT` and an explicitly configured `HOST`. Create the first CEO account from the deployed app terminal with `npm run setup:admin`; never seed its password from source control. See [DEPLOYMENT.md](./DEPLOYMENT.md) and [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) before deploying.
 
 ## Environment configuration
 

@@ -55,7 +55,7 @@ Start the app once or run the setup command from the project directory with the 
 npm run setup:admin
 ```
 
-Enter the administrator email and a unique strong password when prompted. The password is not echoed. Never copy a local development database or use shared sample accounts in production.
+Press Enter to use `support.metaminds@gmail.com`, then enter a unique temporary portal password when prompted. It is not echoed. Never reuse the mailbox password or commit the portal password to Git. Enroll an authenticator on first sign-in and change the temporary portal password after signing in. Never copy a local development database or use shared sample accounts in production.
 
 ## Run and publish
 
