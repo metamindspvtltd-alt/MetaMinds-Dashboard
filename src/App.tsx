@@ -99,7 +99,6 @@ export type AuthenticatorChallenge = {
   challengeToken: string;
   setupRequired: boolean;
   expectedEmail: string;
-  officeHours: string;
   manualKey?: string;
   otpauthUri?: string;
   qrSvg?: string;

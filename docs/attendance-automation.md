@@ -34,7 +34,7 @@ SMTP is optional for attendance correctness. If unavailable, in-app notices and 
 1. Back up the local/production SQLite database including any WAL state using a consistent backup method.
 2. Rotate previously exposed credentials and confirm the authentication changes are safe.
 3. Apply migration 013 (startup migration runner). Verify `PRAGMA foreign_key_check`.
-4. Run `npm run check`, `npm run build`, `npm test` on Node 26; test the UI with Playwright.
+4. Run `npm run check`, `npm run build`, `npm test` on Node 24; test the UI with Playwright.
 5. Check company timezone, company holiday calendar, and SMTP configuration.
 6. Verify one session with recorded breaks and a simulated 9-hour/10-hour threshold using an isolated test database.
 7. Verify worker recovery after restart, role-scoped report access, pending/overdue notifications and historical-data preservation.

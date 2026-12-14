@@ -2,7 +2,8 @@ import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createTcpServer } from "node:net";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, existsSync } from "node:fs";
+import { createDecipheriv } from "node:crypto";
+import { mkdtempSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -94,6 +95,28 @@ async function capture(name) {
   console.log(`[Screenshot captured] ${dest}`);
 }
 
+function storedTotpSecret(email) {
+  const encrypted = db.prepare("SELECT totp_secret_enc FROM users WHERE email = ?").get(email)?.totp_secret_enc;
+  assert.ok(encrypted, `Expected an authenticator secret for ${email}.`);
+  const [iv, tag, ciphertext] = encrypted.split(".").map((value) => Buffer.from(value, "base64url"));
+  const decipher = createDecipheriv("aes-256-gcm", readFileSync(join(dataDir, ".application-key")), iv);
+  decipher.setAuthTag(tag);
+  return JSON.parse(Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")).secret;
+}
+
+async function completeAuthenticatorChallenge(targetPage = page) {
+  const codeInput = targetPage.locator("#mfa-totp-code");
+  await codeInput.waitFor({ state: "visible", timeout: 10000 });
+  const email = await targetPage.locator("#mfa-auth-email").inputValue();
+  const setupKey = targetPage.locator(".mfa-key-row code");
+  const secret = (await setupKey.count()) > 0
+    ? (await setupKey.innerText()).trim()
+    : storedTotpSecret(email);
+  await targetPage.fill("#mfa-totp-code", computeTotpCode(secret));
+  await targetPage.getByRole("button", { name: /Verify & Sign in/i }).click();
+  await codeInput.waitFor({ state: "detached", timeout: 10000 });
+}
+
 before(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "meta-minds-browser-test-"));
   const port = await freePort();
@@ -108,6 +131,11 @@ before(async () => {
       PORT: String(port),
       APP_URL: baseUrl,
       NODE_ENV: "development",
+      DEMO_MODE: "",
+      EMAILJS_SERVICE_ID: "",
+      EMAILJS_TEMPLATE_ID: "",
+      EMAILJS_PUBLIC_KEY: "",
+      EMAILJS_PRIVATE_KEY: "",
       COMPANY_TIMEZONE: "Asia/Kolkata",
       TEST_CURRENT_DATE: "2026-11-04", // Wednesday, working day
       TEST_CURRENT_TIME: "08:30",
@@ -197,6 +225,7 @@ test("Scenario 1 — Employee login and dashboard initial rendering", async () =
   await page.fill("#login-password", "Employee@SecurePassword123!");
 
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
 
   // Wait for Employee Dashboard
   await page.waitForSelector(".profile-panel", { timeout: 10000 });
@@ -731,6 +760,7 @@ test("Scenario 14 — 4-step registration collects 7 required encrypted document
   await page.locator("#login-password").click();
   await page.locator("#login-password").fill("Admin@SecurePassword123!");
   await page.locator("button[type='submit']").click();
+  await completeAuthenticatorChallenge();
   await page.locator(".side-nav button:has-text('Applications')").first().click();
   await page.getByRole("button", { name: /Invite candidate/i }).click();
   await page.getByLabel("Candidate name").fill("Priya Nair");
@@ -822,6 +852,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.click("#login-password");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".side-nav button:has-text('Applications')").first().click();
   await page.locator("button[aria-label='Open application for Priya Nair']").click();
   await page.getByText("7 / 7 Attached").waitFor({ state: "visible" });
@@ -955,6 +986,7 @@ test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance,
   await page.click("#login-password");
   await page.fill("#login-password", "Employee@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.waitForSelector(".profile-panel", { timeout: 10000 });
 
   // Recent attendance shows all 6 columns cleanly without horizontal clipping
@@ -1000,6 +1032,7 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, C
   await page.click("#login-password");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
 
   // Verify minimal Image-4-style Topbar: no search bar or noisy context capsules; quick actions + circular bell/avatar
@@ -1073,6 +1106,7 @@ test("Scenario 18 — Classic Login with moving background icons and Team Lead w
   await page.click("#login-password");
   await page.fill("#login-password", "Lead@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".employee-analytics-events-grid").waitFor({ state: "visible" });
 
   // Verify Employee-style 2-row personal UI in Team Lead: Today at work + YOUR PROFILE, and Avg. Work Hours + Future Events
@@ -1122,6 +1156,7 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await page.fill("#login-identifier", "ceo@metaminds.local");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   assert.equal(await page.locator(".overview-hero button").count(), 0, "Expected OverviewHero without action buttons");
 
@@ -1208,6 +1243,7 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await page.fill("#login-identifier", "lead@metaminds.local");
   await page.fill("#login-password", "Lead@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".employee-analytics-events-grid").waitFor({ state: "visible" });
   assert.equal(await page.locator(".overview-hero button").count(), 0, "Expected Team Lead hero without action buttons");
 
@@ -1231,7 +1267,7 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await capture("28_team_lead_settings_studio.png");
 });
 
-test("Scenario 20 — Camera-only registration without salary, strict emergency validation, edge notification popup, and office-hours Authenticator", async () => {
+test("Scenario 20 — Camera-only registration without salary, strict emergency validation, edge notification popup, and per-login Authenticator", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   if (page.url() === "about:blank") await page.goto(`${baseUrl}/employee/`);
   if (await page.locator(".sidebar-logout").count()) {
@@ -1243,6 +1279,7 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.fill("#login-identifier", "ceo@metaminds.local");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".side-nav button:has-text('Applications')").first().click();
   await page.getByRole("button", { name: /Invite candidate/i }).click();
   await page.getByLabel("Candidate name").fill("Neha Kulkarni");
@@ -1281,7 +1318,7 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.getByRole("button", { name: "Back to sign in" }).click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
-  // Seed unread event notification for worker (user_id = 2) and force office-hours clock header (11:30 on 2026-11-04)
+  // Seed an unread event notification for the worker and set deterministic test time headers.
   const workerUser = db.prepare("SELECT id, email FROM users WHERE email = 'worker@metaminds.local'").get();
   db.prepare("UPDATE users SET totp_confirmed = 0, totp_verified_date = NULL, totp_secret_enc = NULL WHERE id = ?").run(workerUser.id);
   db.prepare("DELETE FROM notifications WHERE user_id = ?").run(workerUser.id);
@@ -1312,13 +1349,14 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   assert.ok(chimeTs.length > 0, "Expected Web Audio notification chime trigger timestamp");
   await capture("29_edge_notification_and_mfa.png");
 
-  // Re-login same day (16:00) skips Authenticator; next day (2026-11-05 10:30) asks again
+  // A new sign-in requires Authenticator verification even on the same day.
   await page.locator(".sidebar-logout").click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });
   await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "16:00" });
   await page.fill("#login-identifier", "worker@metaminds.local");
   await page.fill("#login-password", "Employee@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
 
   await page.locator(".sidebar-logout").click();
@@ -1327,8 +1365,11 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.fill("#login-identifier", "worker@metaminds.local");
   await page.fill("#login-password", "Employee@SecurePassword123!");
   await page.click("button[type='submit']");
-  await page.getByRole("heading", { name: "Daily Authenticator Check" }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Verify Your Identity" }).waitFor({ state: "visible" });
+  await completeAuthenticatorChallenge();
   await page.setExtraHTTPHeaders({});
+  await page.locator(".sidebar-logout").click();
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
 });
 
 test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, CEO chart+events layout, vertical shift timeline, capsule shadow, and compact Leave", async () => {
@@ -1340,6 +1381,7 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   await page.fill("#login-identifier", "ceo@metaminds.local");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".ceo-analytics-events-grid").waitFor({ state: "visible" });
 
   const ceoGridMetrics = await page.locator(".ceo-analytics-events-grid").evaluate((grid) => {
@@ -1385,6 +1427,7 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   await page.fill("#login-identifier", "lead@metaminds.local");
   await page.fill("#login-password", "Lead@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   assert.equal(await page.getByRole("heading", { name: "Team work-hours trend" }).count(), 0);
   assert.equal(await page.getByRole("heading", { name: "Attendance exceptions" }).count(), 0);
@@ -1468,6 +1511,7 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   await page.fill("#login-identifier", "worker@metaminds.local");
   await page.fill("#login-password", "Employee@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
 
   await page.locator(".profile-trigger").click();
@@ -1512,6 +1556,7 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   await page.fill("#login-identifier", "ceo@metaminds.local");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   await page.locator(".notification-edge-card .notification-edge-avatar").first().waitFor({ state: "visible" });
   const edgeMetaText = await page.locator(".notification-edge-card .notification-actor-meta").first().innerText();
@@ -1535,6 +1580,8 @@ test("Scenario 22 — 5-minute pre-meeting alarm plays distinct sound and render
   if (await closePanelBtn.isVisible().catch(() => false)) {
     await closePanelBtn.click();
   }
+
+  await page.locator(".overview-hero").waitFor({ state: "visible" });
 
   // Ensure CEO creates a meeting on 2026-11-04 at 08:45 (15m after 08:30 base test time -> not in 5m alarm window yet)
   const createEventRes = await page.evaluate(async () => {
@@ -1562,6 +1609,7 @@ test("Scenario 22 — 5-minute pre-meeting alarm plays distinct sound and render
   await page.fill("#login-identifier", "worker@metaminds.local");
   await page.fill("#login-password", "Employee@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   await page.waitForFunction(() => Boolean(document.documentElement.dataset.lastNotificationChime), null, { timeout: 6000 });
   const initialAlarmChime = await page.evaluate(() => document.documentElement.dataset.lastMeetingAlarmChime || "");
@@ -1629,6 +1677,7 @@ test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reje
   await page.fill("#login-identifier", "ceo@metaminds.local");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".people-status-panel").waitFor({ state: "visible" });
 
   const uiChecks = await page.evaluate(() => {
@@ -1762,9 +1811,21 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
 
   const box = await page.locator(".fe-scroll-region").boundingBox();
   assert.ok(box && box.height > 40, "Expected visible Future Events scroll container bounding box");
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const futureEventsWheelPoint = async () => page.locator(".fe-scroll-region").evaluate((region) => {
+    const rect = region.getBoundingClientRect();
+    for (let y = Math.max(1, rect.top + 8); y < Math.min(window.innerHeight, rect.bottom - 8); y += 12) {
+      for (let x = Math.max(1, rect.left + 8); x < Math.min(window.innerWidth, rect.right - 8); x += 12) {
+        const target = document.elementFromPoint(x, y);
+        if (target && region.contains(target)) return { x, y };
+      }
+    }
+    return null;
+  });
+  const firstWheelPoint = await futureEventsWheelPoint();
+  assert.ok(firstWheelPoint, "Expected an unobstructed point inside Future Events");
+  await page.mouse.move(firstWheelPoint.x, firstWheelPoint.y);
 
-  for (let step = 0; step < 12; step += 1) {
+  for (let step = 0; step < 6; step += 1) {
     await page.mouse.wheel(0, 220);
     await page.waitForTimeout(45);
   }
@@ -1783,9 +1844,11 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
   // Reposition cursor inside Future Events at the scrolled window position, wheel UP past top -> window scrolls back up
   const boxMid = await page.locator(".fe-scroll-region").boundingBox();
   assert.ok(boxMid, "Expected Future Events box while scrolled down");
-  await page.mouse.move(boxMid.x + boxMid.width / 2, Math.max(85, Math.min(boxMid.y + boxMid.height / 2, 740)));
+  const secondWheelPoint = await futureEventsWheelPoint();
+  assert.ok(secondWheelPoint, "Expected an unobstructed point inside Future Events while scrolled");
+  await page.mouse.move(secondWheelPoint.x, secondWheelPoint.y);
 
-  for (let step = 0; step < 14; step += 1) {
+  for (let step = 0; step < 5; step += 1) {
     await page.mouse.wheel(0, -240);
     await page.waitForTimeout(45);
   }
@@ -1936,6 +1999,7 @@ test("Scenario 25 — Active-only topbar stack with green animation, Team Lead a
   await page.fill("#login-identifier", "lead@metaminds.local");
   await page.fill("#login-password", "Lead@SecurePassword123!");
   await page.click("button[type='submit']");
+  await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   await page.locator(".topbar-avatar-stack").waitFor({ state: "visible" });
 
@@ -1982,6 +2046,7 @@ test("Scenario 26 — Browser restart requires sign-in while attendance and brea
     await empPage1.fill("#login-identifier", "close.safe@metaminds.local");
     await empPage1.fill("#login-password", "CloseSafe@123!");
     await empPage1.click("button[type='submit']");
+    await completeAuthenticatorChallenge(empPage1);
     await empPage1.locator(".today-panel").waitFor({ state: "visible" });
 
     // Employee checks in during office hours
@@ -2016,6 +2081,7 @@ test("Scenario 26 — Browser restart requires sign-in while attendance and brea
     await empPage2.fill("#login-identifier", "close.safe@metaminds.local");
     await empPage2.fill("#login-password", "CloseSafe@123!");
     await empPage2.click("button[type='submit']");
+    await completeAuthenticatorChallenge(empPage2);
     await empPage2.locator(".attendance-indicator.indicator-active").waitFor({ state: "visible" });
     assert.equal(await empPage2.locator(".time-row > div:nth-child(1) strong").innerText(), initialCheckIn);
     assert.ok((await empPage2.locator(".today-panel").innerText()).includes("Check out"));
@@ -2035,6 +2101,7 @@ test("Scenario 26 — Browser restart requires sign-in while attendance and brea
     await empPage3.fill("#login-identifier", "close.safe@metaminds.local");
     await empPage3.fill("#login-password", "CloseSafe@123!");
     await empPage3.click("button[type='submit']");
+    await completeAuthenticatorChallenge(empPage3);
     await empPage3.locator(".attendance-indicator.indicator-break").waitFor({ state: "visible" });
     await empPage3.locator(".attendance-actions button:has-text('Resume Work')").click();
     await empPage3.locator(".attendance-indicator.indicator-active").waitFor({ state: "visible" });
@@ -2059,6 +2126,7 @@ test("Scenario 27 — Logout returns to sign in without reloading the page", asy
     await logoutPage.fill("#login-identifier", "worker@metaminds.local");
     await logoutPage.fill("#login-password", "Employee@SecurePassword123!");
     await logoutPage.click("button[type='submit']");
+    await completeAuthenticatorChallenge(logoutPage);
     await logoutPage.locator(".today-panel").waitFor({ state: "visible" });
     await logoutPage.evaluate(() => {
       window.__metaMindsLogoutMarker = "same-document";

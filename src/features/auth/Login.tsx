@@ -114,16 +114,16 @@ export function Login({ onLogin, onAuthenticatorSuccess, onForgot, initialIdenti
           <>
             <div className="mfa-pill-row">
               <span className="mfa-hours-pill">
-                <ShieldCheck size={14} /> Office Hours Verification ({mfaChallenge.officeHours})
+                <ShieldCheck size={14} /> Authenticator Verification
               </span>
             </div>
             <h1 className="simple-auth-title">
-              {mfaChallenge.setupRequired ? "Connect Authenticator App" : "Daily Authenticator Check"}
+              {mfaChallenge.setupRequired ? "Connect Authenticator App" : "Verify Your Identity"}
             </h1>
             <p className="simple-auth-subtitle">
               {mfaChallenge.setupRequired
-                ? "First-time setup during office hours. Works for the whole day once verified; asks again tomorrow."
-                : "Enter your 6-digit code from Google or Microsoft Authenticator (valid all day today)."}
+                ? "Set up an authenticator app to secure your account. You will verify with it every time you sign in."
+                : "Enter the 6-digit code from your authenticator app to finish signing in."}
             </p>
 
             {mfaChallenge.setupRequired && mfaChallenge.qrSvg && (

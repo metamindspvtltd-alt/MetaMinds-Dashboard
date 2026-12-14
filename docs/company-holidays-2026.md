@@ -41,4 +41,4 @@ powershell -ExecutionPolicy Bypass -File .\\scripts\\reset-local-test-employees.
 The previous employee-only reset helper has been removed. For a complete local data reset, use the guarded `npm run reset:all -- --execute --confirm-delete-all-local-data` command documented in the README. It removes private backups and the encryption key as well as database records.
 
 ## Validation
-Run `npm run check`, `npm run build`, `npm test` on Node 26. Regression coverage includes official holiday provenance, optional dates, CEO authorization, closure overlap, future corrections, and browser today-navigation behavior. No new payroll actions are added.
+Run `npm run check`, `npm run build`, `npm test` on Node 24. Regression coverage includes official holiday provenance, optional dates, CEO authorization, closure overlap, future corrections, and browser today-navigation behavior. No new payroll actions are added.
