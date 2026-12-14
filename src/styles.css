@@ -12004,7 +12004,7 @@ pre,
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   padding: 0 24px 24px;
 }
 .img4-pager {
@@ -14035,11 +14035,11 @@ pre,
    Late Arrivals Dialog (<dialog> with scroll containment)
    ========================================================================== */
 dialog:modal {
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
 }
 dialog::backdrop {
   overflow: hidden;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   background: rgba(15, 23, 42, 0.45);
   backdrop-filter: blur(3px);
 }
@@ -17398,3 +17398,4 @@ pre,
 .mfa-back-btn:hover {
   color: #0f172a;
 }
+
