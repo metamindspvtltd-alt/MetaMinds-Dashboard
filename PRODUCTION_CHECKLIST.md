@@ -16,7 +16,7 @@
 ## After each deployment
 
 - [ ] Build/deploy logs show dependency installation, Vite build, and custom Node process startup succeeded.
-- [ ] `/` shows the company marketing page; `/employee/` shows the portal login; `/api/health` returns JSON 200.
+- [ ] `/` shows the company marketing page; `/employee/` opens employee login; `/admin/` opens the unlisted admin entry; `/api/health` returns JSON 200.
 - [ ] `GET /api/health` returns HTTP 200 JSON with `ok: true` and `database: "connected"`.
 - [ ] `GET /` serves the production marketing site and built asset paths; it does not load `/src/main.tsx`.
 - [ ] `GET /MetaMinds/` serves the marketing site and `GET /employee/` serves the React portal.

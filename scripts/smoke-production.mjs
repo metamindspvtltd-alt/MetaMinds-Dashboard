@@ -72,7 +72,17 @@ try {
   assert.equal(employeeResponse.status, 200);
   assert.match(await employeeResponse.text(), /<title>MetaMinds Pvt\. Ltd\. \| People portal<\/title>/);
 
-  console.log("Production route smoke test passed: marketing home, employee portal, and JSON API health.");
+  const adminResponse = await fetch(`${baseUrl}/admin/`);
+  assert.equal(adminResponse.status, 200);
+  assert.match(await adminResponse.text(), /<title>MetaMinds Pvt\. Ltd\. \| People portal<\/title>/);
+
+  const portalConfigResponse = await fetch(`${baseUrl}/MetaMinds/portal-config.js`);
+  assert.equal(portalConfigResponse.status, 200);
+  const portalConfig = await portalConfigResponse.text();
+  assert.match(portalConfig, /employeePortalUrl:\s*"\/employee\/"/);
+  assert.match(portalConfig, /adminPortalUrl:\s*"\/admin\/"/);
+
+  console.log("Production route smoke test passed: marketing home, employee/admin portals, and JSON API health.");
 } finally {
   if (server.exitCode === null) {
     await new Promise((resolve) => {

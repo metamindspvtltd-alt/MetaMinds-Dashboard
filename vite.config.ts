@@ -16,7 +16,10 @@ function marketingDirectoryIndex(): Plugin {
       return `/index.html${query}`;
     }
     if (pathname === "/") return `/MetaMinds/index.html${query}`;
-    if (pathname === "/employee" || pathname === "/employee/" || pathname.startsWith("/employee/")) {
+    if (
+      pathname === "/employee" || pathname.startsWith("/employee/")
+      || pathname === "/admin" || pathname.startsWith("/admin/")
+    ) {
       return `/index.html${query}`;
     }
     if (pathname !== "/MetaMinds" && pathname !== "/MetaMinds/") return url;

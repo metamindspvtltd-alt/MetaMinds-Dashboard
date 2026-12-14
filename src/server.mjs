@@ -5170,9 +5170,10 @@ function serveStatic(req, res, url) {
   const portalActionAtRoot = decodedPathname === "/" &&
     ["invite", "activate", "reset"].some((key) => url.searchParams.has(key));
   const employeePortalPath = decodedPathname === "/employee" || decodedPathname.startsWith("/employee/");
+  const adminPortalPath = decodedPathname === "/admin" || decodedPathname.startsWith("/admin/");
   let target = decodedPathname === "/" && !portalActionAtRoot
     ? resolve(dist, "MetaMinds", "index.html")
-    : employeePortalPath || portalActionAtRoot
+    : employeePortalPath || adminPortalPath || portalActionAtRoot
       ? resolve(dist, "index.html")
       : resolve(dist, `.${decodedPathname}`);
   if (!target.startsWith(`${dist}${sep}`) && target !== resolve(dist, "index.html")) {
