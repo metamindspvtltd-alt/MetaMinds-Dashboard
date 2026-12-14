@@ -58,3 +58,29 @@ test("EmailJS preserves a public HTTPS logo URL without embedding image data", (
   assert.equal(templateParams.logo_url, logoUrl);
   assert.ok(templateParams.message_html.includes(logoUrl));
 });
+
+test("EmailJS invitation uses the high-resolution website logo through its HTTPS asset path", () => {
+  const appUrl = "https://portal.example.test";
+  const email = applicationInviteEmail({
+    name: "Example Candidate",
+    inviteUrl: `${appUrl}/employee/?invite=sample-token`,
+    expiresAt: "Jan 1, 2027, 12:00 PM",
+    appUrl,
+  });
+  const logoUrl = `${appUrl}/MetaMinds/METAMINDS.png`;
+  const templateParams = buildEmailJsTemplateParams(
+    {},
+    {
+      to: "candidate@example.test",
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
+      logoUrl: resolveEmailLogoSrc(appUrl),
+    },
+  );
+
+  assert.equal(templateParams.logo_url, logoUrl);
+  assert.ok(templateParams.message_html.includes(logoUrl));
+  assert.ok(!templateParams.message_html.includes("data:image/"));
+  assert.ok(emailJsTemplateParamsByteLength(templateParams) <= EMAILJS_TEMPLATE_PARAMS_MAX_BYTES);
+});

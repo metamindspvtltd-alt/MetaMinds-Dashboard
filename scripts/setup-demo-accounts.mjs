@@ -1,7 +1,15 @@
+import "../src/load-env.mjs";
+import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 
 if (process.env.NODE_ENV === "production") {
   throw new Error("Demo accounts cannot be created when NODE_ENV=production.");
+}
+
+const DEMO_ADMIN_EMAIL = (process.env.DEMO_ADMIN_EMAIL || "").trim();
+const DEMO_ADMIN_PASSWORD = process.env.DEMO_ADMIN_PASSWORD || "";
+if (!DEMO_ADMIN_EMAIL || !DEMO_ADMIN_PASSWORD) {
+  throw new Error("Set DEMO_ADMIN_EMAIL and DEMO_ADMIN_PASSWORD in the ignored .env file before seeding demo data.");
 }
 
 const demoDataDir = resolve(process.cwd(), ".meta-minds-demo");
@@ -144,16 +152,15 @@ const historyStartDate = addMonthsIso(today, -6);
 const EMP_DEMO_PASSWORD = process.env.DEMO_EMPLOYEE_PASSWORD || "EmpDemo@1234";
 
 const leadershipLogins = [
-  { role: "ceo", label: "CEO Admin", email: "ceo@demo.local", password: "CeoDemo@1234" },
+  { role: "ceo", label: "CEO Admin", email: DEMO_ADMIN_EMAIL, password: DEMO_ADMIN_PASSWORD },
 ];
 
 const staffProfiles = [
-  // 2 Team Leads (each leads 1 department team, with full 6-month employee record + team lead login)
+  // Team Lead profiles remain for demo relationships, but cannot sign in.
   {
     role: "team_lead",
     label: "Team Lead 1",
-    email: "lead@demo.local",
-    password: "LeadDemo@1234",
+    email: "team-lead-1@disabled.invalid",
     employeeId: `MM-${currentYear}-0101`,
     firstName: "Vikramaditya",
     lastName: "Rao",
@@ -177,8 +184,7 @@ const staffProfiles = [
   {
     role: "team_lead",
     label: "Team Lead 2",
-    email: "lead2@demo.local",
-    password: "LeadTwoDemo@1234",
+    email: "team-lead-2@disabled.invalid",
     employeeId: `MM-${currentYear}-0102`,
     firstName: "Meera",
     lastName: "Krishnamurthy",
@@ -547,7 +553,6 @@ const holidaysRows = db.prepare("SELECT holiday_date, name FROM company_holidays
 const holidaysMap = new Map(holidaysRows.map((row) => [row.holiday_date, row.name || "Company Holiday"]));
 const holidaysSet = new Set(holidaysRows.map((row) => row.holiday_date));
 
-const userRows = [];
 const employeeRecords = [];
 
 try {
@@ -608,12 +613,10 @@ try {
       INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)
     `).run(leadershipLogins[0].email, hashPassword(leadershipLogins[0].password));
     const ceoUserId = Number(ceoRes.lastInsertRowid);
-    userRows.push({ ...leadershipLogins[0], userId: ceoUserId });
-
-    // 2. Insert 2 Team Leads + 13 Employees with full profiles, teams, contacts, skills
+    // 2. Insert Team Lead profiles + 13 Employees with full profiles, teams, contacts, skills
     const insertUser = db.prepare(`
       INSERT INTO users(email, password_hash, role, active, totp_confirmed)
-      VALUES (?, ?, ?, 1, 0)
+      VALUES (?, ?, ?, ?, 0)
     `);
     const insertEmployee = db.prepare(`
       INSERT INTO employees(
@@ -636,7 +639,11 @@ try {
 
     for (let idx = 0; idx < staffProfiles.length; idx += 1) {
       const profile = staffProfiles[idx];
-      const userId = Number(insertUser.run(profile.email, hashPassword(profile.password), profile.role).lastInsertRowid);
+      const disabledLogin = profile.role === "team_lead";
+      const password = profile.password || randomBytes(32).toString("base64url");
+      const userId = Number(
+        insertUser.run(profile.email, hashPassword(password), profile.role, disabledLogin ? 0 : 1).lastInsertRowid,
+      );
       const teamId = teamsByName.get(profile.team);
       const departmentId = deptsByName.get(profile.department);
       const joiningDate = addMonthsIso(today, -profile.joinedMonthsAgo);
@@ -1255,17 +1262,10 @@ try {
 
     console.log(`Seeded 6 months of demo data in: ${demoDataDir}`);
     console.log(`Window: ${historyStartDate} -> ${today} (${workingDates.length} working days)`);
-    console.log(`Totals -> Staff profiles: ${employeeRecords.length} (2 Team Leads + 13 Employees) | Attendance: ${attendanceRowCount} | Breaks: ${breakRowCount} | Daily Reports: ${reportRowCount}`);
-    console.log("\n=== LEADERSHIP & DEMO LOGIN CREDENTIALS ===");
-    console.log(`CEO Admin   : ceo@demo.local | CeoDemo@1234`);
-    for (const lead of employeeRecords.filter((e) => e.role === "team_lead")) {
-      console.log(`${lead.label.padEnd(12)}: ${lead.email.padEnd(28)} (${lead.employeeId}) | ${lead.password} | ${lead.fullName} [${lead.team}]`);
-    }
-    console.log(`\n=== 13 DEMO EMPLOYEE CREDENTIALS (Shared Password: ${EMP_DEMO_PASSWORD}) ===`);
-    for (const emp of employeeRecords.filter((e) => e.role === "employee")) {
-      console.log(`${emp.employeeId} | ${emp.email.padEnd(28)} | ${emp.password} | ${emp.fullName} (${emp.position}, ${emp.team})`);
-    }
-    console.log("These demo credentials are local-only. Never use or deploy them in production.");
+    console.log(`Totals -> Staff profiles: ${employeeRecords.length} (2 disabled Team Lead logins + 13 Employees) | Attendance: ${attendanceRowCount} | Breaks: ${breakRowCount} | Daily Reports: ${reportRowCount}`);
+    console.log(`CEO Admin account: ${DEMO_ADMIN_EMAIL} (password is read from .env and not displayed).`);
+    console.log("Team Lead demo logins are disabled; profile data is retained for team relationships.");
+    console.log("Employee demo credentials are not displayed. Never deploy the demo database in production.");
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;

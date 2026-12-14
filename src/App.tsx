@@ -3,7 +3,7 @@ import { AlarmClock, BellRing, CalendarDays, Check, ClipboardList, X } from "luc
 
 import type { User, Section } from "./types";
 import { sectionTitles } from "./types";
-import { api } from "./services/api";
+import { api, setCsrfToken } from "./services/api";
 import { bindNotificationAudioUnlock, playMeetingAlarmSound, playNotificationSound } from "./services/sound";
 
 import { BrandMark, LoadingState } from "./components/ui";
@@ -128,6 +128,7 @@ export function App() {
   const [resetMode, setResetMode] = useState(false);
   const [resetComplete, setResetComplete] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [logoutPending, setLogoutPending] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<{ text: string; kind: "success" | "error" } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -384,19 +385,46 @@ export function App() {
   }
 
   async function logout() {
+    if (logoutPending) return;
+    setLogoutPending(true);
     try {
       await api("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
-      const session = await api<{ csrfToken: string }>("/api/auth/me");
-      if (!session.csrfToken) {
-        throw new Error(
-          "A new sign-in session could not be prepared. Refresh the page and try again.",
-        );
+      try {
+        const session = await api<{ csrfToken?: string }>("/api/auth/me");
+        if (!session.csrfToken) setCsrfToken("");
+      } catch {
+        setCsrfToken("");
       }
       setUser(null);
-      notify("You have signed out.");
+      setSection("overview");
+      setMenuOpen(false);
+      setNotificationsOpen(false);
+      setAccountOpen(false);
+      setHelpOpen(false);
+      setMessagesOpen(false);
+      setResetMode(false);
+      setError("");
     } catch (caught) {
       notify(caught instanceof Error ? caught.message : "Unable to sign out.", "error");
+    } finally {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 360));
+      setLogoutPending(false);
     }
+  }
+
+  if (logoutPending) {
+    return (
+      <main className="logout-transition" role="status" aria-live="polite">
+        <div className="logout-transition-card">
+          <BrandMark />
+          <span className="logout-transition-spinner" aria-hidden="true" />
+          <div>
+            <strong>Signing out securely...</strong>
+            <p>Returning you to sign in</p>
+          </div>
+        </div>
+      </main>
+    );
   }
 
   if (loading) {

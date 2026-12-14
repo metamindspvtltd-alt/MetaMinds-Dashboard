@@ -523,7 +523,8 @@ function cookies(header = "") {
 }
 
 function cookieHeader(name, value, maxAge, httpOnly) {
-  const parts = [`${name}=${encodeURIComponent(value)}`, "Path=/", "SameSite=Strict", `Max-Age=${maxAge}`];
+  const parts = [`${name}=${encodeURIComponent(value)}`, "Path=/", "SameSite=Strict"];
+  if (typeof maxAge === "number") parts.push(`Max-Age=${maxAge}`);
   if (httpOnly) parts.push("HttpOnly");
   if (isProduction) parts.push("Secure");
   return parts.join("; ");
@@ -540,7 +541,7 @@ function csrfToken(res, cookieJar, session, renewedSession = false) {
   if (cookieJar.mm_csrf && (!session || timingSafeHashEqual(hash(cookieJar.mm_csrf), session.csrf_hash))) {
     if (renewedSession && session) {
       setCookies(res, [
-        cookieHeader("mm_session", cookieJar.mm_session, SESSION_TTL_SECONDS, true),
+        cookieHeader("mm_session", cookieJar.mm_session, null, true),
         cookieHeader("mm_csrf", cookieJar.mm_csrf, SESSION_TTL_SECONDS, false),
       ]);
     }
@@ -549,7 +550,7 @@ function csrfToken(res, cookieJar, session, renewedSession = false) {
   const value = randomBytes(32).toString("base64url");
   if (session) db.prepare("UPDATE sessions SET csrf_hash = ? WHERE token_hash = ?").run(hash(value), session.token_hash);
   setCookies(res, [
-    ...(session ? [cookieHeader("mm_session", cookieJar.mm_session, SESSION_TTL_SECONDS, true)] : []),
+    ...(session ? [cookieHeader("mm_session", cookieJar.mm_session, null, true)] : []),
     cookieHeader("mm_csrf", value, SESSION_TTL_SECONDS, false),
   ]);
   return value;
@@ -1128,7 +1129,7 @@ function makeSession(res, userId) {
     new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString(),
   );
   setCookies(res, [
-    cookieHeader("mm_session", rawSession, SESSION_TTL_SECONDS, true),
+    cookieHeader("mm_session", rawSession, null, true),
     cookieHeader("mm_csrf", csrf, SESSION_TTL_SECONDS, false),
   ]);
   return { rawSession, csrf };
@@ -5276,7 +5277,7 @@ const server = createServer(async (req, res) => {
 
 db.prepare("UPDATE email_outbox SET status = 'pending' WHERE status = 'sending'").run();
 db.prepare("DELETE FROM application_verifications WHERE created_at <= ?").run(new Date(Date.now() - 30 * 60 * 1000).toISOString());
-db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(timestamp());
+db.prepare("DELETE FROM sessions").run(); // Require fresh authentication after every server restart.
 try {
   runAutomationTick(); // Resume missed deadlines after a server restart.
   processUpcomingMeetingAlarms();

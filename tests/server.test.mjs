@@ -1662,7 +1662,7 @@ test("EmailJS uses the fixed support sender, Demo Inbox is rejected, and Team Le
   assert.equal(pwChange.status, 200);
 });
 
-test("Removed Demo email mode never fakes sent status even under DEMO_MODE=true; EmailJS activates with official sender email", async () => {
+test("Server restarts invalidate sessions; EmailJS activates with official sender email", async () => {
   const cleanEnv = { ...process.env };
   for (const key of Object.keys(cleanEnv)) {
     if (key.startsWith("SMTP_") || key.startsWith("EMAILJS_") || key === "DEMO_MODE") {
@@ -1785,6 +1785,22 @@ test("Removed Demo email mode never fakes sent status even under DEMO_MODE=true;
     assert.equal(settingsJson.emailConfigured, true);
     assert.equal(settingsJson.mailProvider, "emailjs");
     assert.equal(settingsJson.emailjsConfig.fromEmail, "support.metaminds@gmail.com");
+
+    await stopProc(procRef);
+    procRef = null;
+    const afterRestart = await startIsolatedServer(isolatedDir, { DEMO_MODE: "true" });
+    procRef = afterRestart.proc;
+    const oldSessionCookie = Object.entries(jar)
+      .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+      .join("; ");
+    const restoredSession = await fetch(`${afterRestart.url}/api/auth/me`, {
+      headers: {
+        Origin: "http://localhost:5173",
+        Cookie: oldSessionCookie,
+      },
+    });
+    assert.equal(restoredSession.status, 200);
+    assert.equal((await restoredSession.json()).user, null, "A session from before restart must require a fresh sign-in.");
   } finally {
     await stopProc(procRef);
     rmSync(isolatedDir, { recursive: true, force: true });
