@@ -10,7 +10,7 @@ The desktop and mobile **Employee Login** links use `employeePortalUrl` in [port
 
 The workspace was empty: there was no existing frontend, backend, registration source, database, test suite, deployment configuration, or Git metadata to preserve. The public registration URL could not be inspected because the environment's TLS connection failed. The referenced dashboard screenshot was not included in the attached files, so styling follows the written design brief. No remote implementation or company data was assumed.
 
-PHP 8.3 and Node.js 26 were present, but Composer, MySQL, and a PHP SQLite driver were not. The implementation therefore uses React, TypeScript, Vite, a same-origin Node.js API, and Node 26's built-in SQLite module. This is a runnable foundation for development and workflow validation; it is not a claim that SQLite or this implementation is ready to store production HR records.
+PHP 8.3 and Node.js 26 were present, but Composer, MySQL, and a PHP SQLite driver were not. The implementation therefore uses React, TypeScript, Vite, a same-origin Node.js API, and Node's built-in SQLite module. This is a runnable foundation for development and workflow validation; it is not a claim that SQLite or this implementation is ready to store production HR records.
 
 ## Implemented
 
@@ -51,7 +51,7 @@ Do not use real employee identity documents, bank details, or payroll data in th
 
 ## Setup
 
-Requirements: Node.js 26 or newer and npm. The built-in `node:sqlite` module is currently experimental in Node; the scripts suppress its runtime warning, but that does not change its support status.
+Requirements: Node.js 24 or newer and npm. The built-in `node:sqlite` module is available in Node 24 but remains experimental in that release; the scripts suppress its runtime warning, but that does not change its support status.
 
 ```powershell
 npm ci
@@ -74,6 +74,8 @@ npm start
 ```
 
 Set `APP_URL` to the actual frontend origin. In production, use `NODE_ENV=production`, an HTTPS reverse proxy, and an `https://` `APP_URL`; the API sets `Secure` cookies in production mode.
+
+All roles must enroll an authenticator during first sign-in and verify a current code on every new sign-in. Production startup requires the hosting platform's `PORT` and an explicitly configured `HOST`. See [DEPLOYMENT.md](./DEPLOYMENT.md), [HOSTINGER_GITHUB_SETUP.md](./HOSTINGER_GITHUB_SETUP.md), and [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) before deploying.
 
 ## Environment configuration
 

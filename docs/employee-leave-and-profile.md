@@ -37,6 +37,6 @@ The guarded reset flow is documented in the root README. It runs only against th
 
 ## Validation
 
-Required: Node 26 `npm run check`, `npm run build`, and `npm test`. Browser tests should cover the full-page profile, reason-only leave submission, monthly calendar, responsive layout, CEO review, and unchanged legacy workflows.
+Required: Node 24 `npm run check`, `npm run build`, and `npm test`. Browser tests should cover the full-page profile, reason-only leave submission, monthly calendar, responsive layout, CEO review, and unchanged legacy workflows.
 
 No live employee data, sensitive document uploads, or production environment were modified by the GitHub implementation.

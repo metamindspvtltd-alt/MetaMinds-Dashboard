@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hashPassword } from "../src/domain.mjs";
+import { computeTotpCode } from "../src/authenticator.mjs";
 
 let child;
 let baseUrl;
@@ -56,6 +57,32 @@ async function request(path, { jar, csrf, method = "GET", body, testDate } = {})
   return { status: response.status, payload, response };
 }
 
+async function signIn(jar, identifier, password) {
+  const anonymousSession = await request("/api/auth/me", { jar });
+  assert.equal(anonymousSession.status, 200);
+  const login = await request("/api/auth/login", {
+    jar,
+    csrf: anonymousSession.payload.csrfToken,
+    method: "POST",
+    body: { identifier, password },
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.payload.authenticatorRequired, true);
+
+  const verification = await request("/api/auth/login/authenticator", {
+    jar,
+    csrf: anonymousSession.payload.csrfToken,
+    method: "POST",
+    body: {
+      challengeToken: login.payload.challengeToken,
+      authenticatorEmail: login.payload.expectedEmail,
+      code: computeTotpCode(login.payload.manualKey),
+    },
+  });
+  assert.equal(verification.status, 200);
+  return verification.payload.csrfToken;
+}
+
 async function waitForServer() {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     try {
@@ -100,27 +127,8 @@ before(async () => {
     VALUES (100, 20, 'MM-2026-0001', 'Arjun Sharma', 'employee', 'Senior Developer', '2026-01-01')
   `).run();
 
-  // Sign in directly. Email codes are temporarily disabled for this walkthrough.
-  const adminMe = await request("/api/auth/me", { jar: adminJar });
-  assert.equal(adminMe.status, 200);
-  adminCsrf = adminMe.payload.csrfToken;
-  const ceoAuth = await request("/api/auth/login", {
-    jar: adminJar, csrf: adminCsrf, method: "POST",
-    body: { identifier: "ceo@metaminds.local", password: "Admin@SecurePassword123!" },
-  });
-  assert.equal(ceoAuth.status, 200);
-  adminCsrf = ceoAuth.payload.csrfToken;
-
-  // Initial session & CSRF for Employee
-  const empMe = await request("/api/auth/me", { jar: employeeJar });
-  assert.equal(empMe.status, 200);
-  employeeCsrf = empMe.payload.csrfToken;
-  const empAuth = await request("/api/auth/login", {
-    jar: employeeJar, csrf: employeeCsrf, method: "POST",
-    body: { identifier: "MM-2026-0001", password: "Employee@SecurePassword123!" },
-  });
-  assert.equal(empAuth.status, 200);
-  employeeCsrf = empAuth.payload.csrfToken;
+  adminCsrf = await signIn(adminJar, "ceo@metaminds.local", "Admin@SecurePassword123!");
+  employeeCsrf = await signIn(employeeJar, "MM-2026-0001", "Employee@SecurePassword123!");
 });
 
 after(() => {

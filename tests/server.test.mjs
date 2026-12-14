@@ -1,7 +1,7 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createTcpServer } from "node:net";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createDecipheriv } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,6 +52,32 @@ async function request(path, { jar, csrf, method = "GET", body, headers: customH
   if (jar) applyCookies(jar, response);
   const payload = await response.json();
   return { status: response.status, payload, response };
+}
+
+function storedTotpSecret(database, directory, email) {
+  const encrypted = database.prepare("SELECT totp_secret_enc FROM users WHERE email = ?").get(email)?.totp_secret_enc;
+  assert.ok(encrypted, `Expected an authenticator secret for ${email}.`);
+  const [iv, tag, ciphertext] = encrypted.split(".").map((value) => Buffer.from(value, "base64url"));
+  const decipher = createDecipheriv("aes-256-gcm", readFileSync(join(directory, ".application-key")), iv);
+  decipher.setAuthTag(tag);
+  return JSON.parse(Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")).secret;
+}
+
+async function loginWithAuthenticator(options, { database = adminDb, directory = dataDir } = {}) {
+  const login = await request("/api/auth/login", options);
+  if (!login.payload.authenticatorRequired) return login;
+  const secret = login.payload.setupRequired
+    ? login.payload.manualKey
+    : storedTotpSecret(database, directory, login.payload.expectedEmail);
+  return request("/api/auth/login/authenticator", {
+    ...options,
+    method: "POST",
+    body: {
+      challengeToken: login.payload.challengeToken,
+      authenticatorEmail: login.payload.expectedEmail,
+      code: computeTotpCode(secret),
+    },
+  });
 }
 
 async function waitForServer() {
@@ -268,10 +294,16 @@ before(async () => {
       PORT: String(port),
       APP_URL: "http://localhost:5173",
       NODE_ENV: "development",
+      EMAILJS_SERVICE_ID: "",
+      EMAILJS_TEMPLATE_ID: "",
+      EMAILJS_PUBLIC_KEY: "",
+      EMAILJS_PRIVATE_KEY: "",
       SMTP_ALLOW_INSECURE_LOCALHOST: "true",
       COMPANY_TIMEZONE: "Asia/Kolkata",
       SMTP_HOST: "127.0.0.1",
       SMTP_PORT: String(smtpPort),
+      SMTP_USER: "",
+      SMTP_PASSWORD: "",
       SMTP_FROM: "portal@example.test",
       TEST_CURRENT_DATE: "2026-11-04",
       TEST_CURRENT_TIME: "08:30",
@@ -333,7 +365,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(health.status, 200);
   adminCsrf = health.payload.csrfToken;
 
-  const login = await request("/api/auth/login", {
+  const login = await loginWithAuthenticator({
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
@@ -345,7 +377,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
 
   const loopbackAliasJar = {};
   const loopbackAliasSession = await request("/api/auth/me", { jar: loopbackAliasJar });
-  const loopbackAliasLogin = await request("/api/auth/login", {
+  const loopbackAliasLogin = await loginWithAuthenticator({
     jar: loopbackAliasJar,
     csrf: loopbackAliasSession.payload.csrfToken,
     method: "POST",
@@ -356,7 +388,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
 
   const localDevPortAliasJar = {};
   const localDevPortAliasSession = await request("/api/auth/me", { jar: localDevPortAliasJar });
-  const localDevPortAliasLogin = await request("/api/auth/login", {
+  const localDevPortAliasLogin = await loginWithAuthenticator({
     jar: localDevPortAliasJar,
     csrf: localDevPortAliasSession.payload.csrfToken,
     method: "POST",
@@ -704,7 +736,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   });
   assert.equal(referenceLogin.status, 401);
 
-  const employeeLogin = await request("/api/auth/login", {
+  const employeeLogin = await loginWithAuthenticator({
     jar: employeeJar,
     csrf: employeeCsrf,
     method: "POST",
@@ -826,7 +858,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
     body: { identifier: "applicant@example.test", password: "Test-only employee password 5678!" },
   });
   assert.equal(oldPassword.status, 401);
-  const newPassword = await request("/api/auth/login", {
+  const newPassword = await loginWithAuthenticator({
     jar: employeeJar,
     csrf: employeeCsrf,
     method: "POST",
@@ -841,7 +873,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   });
   assert.equal(logout.status, 200);
   const refreshedSession = await request("/api/auth/me", { jar: employeeJar });
-  const relogin = await request("/api/auth/login", {
+  const relogin = await loginWithAuthenticator({
     jar: employeeJar,
     csrf: refreshedSession.payload.csrfToken,
     method: "POST",
@@ -929,7 +961,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   });
   assert.equal(leadAssignment.status, 200);
 
-  const teamLeadLogin = await request("/api/auth/login", {
+  const teamLeadLogin = await loginWithAuthenticator({
     jar: teamLeadJar,
     csrf: teamLeadCsrf,
     method: "POST",
@@ -956,7 +988,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   const assignedTasks = await request("/api/tasks", { jar: teamLeadJar });
   assert.ok(assignedTasks.payload.some((task) => task.id === taskCreate.payload.id && task.assigneeName === "Synthetic Employee"));
   const employeeTaskSession = await request("/api/auth/me", { jar: employeeJar });
-  const employeeTaskLogin = await request("/api/auth/login", { jar: employeeJar, csrf: employeeTaskSession.payload.csrfToken, method: "POST", body: { identifier: approved.payload.employeeId, password: "Test-only replacement password 2468!" } });
+  const employeeTaskLogin = await loginWithAuthenticator({ jar: employeeJar, csrf: employeeTaskSession.payload.csrfToken, method: "POST", body: { identifier: approved.payload.employeeId, password: "Test-only replacement password 2468!" } });
   assert.equal(employeeTaskLogin.status, 200);
   employeeCsrf = employeeTaskLogin.payload.csrfToken;
   const employeeTasks = await request("/api/tasks", { jar: employeeJar });
@@ -1015,7 +1047,7 @@ test("automatic checkout reports require owner authorization and preserve record
   // Use a fresh session because previous tests intentionally invalidate old cookies.
   const reportJar = {};
   const reportSession = await request("/api/auth/me", { jar: reportJar });
-  const reportLogin = await request("/api/auth/login", {
+  const reportLogin = await loginWithAuthenticator({
     jar: reportJar,
     csrf: reportSession.payload.csrfToken,
     method: "POST",
@@ -1074,7 +1106,7 @@ test("automatic checkout reports require owner authorization and preserve record
 test("self-service profile is owner-scoped and personal leave follows the one-day exemption policy", async () => {
   const jar = {};
   const initial = await request("/api/auth/me", { jar });
-  const login = await request("/api/auth/login", {
+  const login = await loginWithAuthenticator({
     jar, csrf: initial.payload.csrfToken, method: "POST",
     body: { identifier: "applicant@example.test", password: "Test-only replacement password 2468!" },
   });
@@ -1223,7 +1255,7 @@ test("self-service profile is owner-scoped and personal leave follows the one-da
 test("skills are self-managed and attendance corrections require scoped human review", async () => {
   const employeeJarForFeatures = {};
   const session = await request("/api/auth/me", { jar: employeeJarForFeatures });
-  const login = await request("/api/auth/login", {
+  const login = await loginWithAuthenticator({
     jar: employeeJarForFeatures, csrf: session.payload.csrfToken, method: "POST",
     body: { identifier: "applicant@example.test", password: "Test-only replacement password 2468!" },
   });
@@ -1327,7 +1359,7 @@ test("CEO and HR dashboard reports late arrivals after 15m grace (10:15 AM) and 
 
   const hrJar = {};
   const hrMe = await request("/api/auth/me", { jar: hrJar });
-  const hrLogin = await request("/api/auth/login", {
+  const hrLogin = await loginWithAuthenticator({
     jar: hrJar,
     csrf: hrMe.payload.csrfToken,
     method: "POST",
@@ -1622,14 +1654,24 @@ test("EmailJS uses the fixed support sender, Demo Inbox is rejected, and Team Le
   adminDb.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("Lead-Test-Pass-9876!"), leadUserRow.id);
   const localLeadJar = {};
   const leadMe = await request("/api/auth/me", { jar: localLeadJar });
-  const localLeadLogin = await request("/api/auth/login", {
+  const localLeadLogin = await loginWithAuthenticator({
     jar: localLeadJar,
     csrf: leadMe.payload.csrfToken,
     method: "POST",
     body: { identifier: leadUserRow.email, password: "Lead-Test-Pass-9876!" },
   });
   assert.equal(localLeadLogin.status, 200);
-  const localLeadCsrf = localLeadLogin.payload.csrfToken;
+  let localLeadCsrf = localLeadLogin.payload.csrfToken;
+
+  const previousLeadSessionJar = {};
+  const previousLeadMe = await request("/api/auth/me", { jar: previousLeadSessionJar });
+  const previousLeadLogin = await loginWithAuthenticator({
+    jar: previousLeadSessionJar,
+    csrf: previousLeadMe.payload.csrfToken,
+    method: "POST",
+    body: { identifier: leadUserRow.email, password: "Lead-Test-Pass-9876!" },
+  });
+  assert.equal(previousLeadLogin.status, 200);
 
   assert.equal((await request("/api/settings", { jar: localLeadJar })).status, 403);
   const leadSettings = await request("/api/account/settings", { jar: localLeadJar });
@@ -1660,6 +1702,9 @@ test("EmailJS uses the fixed support sender, Demo Inbox is rejected, and Team Le
     body: { currentPassword: "Lead-Test-Pass-9876!", newPassword: "Lead-New-Pass-9876!" },
   });
   assert.equal(pwChange.status, 200);
+  localLeadCsrf = pwChange.payload.csrfToken;
+  assert.equal((await request("/api/auth/me", { jar: localLeadJar })).payload.user.email, leadUserRow.email);
+  assert.equal((await request("/api/auth/me", { jar: previousLeadSessionJar })).payload.user, null);
 });
 
 test("Server restarts invalidate sessions; EmailJS activates with official sender email", async () => {
@@ -1669,6 +1714,10 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
       delete cleanEnv[key];
     }
   }
+  cleanEnv.EMAILJS_SERVICE_ID = "";
+  cleanEnv.EMAILJS_TEMPLATE_ID = "";
+  cleanEnv.EMAILJS_PUBLIC_KEY = "";
+  cleanEnv.EMAILJS_PRIVATE_KEY = "";
 
   const startIsolatedServer = async (dir, extraEnv = {}) => {
     const port = await freePort();
@@ -1686,6 +1735,7 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
       },
       stdio: ["ignore", "ignore", "inherit"],
     });
+
     for (let attempt = 0; attempt < 60; attempt += 1) {
       try {
         const res = await fetch(`${url}/api/health`);
@@ -1749,8 +1799,25 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
       body: JSON.stringify({ identifier: "ceo@demo.local", password: "CeoDemo@1234" }),
     });
     assert.equal(loginRes.status, 200);
-    applyCookies(jar, loginRes);
-    const loginJson = await loginRes.json();
+    const challenge = await loginRes.json();
+    assert.equal(challenge.authenticatorRequired, true);
+    const authenticatorRes = await fetch(`${restarted.url}/api/auth/login/authenticator`, {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost:5173",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": meJson.csrfToken,
+        Cookie: Object.entries(jar).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("; "),
+      },
+      body: JSON.stringify({
+        challengeToken: challenge.challengeToken,
+        authenticatorEmail: challenge.expectedEmail,
+        code: computeTotpCode(challenge.manualKey),
+      }),
+    });
+    assert.equal(authenticatorRes.status, 200);
+    applyCookies(jar, authenticatorRes);
+    const loginJson = await authenticatorRes.json();
 
     const saveEmailJsRes = await fetch(`${restarted.url}/api/settings/email/emailjs`, {
       method: "POST",
@@ -1807,7 +1874,36 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
   }
 });
 
-test("Task/event fellow-member notifications, strict legal-vs-emergency check, optional salary, approved Authenticator instructions, and daily office-hours TOTP work end to end", async () => {
+test("production startup requires an explicit platform port and bind host", () => {
+  for (const [missingSetting, message] of [
+    ["PORT", /Production PORT must be provided/],
+    ["HOST", /Production HOST must be explicitly configured/],
+  ]) {
+    const isolatedDir = mkdtempSync(join(tmpdir(), `meta-minds-startup-${missingSetting.toLowerCase()}-`));
+    const env = {
+      ...process.env,
+      APP_URL: "https://metamindspvtltd.in",
+      DATA_DIR: isolatedDir,
+      NODE_ENV: "production",
+      HOST: missingSetting === "HOST" ? "" : "127.0.0.1",
+      PORT: missingSetting === "PORT" ? "" : "5000",
+    };
+    const result = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
+      cwd: process.cwd(),
+      env,
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    try {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, message);
+    } finally {
+      rmSync(isolatedDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("Task/event notifications, strict application validation, approved Authenticator instructions, and per-login MFA work end to end", async () => {
   const isoDir = mkdtempSync(join(tmpdir(), "meta-minds-mfa-events-"));
   const isoPort = await freePort();
   const isoUrl = `http://127.0.0.1:${isoPort}`;
@@ -1820,10 +1916,16 @@ test("Task/event fellow-member notifications, strict legal-vs-emergency check, o
       PORT: String(isoPort),
       APP_URL: "http://localhost:5173",
       NODE_ENV: "development",
+      EMAILJS_SERVICE_ID: "",
+      EMAILJS_TEMPLATE_ID: "",
+      EMAILJS_PUBLIC_KEY: "",
+      EMAILJS_PRIVATE_KEY: "",
       SMTP_ALLOW_INSECURE_LOCALHOST: "true",
       COMPANY_TIMEZONE: "Asia/Kolkata",
       SMTP_HOST: "127.0.0.1",
       SMTP_PORT: String(smtpPort),
+      SMTP_USER: "",
+      SMTP_PASSWORD: "",
       SMTP_FROM: "portal@example.test",
       TEST_CURRENT_DATE: "2026-11-04",
       TEST_CURRENT_TIME: "08:30",
@@ -1873,7 +1975,17 @@ test("Task/event fellow-member notifications, strict legal-vs-emergency check, o
       body: { identifier: "ceo@iso.test", password: "IsoCeoPass!9876" },
     });
     assert.equal(ceoLogin.status, 200);
-    const ceoCsrf = ceoLogin.payload.csrfToken;
+    assert.equal(ceoLogin.payload.authenticatorRequired, true, "CEO accounts must also complete MFA.");
+    const ceoVerifiedLogin = await request("/api/auth/login/authenticator", {
+      jar: ceoJar, csrf: ceoMe.payload.csrfToken, url: isoUrl, method: "POST",
+      body: {
+        challengeToken: ceoLogin.payload.challengeToken,
+        authenticatorEmail: ceoLogin.payload.expectedEmail,
+        code: computeTotpCode(ceoLogin.payload.manualKey),
+      },
+    });
+    assert.equal(ceoVerifiedLogin.status, 200);
+    const ceoCsrf = ceoVerifiedLogin.payload.csrfToken;
     const adminCtx = { jar: ceoJar, csrf: ceoCsrf, url: isoUrl };
 
     // 1. Strict rule: Legal name and phone cannot match Emergency contact details; discussedSalary is optional
@@ -1940,7 +2052,7 @@ test("Task/event fellow-member notifications, strict legal-vs-emergency check, o
     assert.ok(approvedMailObj.html.includes("MetaMinds Pvt. Ltd. Logo"));
     assert.ok(approvedMailObj.html.includes("deepak.mfa@example.test"));
 
-    // 2. Office-hours daily Authenticator flow (10:00–18:00)
+    // 2. Every role and every new login session requires Authenticator verification.
     const mfaJar = {};
     const mfaMe = await request("/api/auth/me", { jar: mfaJar, url: isoUrl });
     const mfaStep1 = await request("/api/auth/login", {
@@ -1979,7 +2091,7 @@ test("Task/event fellow-member notifications, strict legal-vs-emergency check, o
     assert.equal(verifiedLogin.status, 200, JSON.stringify(verifiedLogin.payload));
     assert.equal(verifiedLogin.payload.user.email, "deepak.mfa@example.test");
 
-    // Same day later during office hours -> no Authenticator challenge needed!
+    // Same-day re-login still requires Authenticator verification.
     const sameDayJar = {};
     const sameDayMe = await request("/api/auth/me", { jar: sameDayJar, url: isoUrl });
     const sameDayRelogin = await request("/api/auth/login", {
@@ -1988,20 +2100,41 @@ test("Task/event fellow-member notifications, strict legal-vs-emergency check, o
       body: { identifier: "deepak.mfa@example.test", password: "Synthetic strong password 4321!" },
     });
     assert.equal(sameDayRelogin.status, 200);
-    assert.equal(sameDayRelogin.payload.authenticatorRequired, undefined);
+    assert.equal(sameDayRelogin.payload.authenticatorRequired, true);
+    assert.equal((await request("/api/auth/me", { jar: sameDayJar, url: isoUrl })).payload.user, null);
+    const sameDayVerified = await request("/api/auth/login/authenticator", {
+      jar: sameDayJar, csrf: sameDayMe.payload.csrfToken, url: isoUrl, method: "POST",
+      headers: { "x-test-date": "2026-11-04", "x-test-time": "16:30" },
+      body: {
+        challengeToken: sameDayRelogin.payload.challengeToken,
+        authenticatorEmail: "deepak.mfa@example.test",
+        code: computeTotpCode(storedTotpSecret(isoDb, isoDir, "deepak.mfa@example.test")),
+      },
+    });
+    assert.equal(sameDayVerified.status, 200);
 
-    // Next day during office hours -> Authenticator prompts again (setupRequired: false, secret hidden)
+    // An out-of-office-hours login also requires the registered authenticator.
     const nextDayJar = {};
     const nextDayMe = await request("/api/auth/me", { jar: nextDayJar, url: isoUrl });
     const nextDayStep1 = await request("/api/auth/login", {
       jar: nextDayJar, csrf: nextDayMe.payload.csrfToken, url: isoUrl, method: "POST",
-      headers: { "x-test-date": "2026-11-05", "x-test-time": "10:15" },
+      headers: { "x-test-date": "2026-11-05", "x-test-time": "07:15" },
       body: { identifier: "deepak.mfa@example.test", password: "Synthetic strong password 4321!" },
     });
     assert.equal(nextDayStep1.status, 200);
     assert.equal(nextDayStep1.payload.authenticatorRequired, true);
     assert.equal(nextDayStep1.payload.setupRequired, false);
     assert.equal(nextDayStep1.payload.manualKey, undefined);
+    const nextDayVerified = await request("/api/auth/login/authenticator", {
+      jar: nextDayJar, csrf: nextDayMe.payload.csrfToken, url: isoUrl, method: "POST",
+      headers: { "x-test-date": "2026-11-05", "x-test-time": "07:15" },
+      body: {
+        challengeToken: nextDayStep1.payload.challengeToken,
+        authenticatorEmail: "deepak.mfa@example.test",
+        code: computeTotpCode(storedTotpSecret(isoDb, isoDir, "deepak.mfa@example.test")),
+      },
+    });
+    assert.equal(nextDayVerified.status, 200);
 
     // 3. Notifications for Admin Future Events & Team Lead tasks/events to fellow team members
     const deepakEmpRow = isoDb.prepare("SELECT id, user_id FROM employees WHERE employee_id = ?").get(approvedEmp.payload.employeeId);
@@ -2017,10 +2150,10 @@ test("Task/event fellow-member notifications, strict legal-vs-emergency check, o
 
     const lJar = {};
     const lMe = await request("/api/auth/me", { jar: lJar, url: isoUrl });
-    const lLogin = await request("/api/auth/login", {
+    const lLogin = await loginWithAuthenticator({
       jar: lJar, csrf: lMe.payload.csrfToken, url: isoUrl, method: "POST",
       body: { identifier: "lead@iso.test", password: "IsoLeadPass!9876" },
-    });
+    }, { database: isoDb, directory: isoDir });
     assert.equal(lLogin.status, 200);
     const lCsrf = lLogin.payload.csrfToken;
 

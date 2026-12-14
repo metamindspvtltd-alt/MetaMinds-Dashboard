@@ -1,4 +1,4 @@
-import "./load-env.mjs";
+import { appUrl, host, isProduction, port } from "./runtime-config.mjs";
 import { createServer } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
@@ -40,13 +40,8 @@ import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_
 import { employeeSelfService } from "./hr-self-service.mjs";
 import { generateTotpSecret, buildTotpUri, verifyTotpCode, renderQrCodeSvg } from "./authenticator.mjs";
 
-const port = Number(process.env.PORT || 3001);
-const host = process.env.HOST || "0.0.0.0";
-const appUrl = new URL(process.env.APP_URL || "http://localhost:5173");
 const employeePortalUrl = new URL("/employee/", appUrl).href;
-const isProduction = process.env.NODE_ENV === "production";
 const isDemoMode = process.env.DEMO_MODE === "true" && !isProduction;
-if (isProduction && appUrl.protocol !== "https:") throw new Error("Production APP_URL must use HTTPS.");
 if (isDemoMode && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(host.toLowerCase())) {
   throw new Error("DEMO_MODE can only run on a loopback host.");
 }
@@ -2864,15 +2859,7 @@ async function route(req, res, context, body, url) {
       fail(401, "Email/employee ID or password is incorrect.");
     }
 
-    const companySettings = settingsObject();
-    const zone = companySettings.timezone || "Asia/Kolkata";
-    const today = currentDateInZone(zone, undefined, context);
-    const nowTime = currentTimeInZone(zone, undefined, context);
-    const scheduledStart = companySettings.scheduled_start || "10:00";
-    const scheduledEnd = companySettings.scheduled_end || "18:00";
-    const inOfficeHours = nowTime >= scheduledStart && nowTime <= scheduledEnd;
-
-    if (user.role === "employee" && inOfficeHours && user.totp_verified_date !== today) {
+    {
       let secret = "";
       if (user.totp_secret_enc) {
         try {
@@ -2881,10 +2868,12 @@ async function route(req, res, context, body, url) {
           secret = "";
         }
       }
+      let setupRequired = !user.totp_confirmed;
       if (!secret) {
         secret = generateTotpSecret();
         db.prepare("UPDATE users SET totp_secret_enc = ?, totp_confirmed = 0 WHERE id = ?")
           .run(encryptPayload({ secret }), user.id);
+        setupRequired = true;
       }
 
       const rawChallenge = randomBytes(32).toString("base64url");
@@ -2893,7 +2882,6 @@ async function route(req, res, context, body, url) {
       db.prepare("INSERT INTO login_authenticator_challenges(user_id, token_hash, expires_at) VALUES (?, ?, ?)")
         .run(user.id, hash(rawChallenge), challengeExpiry);
 
-      const setupRequired = !user.totp_confirmed;
       const otpauthUri = buildTotpUri({ secret, accountEmail: user.email, issuer: "MetaMinds Pvt. Ltd." });
       return {
         status: 200,
@@ -2902,7 +2890,6 @@ async function route(req, res, context, body, url) {
           challengeToken: rawChallenge,
           setupRequired,
           expectedEmail: user.email,
-          officeHours: `${scheduledStart} – ${scheduledEnd}`,
           ...(setupRequired
             ? {
                 manualKey: secret,
@@ -2956,15 +2943,13 @@ async function route(req, res, context, body, url) {
       fail(401, `Invalid 6-digit Authenticator code. Verify your Authenticator app is linked to ${expectedEmail} and your device clock is automatic.`);
     }
 
-    const companySettings = settingsObject();
-    const today = currentDateInZone(companySettings.timezone || "Asia/Kolkata", undefined, context);
     withTransaction(() => {
       db.prepare("UPDATE login_authenticator_challenges SET used_at = ? WHERE id = ?").run(timestamp(), challenge.id);
-      db.prepare("UPDATE users SET totp_confirmed = 1, totp_verified_date = ? WHERE id = ?").run(today, challenge.uid);
+      db.prepare("UPDATE users SET totp_confirmed = 1, totp_verified_date = NULL WHERE id = ?").run(challenge.uid);
     });
     if (context.jar.mm_session) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(context.jar.mm_session));
     const session = makeSession(res, challenge.uid);
-    audit(challenge.uid, "auth.authenticator_verified", "user", challenge.uid, { verifiedDate: today });
+    audit(challenge.uid, "auth.authenticator_verified", "user", challenge.uid);
     audit(challenge.uid, "auth.login", "user", challenge.uid);
     return { status: 200, body: { user: safeUser(sessions.get(hash(session.rawSession), timestamp())), csrfToken: session.csrf } };
   }
@@ -4568,9 +4553,11 @@ async function route(req, res, context, body, url) {
     if (currentPassword === newPassword) fail(400, "Choose a new password that differs from your current password.");
     withTransaction(() => {
       db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), user.user_id);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.user_id);
       audit(user.user_id, "auth.password_changed", "user", user.user_id);
     });
-    return { status: 200, body: { ok: true, message: "Password updated successfully." } };
+    const session = makeSession(res, user.user_id);
+    return { status: 200, body: { ok: true, message: "Password updated successfully.", csrfToken: session.csrf } };
   }
   if (method === "GET" && path === "/api/settings") {
     const user = requireUser(context);
