@@ -63,10 +63,9 @@ function toPdfPreviewUrl(dataUrl: string): { previewUrl: string; isBlob: boolean
 
 export interface ApplicationsPageProps {
   notify: NotifyFn;
-  onOpenSettings?: () => void;
 }
 
-export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPageProps) {
+export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [rows, setRows] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("pending");
@@ -251,6 +250,8 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
     const targetEmail = inviteEmail.trim();
     try {
       const result = await api<{
+        email: string;
+        fullName: string;
         invitationUrl: string;
         emailQueued: boolean;
         emailError?: string;
@@ -275,16 +276,16 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
         invitationUrl: result.invitationUrl,
         emailQueued: sent,
         emailError: errMsg,
-        recipientEmail: targetEmail,
-        recipientName: targetName,
+        recipientEmail: result.email,
+        recipientName: result.fullName,
         mailProvider: result.mailProvider,
       });
       setInviteName("");
       setInviteEmail("");
       notify(
         sent
-          ? `Candidate invitation created and emailed to ${targetEmail}.`
-          : errMsg || "Invitation link generated. Configure EmailJS in Settings, or copy the link.",
+          ? `Candidate invitation created and emailed to ${result.email}.`
+          : errMsg || `Invitation link created but not emailed to ${result.email}. Use the link below to send it.`,
         sent ? "success" : "error",
       );
       await loadInvitations();
@@ -351,7 +352,7 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
       notify(
         sent
           ? `Invitation link refreshed and emailed to ${existingRow?.email || "the candidate"}.`
-          : errMsg || "Invitation refreshed. Configure EmailJS in Settings or copy the link.",
+          : errMsg || `Invitation link refreshed but not emailed to ${existingRow?.email || "the candidate"}. Use the link below to send it.`,
         sent ? "success" : "error",
       );
       await loadInvitations();
@@ -457,7 +458,7 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
                   {createdInvite.emailQueued
                     ? `Official onboarding invitation sent to ${createdInvite.recipientEmail || "the candidate"}.`
                     : createdInvite.emailError?.includes("EmailJS setup incomplete")
-                      ? "No automated mail sender connected yet — configure EmailJS in Settings to auto-send."
+                      ? "Automatic email delivery isn't configured on the server. Use the link below to send it to the candidate."
                       : createdInvite.emailError || "Automated email could not be delivered; share the private link directly below."}
                 </strong>
                 <input aria-label="Candidate invitation link" readOnly value={createdInvite.invitationUrl} />
@@ -472,11 +473,6 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
                     >
                       <Mail size={15} /> Send via Mail App
                     </a>
-                  )}
-                  {!createdInvite.emailQueued && onOpenSettings && (
-                    <Button type="button" onClick={onOpenSettings}>
-                      Configure EmailJS <ArrowUpRight size={15} />
-                    </Button>
                   )}
                 </div>
               </div>

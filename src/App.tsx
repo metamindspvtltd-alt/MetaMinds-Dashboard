@@ -520,7 +520,7 @@ export function App() {
         {/* {section === "intelligence" && <PeopleIntelligencePage user={user} notify={notify} />} */}
         {section === "team_work" && <TeamTasksPage user={user} notify={notify} />}
         {section === "applications" && user.role === "ceo" && (
-          <ApplicationsPage notify={notify} onOpenSettings={() => setSection("settings")} />
+          <ApplicationsPage notify={notify} />
         )}
         {section === "employees" && <DirectoryPage user={user} notify={notify} />}
         {section === "profile" && <EmployeeProfilePage user={user} notify={notify} onPhotoChange={updatePhotoUrl} />}

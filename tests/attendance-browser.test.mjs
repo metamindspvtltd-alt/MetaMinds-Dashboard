@@ -975,7 +975,7 @@ test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance,
   await lookupBar.waitFor({ state: "hidden" });
 });
 
-test("Scenario 17 — Modern Topbar, live Bell Notifications & Mark All Read, KPI card hovers, Company Work & EmailJS Settings", async () => {
+test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, Company Work & Settings without mail controls", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator(".sidebar-logout").click();
   await page.click("#login-identifier");
@@ -1011,12 +1011,13 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications & Mark All Read, KP
   assert.equal(await page.locator(".tw-priority-pills .tw-priority-pill.is-high").getAttribute("aria-checked"), "true");
   await capture("19_company_work_redesigned.png");
 
-  // Verify Settings exposes the fixed EmailJS sender without enabling SMTP controls.
+  // Email delivery remains server-configured and is not manageable in the portal.
   await page.locator(".sidebar-footer button:has-text('Settings'), .sidebar-footer .sidebar-action:has-text('Settings')").click();
-  await page.locator(".mail-config-surface").waitFor({ state: "visible" });
-  assert.equal(await page.locator(".mail-provider-tab").count(), 0);
-  assert.equal(await page.locator(".mail-config-surface input[readonly]").inputValue(), "support.metaminds@gmail.com");
-  await capture("20_settings_emailjs_setup.png");
+  await page.locator(".settings-studio-shell").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".mail-config-surface, .settings-test-bar").count(), 0);
+  assert.equal(await page.getByText("Mail Delivery", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("EmailJS Cloud Delivery Setup").count(), 0);
+  await capture("20_settings_without_mail_controls.png");
 });
 
 test("Scenario 18 — Classic Login with moving background icons and Team Lead weighted side-by-side layout with real data", async () => {
@@ -1180,10 +1181,9 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   const railBox = await page.locator(".settings-rail").boundingBox();
   assert.ok(railBox && railBox.y >= 70 && railBox.y <= 115, `Expected sticky settings rail near y=88 after scroll, got y=${railBox?.y}`);
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.getByText("EmailJS Cloud Delivery Setup").waitFor({ state: "visible" });
-  assert.equal(await page.locator(".mail-provider-tab").count(), 0, "Expected the mail provider switcher to remain hidden.");
-  assert.equal(await page.locator('input[readonly][value="support.metaminds@gmail.com"]').count(), 1);
-  assert.equal(await page.getByText("Official Company SMTP Server").count(), 0);
+  assert.equal(await page.locator(".settings-rail-btn").filter({ hasText: "Mail Delivery" }).count(), 0);
+  assert.equal(await page.locator(".mail-config-surface, .settings-test-bar").count(), 0);
+  assert.equal(await page.getByText("EmailJS Cloud Delivery Setup").count(), 0);
   await capture("27_ceo_settings_studio.png");
 
   // 6. Switch to Team Lead and verify redesigned Team Lead Settings Studio + zero-overflow FE add form
