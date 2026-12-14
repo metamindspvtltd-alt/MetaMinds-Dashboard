@@ -48,25 +48,17 @@ Do not use real employee identity documents, bank details, or payroll data in th
 Requirements: Node.js 26 or newer and npm. The built-in `node:sqlite` module is currently experimental in Node; the scripts suppress its runtime warning, but that does not change its support status.
 
 ```powershell
-npm install
+npm ci
 npm run dev
 ```
 
-`npm run dev` starts the isolated local demo, prepares its three demo accounts, and opens the frontend at `http://localhost:5174`. It does not use the normal local database. Stop it with **Ctrl+C**.
+Run `npm ci` after checking out or switching branches so Vite dependencies such as `@fontsource/poppins` are installed exactly from the lockfile. If Vite reports that it cannot resolve `@fontsource/poppins/400.css`, rerun `npm ci` from the repository root.
 
-## Local demo accounts
+`npm run dev` opens the local portal at `http://localhost:5174` and uses the isolated `.meta-minds-demo` database without automatically creating demo employee records. Stop it with **Ctrl+C**.
 
-The local demo accounts live in the separate `.meta-minds-demo` database and are refreshed automatically whenever `npm run dev` starts:
+## Isolated local demo
 
-| Portal | Email / ID | Password |
-| --- | --- | --- |
-| CEO | `ceo@demo.local` | `CeoDemo@1234` |
-| Team Lead | `lead@demo.local` | `LeadDemo@1234` |
-| Team Lead 2 | `lead2@demo.local` | `LeadTwoDemo@1234` |
-
-Sign in separately with each account to see the role-specific portal. If SMTP is not configured, invitation registration uses a local demo verification code displayed in the page after you select **Send verification code**; no email is sent. This bypass is enabled only by the loopback-only demo launcher. These simple credentials work only in the isolated local demo database; they are never seeded into the normal or production database. Do not deploy this local demo database. `npm run demo` remains an alias for the same launcher.
-
-To invite a candidate in the demo, sign in with the CEO account, open **Applications**, select **Invite candidate**, enter the interviewed candidate's name and email, and create the invitation. If SMTP is configured, the portal queues an email; otherwise copy the displayed one-time link and send it yourself. The candidate uses that link to register. You can revoke an unused link from the invitations list.
+`npm run dev` uses the separate `.meta-minds-demo` database and does not automatically create demo accounts or employee records. `npm run demo:setup` is an explicit, optional command for populating that isolated database with synthetic demo data. Do not run it if you want to start fresh, and never deploy the demo database. `npm run demo` remains an alias for the local demo launcher.
 
 To run the API and production frontend after building:
 
@@ -84,11 +76,11 @@ See [.env.example](./.env.example). Important variables:
 - `DATA_DIR`: path to the private SQLite database and application encryption key. By default this is `.meta-minds-portal` under the current OS user's home directory. Keep it outside any public static-file root, restrict OS access, and back up the database and `.application-key` together.
 - `APP_URL`, `PORT`, `NODE_ENV`: public origin, API port, and production cookie/security mode.
 - `COMPANY_TIMEZONE`, `SCHEDULED_START`, `SCHEDULED_END`, `EXPECTED_WORKING_HOURS`, `ABSENCE_WARNING_HOURS`: initial attendance policy. Defaults are Asia/Kolkata, 10:00–18:00, eight expected hours, and a three-hour manager-review threshold. The scheduler sends an in-app reminder each hour from shift start until check-in or approved leave; the weekly off is Sunday.
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `CEO_NOTIFICATION_EMAIL`: SMTP and CEO alert configuration. SMTP credentials belong only in the server environment. Email OTPs and application confirmations require a valid host, sender, port, and either both SMTP credentials or neither; a queued message is not shown as delivered until SMTP confirms it.
+- `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY`: EmailJS credentials required for all automated company email. Keep private credentials in the server environment or encrypted CEO settings; never commit them.
+- All company mail uses the fixed sender and reply-to address `support.metaminds@gmail.com`. System alerts are sent to that mailbox; invitation and verification messages still go to their intended candidate or employee recipient. The sender cannot be changed in Settings.
+- SMTP settings UI and provider switching are disabled. The legacy SMTP transport remains only for local test runs/future reactivation; production email delivery requires EmailJS.
 
-For Gmail, use `smtp.gmail.com`, port `465`, `SMTP_SECURE=true`, and your Gmail address for both `SMTP_USER` and `SMTP_FROM`. Create a Google App Password with 2-Step Verification enabled and set it as `SMTP_PASSWORD`; do not use your normal Google password or commit the `.env` file. Spaces in the grouped App Password are ignored. After configuring it, run `npm run check:smtp` to verify the connection and authentication without sending a message, then restart `npm run dev`. The server's health endpoint and email-verification screen report missing SMTP settings without exposing credentials.
-
-Application email OTPs are six characters, contain letters and digits, expire after 10 minutes, and are limited to five verification attempts. SMTP is required for application email verification and password reset, but not for sign-in. The application password is activated only after CEO approval. The “Email JS” request is implemented as server-rendered JavaScript Nodemailer templates over SMTP, rather than a browser-side EmailJS integration, so SMTP credentials are not exposed to applicants.
+Application email OTPs are six characters, contain letters and digits, expire after 10 minutes, and are limited to five verification attempts. A private EmailJS key is required so invitations, OTPs, approvals, and password resets can be sent automatically in the background. The application password is activated only after CEO approval.
 
 ## Full local data reset
 

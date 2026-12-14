@@ -110,7 +110,7 @@ test("CEO approval assigns an ID and activates a verified application without SM
       body: { email: "email-only@example.test" },
     });
     assert.equal(emailSend.status, 503);
-    assert.match(emailSend.payload.error, /SMTP setup incomplete/);
+    assert.match(emailSend.payload.error, /EmailJS setup incomplete/);
     const removedPhoneSend = await request("/api/applications/verification/phone/send", {
       method: "POST",
       csrf: login.payload.csrfToken,
