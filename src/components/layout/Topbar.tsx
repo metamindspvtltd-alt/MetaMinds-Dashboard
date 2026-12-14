@@ -1,22 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowUpRight,
   Bell,
-  BriefcaseBusiness,
-  Building2,
-  ChevronDown,
+  CalendarCheck2,
+  CalendarPlus,
   LogOut,
-  MailCheck,
   MailWarning,
   Menu,
-  Search,
+  Plus,
   Settings,
-  ShieldCheck,
   UserRound,
-  Users,
 } from "lucide-react";
-import type { Section, User } from "../../types";
-import { api, shortEmployeeId } from "../../services/api";
+import type { Dashboard, Section, User } from "../../types";
+import { api } from "../../services/api";
 import { UserAvatar } from "../ui/UserAvatar";
 
 export interface TopbarProps {
@@ -32,13 +27,9 @@ export interface TopbarProps {
   onLogout: () => void;
 }
 
-type DirectoryQuickPerson = {
-  id: number;
-  name: string;
-  employeeId: string;
-  position: string | null;
-  department: string | null;
-};
+type ActiveStackPerson = NonNullable<Dashboard["activePeople"]>[number];
+
+type ShiftStatusKind = "working" | "on_break" | "completed" | "off_day" | "idle";
 
 function portalMeta(role: User["role"]) {
   if (role === "ceo") return { label: "Executive Portal", tone: "tone-ceo", title: "Chief Executive Officer" };
@@ -63,260 +54,230 @@ export function Topbar({
   onAccount,
   onLogout,
 }: TopbarProps) {
-  const [query, setQuery] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [peopleList, setPeopleList] = useState<DirectoryQuickPerson[]>([]);
-  const searchRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [peopleList, setPeopleList] = useState<ActiveStackPerson[]>([]);
+  const [pendingLeaves, setPendingLeaves] = useState(0);
+  const [employeeShift, setEmployeeShift] = useState<{ kind: ShiftStatusKind; label: string }>({
+    kind: "idle",
+    label: "Not Checked In",
+  });
   const profileRef = useRef<HTMLDivElement>(null);
 
   const portal = portalMeta(user.role);
   const displayName = formattedDisplayName(user);
-  const positionTitle = user.position || portal.title;
   const branchLabel = user.branch || "Head Office";
-  const shortId = shortEmployeeId(user.employeeId);
 
-  useEffect(() => {
-    let active = true;
-    api<DirectoryQuickPerson[]>("/api/employees")
-      .then((rows) => {
-        if (active && Array.isArray(rows)) setPeopleList(rows);
+  const loadTopbarContext = useCallback(() => {
+    api<Dashboard>("/api/dashboard")
+      .then((dash) => {
+        if (user.role !== "employee") {
+          const activeOnly = (dash.activePeople ?? []).filter((person) => {
+            if (person.status !== "active" || person.todayCheckOut) return false;
+            if (user.role === "team_lead") {
+              if (person.email && user.email && person.email.toLowerCase() === user.email.toLowerCase()) return false;
+              if (person.employeeId && user.employeeId && person.employeeId === user.employeeId) return false;
+            }
+            return true;
+          });
+          setPeopleList(activeOnly);
+        }
+
+        if (user.role === "team_lead") {
+          setPendingLeaves(dash.pendingLeaves ?? 0);
+          return;
+        }
+
+        if (user.role === "employee") {
+          const att = dash.attendance && !Array.isArray(dash.attendance) ? dash.attendance : null;
+          if (att?.checkOut) {
+            setEmployeeShift({ kind: "completed", label: "Shift Completed" });
+          } else if (att?.status === "on_break") {
+            setEmployeeShift({ kind: "on_break", label: "On Break" });
+          } else if (att?.checkIn) {
+            setEmployeeShift({ kind: "working", label: "Checked In" });
+          } else if (dash.attendanceDayPolicy && !dash.attendanceDayPolicy.isWorkingDay) {
+            setEmployeeShift({
+              kind: "off_day",
+              label: dash.attendanceDayPolicy.reason === "company_holiday" ? "Holiday" : "Weekly Off",
+            });
+          } else {
+            setEmployeeShift({ kind: "idle", label: "Ready to Check In" });
+          }
+        }
       })
       .catch(() => {});
+  }, [user.role, user.email, user.employeeId]);
+
+  useEffect(() => {
+    loadTopbarContext();
+    const handleSync = () => loadTopbarContext();
+    window.addEventListener("metaminds:dashboard-updated", handleSync);
+    window.addEventListener("metaminds:refresh-notifications", handleSync);
     return () => {
-      active = false;
+      window.removeEventListener("metaminds:dashboard-updated", handleSync);
+      window.removeEventListener("metaminds:refresh-notifications", handleSync);
     };
-  }, [user.id, user.role]);
+  }, [user.id, user.role, loadTopbarContext]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (searchRef.current && !searchRef.current.contains(event.target as Node)) {
-        setSearchOpen(false);
-      }
       if (profileRef.current && !profileRef.current.contains(event.target as Node)) {
         setProfileOpen(false);
       }
     }
-    function handleShortcut(event: KeyboardEvent) {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearchOpen(true);
-        searchInputRef.current?.focus();
-      }
-    }
     document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleShortcut);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleShortcut);
     };
   }, []);
 
-  const destinations: Array<{ label: string; hint: string; section: Section; roles: User["role"][] }> = [
-    { label: "Overview", hint: "Dashboard & KPIs", section: "overview", roles: ["ceo", "hr", "team_lead", "employee"] },
-    { label: "Team Work", hint: "Tasks & deliverables", section: "team_work", roles: ["ceo", "hr", "team_lead", "employee"] },
-    {
-      label: user.role === "ceo" || user.role === "hr" ? "People directory" : "My team",
-      hint: user.role === "ceo" ? "Teams & access control" : "Staff & departments",
-      section: "employees",
-      roles: ["ceo", "hr", "team_lead", "employee"],
-    },
-    { label: "My Profile", hint: "Personal info & photo", section: "profile", roles: ["ceo", "hr", "employee", "team_lead"] },
-    { label: "Attendance", hint: "Logs & corrections", section: "attendance", roles: ["ceo", "hr", "team_lead", "employee"] },
-    { label: "Leave & Calendar", hint: "Holidays & time off", section: "leave", roles: ["ceo", "team_lead", "employee"] },
-    { label: "Applications", hint: "Invites & KYC review", section: "applications", roles: ["ceo"] },
-    { label: "Company settings", hint: "Policy, branch & SMTP", section: "settings", roles: ["ceo"] },
-    { label: "Audit log", hint: "Security activity", section: "audit", roles: ["ceo"] },
-  ];
+  const previewPeople = peopleList.slice(0, 3);
+  const overflowPeopleCount = Math.max(0, peopleList.length - 3);
 
-  const normalizedQuery = query.trim().toLowerCase();
-  const pageResults = destinations.filter(
-    (item) =>
-      item.roles.includes(user.role) &&
-      (!normalizedQuery ||
-        item.label.toLowerCase().includes(normalizedQuery) ||
-        item.hint.toLowerCase().includes(normalizedQuery)),
-  );
-  const matchingPeople = normalizedQuery
-    ? peopleList
-        .filter((person) =>
-          `${person.name} ${person.employeeId} ${person.position || ""} ${person.department || ""}`
-            .toLowerCase()
-            .includes(normalizedQuery),
-        )
-        .slice(0, 4)
-    : [];
-
-  function openDestination(section: Section) {
-    onNavigate(section);
-    setSearchOpen(false);
-    setQuery("");
+  function renderActiveAvatarStack(scopeLabel: string) {
+    if (previewPeople.length === 0) return null;
+    const summaryText = `${peopleList.length} ${scopeLabel} active now`;
+    return (
+      <button
+        type="button"
+        className="topbar-avatar-stack"
+        onClick={() => onNavigate("employees")}
+        title={summaryText}
+        aria-label={summaryText}
+      >
+        {previewPeople.map((person, index) => (
+          <span
+            className="topbar-stack-ring"
+            key={person.id}
+            style={{ zIndex: previewPeople.length - index + 1 }}
+            title={`${person.name} · Active now`}
+          >
+            <UserAvatar
+              user={{ name: person.name, photoUrl: person.photoUrl }}
+              className="topbar-stack-avatar"
+            />
+            <span className="topbar-stack-active-dot" aria-hidden="true" />
+          </span>
+        ))}
+        {overflowPeopleCount > 0 && (
+          <span className="topbar-stack-more" style={{ zIndex: 1 }}>
+            {overflowPeopleCount}+
+          </span>
+        )}
+      </button>
+    );
   }
 
   return (
-    <header className="topbar topbar-modern">
+    <header className="topbar topbar-minimal">
       <div className="topbar-left">
         <button className="icon-button menu-toggle" onClick={onMenu} aria-label="Open navigation">
           <Menu size={19} />
         </button>
-        <div className="topbar-title-stack">
-          <span className="topbar-title">{title}</span>
-          <div className="topbar-context-pills" aria-label="Portal context">
-            <span className={`topbar-portal-pill ${portal.tone}`}>
-              <ShieldCheck size={12} />
-              {portal.label}
-            </span>
-            <span className="topbar-ctx-chip" title="Company branch">
-              <Building2 size={12} />
-              {branchLabel}
-            </span>
-            {user.department && (
-              <span className="topbar-ctx-chip" title="Department">
-                <BriefcaseBusiness size={12} />
-                {user.department}
-              </span>
-            )}
-            {shortId && (
-              <span className="topbar-ctx-chip is-id" title={`Employee ID: ${user.employeeId}`}>
-                {shortId}
-              </span>
-            )}
-          </div>
-        </div>
+        <span className="topbar-title">{title}</span>
       </div>
 
       <div className="topbar-actions">
-        <div ref={searchRef} className={`topbar-search-wrap ${searchOpen ? "search-active" : ""}`}>
-          <button
-            className="icon-button mobile-search-toggle"
-            aria-label="Search workspace"
-            onClick={() => setSearchOpen((open) => !open)}
-          >
-            <Search size={17} />
-          </button>
-          <label className="search-box search-box-modern">
-            <Search size={15} />
-            <input
-              ref={searchInputRef}
-              aria-label="Search workspace pages"
-              placeholder="Search workspace..."
-              value={query}
-              onFocus={() => setSearchOpen(true)}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setSearchOpen(true);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") setSearchOpen(false);
-                if (event.key === "Enter" && pageResults[0]) openDestination(pageResults[0].section);
-              }}
-            />
-            <kbd className="search-kbd" aria-hidden="true">Ctrl K</kbd>
-          </label>
-          {searchOpen && (
-            <div className="search-results search-results-modern" role="listbox" aria-label="Workspace pages">
-              {pageResults.length > 0 && (
-                <>
-                  <div className="search-group-caption">Workspace</div>
-                  {pageResults.map((item) => (
-                    <button
-                      key={item.section}
-                      role="option"
-                      aria-selected="false"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => openDestination(item.section)}
-                    >
-                      <span className="search-item-label">
-                        <strong>{item.label}</strong>
-                        <small>{item.hint}</small>
-                      </span>
-                      <ArrowUpRight size={14} />
-                    </button>
-                  ))}
-                </>
-              )}
-              {matchingPeople.length > 0 && (
-                <>
-                  <div className="search-group-caption">People</div>
-                  {matchingPeople.map((person) => (
-                    <button
-                      key={person.id}
-                      role="option"
-                      aria-selected="false"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => openDestination("employees")}
-                    >
-                      <span className="search-item-label">
-                        <strong>{person.name}</strong>
-                        <small>
-                          {person.employeeId}
-                          {person.department ? ` · ${person.department}` : ""}
-                        </small>
-                      </span>
-                      <Users size={14} />
-                    </button>
-                  ))}
-                </>
-              )}
-              {pageResults.length === 0 && matchingPeople.length === 0 && (
-                <span>No matching workspace pages or people</span>
-              )}
-            </div>
-          )}
-        </div>
-
-        {user.role === "ceo" && typeof emailConfigured === "boolean" && (
-          <button
-            type="button"
-            className={`topbar-mail-chip ${emailConfigured ? "is-ready" : "is-pending"}`}
-            onClick={() => onNavigate("settings")}
-            title={emailConfigured ? "SMTP mail delivery active" : "Click to configure SMTP email delivery"}
-          >
-            {emailConfigured ? <MailCheck size={14} /> : <MailWarning size={14} />}
-            <span>{emailConfigured ? "Mail Ready" : "SMTP Setup"}</span>
-          </button>
+        {(user.role === "ceo" || user.role === "hr") && (
+          <div className="topbar-admin-cluster" aria-label="People quick actions">
+            {renderActiveAvatarStack("staff")}
+            <button
+              type="button"
+              className="topbar-pill-action"
+              onClick={() => onNavigate(user.role === "ceo" ? "applications" : "team_work")}
+            >
+              <Plus size={15} />
+              <span>{user.role === "ceo" ? "Add Employee" : "Assign Work"}</span>
+            </button>
+          </div>
         )}
 
-        <button
-          className={`icon-button topbar-bell-btn ${unreadCount > 0 ? "has-unread" : ""}`}
-          onClick={onNotifications}
-          aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications"}
-          title={unreadCount > 0 ? `${unreadCount} unread notification(s)` : "Notifications"}
-        >
-          <Bell size={18} />
-          {unreadCount > 0 && (
-            <span className="notification-badge-count">{unreadCount > 9 ? "9+" : unreadCount}</span>
-          )}
-        </button>
+        {user.role === "team_lead" && (
+          <div className="topbar-admin-cluster" aria-label="Team Lead quick actions">
+            {renderActiveAvatarStack("team members")}
+            <button
+              type="button"
+              className="topbar-pill-action"
+              onClick={() => onNavigate("team_work")}
+            >
+              <Plus size={15} />
+              <span>Assign Task</span>
+            </button>
+            <button
+              type="button"
+              className="topbar-pill-action is-subtle"
+              onClick={() => onNavigate("leave")}
+            >
+              <CalendarCheck2 size={15} />
+              <span>Leave Requests</span>
+              {pendingLeaves > 0 && <span className="topbar-pill-count">{pendingLeaves}</span>}
+            </button>
+          </div>
+        )}
 
-        <span className="topbar-separator" />
+        {user.role === "employee" && (
+          <div className="topbar-admin-cluster" aria-label="Employee quick actions">
+            <button
+              type="button"
+              className={`topbar-pill-action topbar-shift-pill is-${employeeShift.kind}`}
+              onClick={() => onNavigate("attendance")}
+              title="Open Attendance"
+            >
+              <i className="topbar-shift-dot" aria-hidden="true" />
+              <span>{employeeShift.label}</span>
+            </button>
+            <button
+              type="button"
+              className="topbar-pill-action is-subtle"
+              onClick={() => onNavigate("leave")}
+            >
+              <CalendarPlus size={15} />
+              <span>Request Leave</span>
+            </button>
+          </div>
+        )}
 
-        <div ref={profileRef} className="profile-menu-wrap">
+        <span className="topbar-cluster-divider" aria-hidden="true" />
+
+        <div className="topbar-utility-group">
           <button
-            className="profile-trigger profile-capsule profile-capsule-modern"
-            aria-expanded={profileOpen}
-            onClick={() => setProfileOpen((open) => !open)}
-            aria-label="User profile menu"
+            type="button"
+            className={`topbar-circle-btn topbar-bell-btn ${unreadCount > 0 ? "has-unread" : ""}`}
+            onClick={onNotifications}
+            aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications"}
+            title={unreadCount > 0 ? `${unreadCount} unread notification(s)` : "Notifications"}
           >
-            <span className="profile-avatar-dot-wrap">
-              <UserAvatar user={{ name: displayName, photoUrl: user.photoUrl }} className="topbar-avatar profile-capsule-avatar" />
-              <i className="profile-online-dot" aria-hidden="true" />
-            </span>
-            <div className="profile-capsule-meta">
-              <span className="profile-capsule-name">{displayName}</span>
-              <span className="profile-capsule-role">
-                {positionTitle}
-                {user.department ? ` · ${user.department}` : ""}
-              </span>
-            </div>
-            <ChevronDown size={14} className="profile-capsule-arrow" />
+            <Bell size={18} />
+            {unreadCount > 0 && (
+              <span className="notification-badge-count">{unreadCount > 9 ? "9+" : unreadCount}</span>
+            )}
           </button>
+
+          <div ref={profileRef} className="profile-menu-wrap">
+            <button
+              type="button"
+              className="profile-trigger topbar-avatar-btn"
+              aria-expanded={profileOpen}
+              onClick={() => setProfileOpen((open) => !open)}
+              aria-label="User profile menu"
+              title={displayName}
+            >
+              <UserAvatar user={{ name: displayName, photoUrl: user.photoUrl }} className="topbar-avatar profile-capsule-avatar topbar-circle-avatar" />
+              <i className="profile-online-dot" aria-hidden="true" />
+            </button>
           {profileOpen && (
             <div className="profile-menu profile-menu-modern">
               <div className="profile-menu-identity">
-                <strong>{displayName}</strong>
-                <small>{user.email}</small>
+                <div className="profile-menu-head">
+                  <UserAvatar
+                    user={{ name: displayName, photoUrl: user.photoUrl }}
+                    className="profile-menu-avatar"
+                  />
+                  <div className="profile-menu-copy">
+                    <strong>{displayName}</strong>
+                    <small>{user.email}</small>
+                  </div>
+                </div>
                 <div className="profile-menu-tags">
                   <span>{portal.label}</span>
                   <span>{branchLabel}</span>
@@ -325,34 +286,49 @@ export function Topbar({
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   onAccount();
                   setProfileOpen(false);
                 }}
               >
-                <UserRound size={15} /> My account
+                <UserRound size={17} /> My account
               </button>
-              {user.role === "ceo" && (
+              {user.role === "ceo" && emailConfigured === false && (
                 <button
+                  type="button"
                   onClick={() => {
                     onNavigate("settings");
                     setProfileOpen(false);
                   }}
                 >
-                  <Settings size={15} /> Company settings
+                  <MailWarning size={17} /> Configure mail delivery
+                </button>
+              )}
+              {(user.role === "ceo" || user.role === "team_lead") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNavigate("settings");
+                    setProfileOpen(false);
+                  }}
+                >
+                  <Settings size={17} /> {user.role === "ceo" ? "Company settings" : "Workspace settings"}
                 </button>
               )}
               <button
+                type="button"
                 className="profile-logout"
                 onClick={() => {
                   onLogout();
                   setProfileOpen(false);
                 }}
               >
-                <LogOut size={15} /> Log out
+                <LogOut size={17} /> Log out
               </button>
             </div>
           )}
+          </div>
         </div>
       </div>
     </header>

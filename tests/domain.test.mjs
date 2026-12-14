@@ -14,6 +14,16 @@ import {
   verifyPassword,
   workedMinutes,
 } from "../src/domain.mjs";
+import {
+  buildQrMatrix,
+  buildTotpUri,
+  computeTotpCode,
+  decodeBase32,
+  encodeBase32,
+  generateTotpSecret,
+  renderQrCodeSvg,
+  verifyTotpCode,
+} from "../src/authenticator.mjs";
 
 test("approved employee IDs include the company year and compact sequence", () => {
   assert.equal(makeCompanyEmployeeId(2026, 1), "MM-2026-0001");
@@ -164,4 +174,28 @@ test("uploaded document and photo validator checks MIME types, magic bytes, and 
   assert.throws(() => validateUploadedDataUrl(pdf, { allowPdf: false, fieldLabel: "Photo" }), /valid PNG, JPG, or WebP/);
   assert.throws(() => validateUploadedDataUrl("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", { allowPdf: true, fieldLabel: "PAN" }), /valid JPG, PNG, WebP, or PDF/);
   assert.throws(() => validateUploadedDataUrl("data:image/png;base64,bm90LWEtcG5n", { allowPdf: true, fieldLabel: "PAN" }), /valid JPG, PNG, WebP, or PDF/);
+});
+
+test("Authenticator TOTP secrets, codes, URIs, and QR matrices generate and verify accurately", () => {
+  const secret = generateTotpSecret();
+  assert.match(secret, /^[A-Z2-7]{32}$/);
+  assert.equal(decodeBase32(encodeBase32(Buffer.from("MetaMindsTest", "utf8"))).toString("utf8"), "MetaMindsTest");
+
+  const uri = buildTotpUri({ secret, accountEmail: "priya@example.test" });
+  assert.ok(uri.startsWith("otpauth://totp/"));
+  assert.ok(uri.includes(secret));
+  assert.ok(uri.includes("priya%40example.test"));
+
+  const fixedTime = Date.UTC(2026, 10, 4, 6, 0, 0);
+  const code = computeTotpCode(secret, fixedTime);
+  assert.match(code, /^\d{6}$/);
+  assert.equal(verifyTotpCode(secret, code, { nowMs: fixedTime }), true);
+  assert.equal(verifyTotpCode(secret, code, { nowMs: fixedTime + 30000 }), true);
+  assert.equal(verifyTotpCode(secret, code, { nowMs: fixedTime + 120000 }), false);
+  assert.equal(verifyTotpCode(secret, "000000", { nowMs: fixedTime }), code === "000000");
+
+  const matrix = buildQrMatrix(uri);
+  assert.ok(Array.isArray(matrix) && matrix.length >= 29 && matrix.length === matrix[0].length);
+  const svg = renderQrCodeSvg(uri);
+  assert.ok(svg.startsWith("<svg ") && svg.includes("<path d=\""));
 });

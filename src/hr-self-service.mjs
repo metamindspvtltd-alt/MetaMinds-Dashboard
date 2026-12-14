@@ -151,13 +151,66 @@ export function employeeSelfService({
       ).run(employee.id,categoryRow.id,startDate,endDate,reason,workingDays,exemption?0:1,category,exemption?1:0,status);
       const id=Number(inserted.lastInsertRowid);
       audit(user.user_id,exemption?"leave.annual_exemption_applied":"leave.personal_requested","leave_request",id);
-      if(exemption) notifyUser(user.user_id,"leave","Annual exemption recorded",
-        "Your one annual exemption day has been recorded on your leave calendar.");
-      else for(const ceo of db.prepare("SELECT id,email FROM users WHERE role='ceo' AND active=1").all()){
-        notifyUser(ceo.id,"leave","Personal leave awaiting CEO approval",
-          "An employee requested personal leave. Review the request in MetaMinds.");
-        queueEmail(ceo.email,"MetaMinds | Personal leave approval",
-          "A personal leave request is awaiting your review.");
+
+      const dateText=startDate===endDate?startDate:`${startDate} to ${endDate}`;
+      const dayUnit=workingDays===1?"working day":"working days";
+      const leaveMeta={
+        leaveRequestId:id,
+        startDate,
+        endDate,
+        workingDays,
+        reasonCategory:category,
+        reasonLabel:labels[category],
+        details:details||labels[category],
+        exemption,
+      };
+      const empBadge=employee.employee_id?` (${employee.employee_id})`:"";
+      const detailSuffix=details?` — ${details}`:"";
+
+      if(exemption){
+        notifyUser(
+          user.user_id,
+          "leave",
+          "Annual exemption recorded",
+          `Your annual exemption day (${labels[category]}) on ${dateText} has been recorded.`,
+          employee.id,
+          leaveMeta,
+        );
+      }
+
+      const recipientUsers=new Map();
+      for(const reviewer of db.prepare("SELECT id, email, role FROM users WHERE role IN ('ceo', 'hr') AND active=1").all()){
+        if(reviewer.id!==user.user_id) recipientUsers.set(reviewer.id,reviewer);
+      }
+      if(employee.team_id){
+        for(const lead of db.prepare(`
+          SELECT DISTINCT u.id, u.email, u.role
+          FROM users u
+          JOIN employees e ON e.user_id=u.id
+          LEFT JOIN team_members tm ON tm.employee_id=e.id
+          WHERE u.active=1 AND u.role='team_lead' AND (e.team_id=? OR tm.team_id=?)
+        `).all(employee.team_id,employee.team_id)){
+          if(lead.id!==user.user_id) recipientUsers.set(lead.id,lead);
+        }
+      }
+
+      for(const recipient of recipientUsers.values()){
+        const titleText=exemption
+          ?"Leave exemption logged"
+          :recipient.role==="ceo"
+          ?"Personal leave awaiting CEO approval"
+          :"Team leave request submitted";
+        const msgText=exemption
+          ?`${employee.full_name}${empBadge} applied for a 1-day annual exemption (${labels[category]}) on ${dateText}${detailSuffix}.`
+          :`${employee.full_name}${empBadge} requested ${labels[category]} for ${dateText} (${workingDays} ${dayUnit})${detailSuffix}.`;
+        notifyUser(recipient.id,"leave",titleText,msgText,employee.id,leaveMeta);
+        if(!exemption && recipient.role==="ceo" && recipient.email){
+          queueEmail(
+            recipient.email,
+            `MetaMinds | Leave approval · ${employee.full_name}${empBadge}`,
+            `${employee.full_name}${empBadge} requested ${labels[category]} from ${startDate} to ${endDate} (${workingDays} ${dayUnit}). Review the request in MetaMinds.`,
+          );
+        }
       }
       return {id,status,exemption,workingDays};
     });

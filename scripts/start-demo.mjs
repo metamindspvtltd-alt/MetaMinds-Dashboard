@@ -1,4 +1,5 @@
-import { spawn, spawnSync } from "node:child_process";
+import "../src/load-env.mjs";
+import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import process from "node:process";
 import {
@@ -22,17 +23,6 @@ const portReady = await prepareDevPorts({
 if (!portReady.ok) {
   process.exit(portReady.exitCode ?? 1);
 }
-
-const demoDataDir = resolve(repoRoot, ".meta-minds-demo");
-const setup = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "scripts/setup-demo-accounts.mjs"], {
-  cwd: repoRoot,
-  env: { ...process.env, NODE_ENV: "development" },
-  encoding: "utf8",
-});
-if (setup.error || setup.status !== 0) {
-  throw new Error(setup.stderr || setup.error?.message || "Could not prepare the isolated demo accounts.");
-}
-process.stdout.write(setup.stdout);
 
 const demo = spawn(process.execPath, [resolve(repoRoot, "dev.mjs")], {
   cwd: repoRoot,

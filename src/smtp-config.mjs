@@ -1,15 +1,25 @@
+/**
+ * Parses and normalizes SMTP transport configuration from environment or database settings.
+ */
 export function getSmtpConfiguration(env = process.env) {
   const host = env.SMTP_HOST?.trim() ?? "";
   const from = env.SMTP_FROM?.trim() ?? "";
   const user = env.SMTP_USER?.trim() ?? "";
   const rawPassword = env.SMTP_PASSWORD ?? "";
-  const password = host.toLowerCase() === "smtp.gmail.com" ? rawPassword.replace(/\s/g, "") : rawPassword;
+  const lowerHost = host.toLowerCase();
+  const isGoogleMailHost = lowerHost === "smtp.gmail.com" || lowerHost === "smtp-relay.gmail.com" || lowerHost.endsWith(".gmail.com");
+  const password = isGoogleMailHost ? rawPassword.replace(/\s+/g, "") : rawPassword.trim();
   const portValue = env.SMTP_PORT?.trim() || "587";
   const port = Number(portValue);
-  const secure = env.SMTP_SECURE === "true";
+  // Align implicit TLS with standard SMTP ports when SMTP_SECURE isn't explicitly mismatched.
+  const secure = port === 465
+    ? env.SMTP_SECURE !== "false"
+    : port === 587
+    ? false
+    : env.SMTP_SECURE === "true";
   const allowInsecureLocalhost = env.SMTP_ALLOW_INSECURE_LOCALHOST === "true"
     && env.NODE_ENV !== "production"
-    && ["localhost", "127.0.0.1", "::1"].includes(host.toLowerCase())
+    && ["localhost", "127.0.0.1", "::1"].includes(lowerHost)
     && !user
     && !password;
   const missing = [];
@@ -27,13 +37,48 @@ export function getSmtpConfiguration(env = process.env) {
       port,
       secure,
       requireTLS: !allowInsecureLocalhost,
+      connectionTimeout: 15000,
+      greetingTimeout: 15000,
+      socketTimeout: 20000,
       tls: {
         rejectUnauthorized: true,
+        ...(host ? { servername: host } : {}),
       },
       ...(user ? { auth: { user, pass: password } } : {}),
       disableFileAccess: true,
       disableUrlAccess: true,
     },
     from,
+  };
+}
+
+/**
+ * Parses EmailJS REST API configuration for demo or cloud HTTP email delivery.
+ */
+export function getEmailJsConfiguration(env = process.env) {
+  const serviceId = env.EMAILJS_SERVICE_ID?.trim() ?? "";
+  const templateId = env.EMAILJS_TEMPLATE_ID?.trim() ?? "";
+  const publicKey = env.EMAILJS_PUBLIC_KEY?.trim() ?? "";
+  const privateKey = env.EMAILJS_PRIVATE_KEY?.trim() ?? "";
+  const fromName = env.EMAILJS_FROM_NAME?.trim() || "MetaMinds Pvt. Ltd.";
+  const fromEmail = env.EMAILJS_FROM_EMAIL?.trim() || env.SMTP_FROM?.trim() || "";
+  const logoUrl = env.COMPANY_LOGO_URL?.trim() || env.EMAILJS_LOGO_URL?.trim() || "";
+  const missing = [];
+
+  if (!serviceId) missing.push("EMAILJS_SERVICE_ID");
+  if (!templateId) missing.push("EMAILJS_TEMPLATE_ID");
+  if (!publicKey) missing.push("EMAILJS_PUBLIC_KEY");
+
+  return {
+    configured: missing.length === 0,
+    message: missing.length ? `EmailJS setup incomplete: ${missing.join(", ")}.` : "",
+    serviceId,
+    templateId,
+    publicKey,
+    privateKey,
+    hasPrivateKey: Boolean(privateKey),
+    fromName,
+    fromEmail,
+    logoUrl,
   };
 }

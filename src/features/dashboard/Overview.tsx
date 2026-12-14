@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
+/* Recharts bar trend removed from Team Lead Overview; AttendanceAnalyticsChart provides unified analytics.
 import {
   Bar,
   BarChart,
@@ -19,15 +20,17 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+*/
 import type { Attendance, Dashboard, NotifyFn, Section, User } from "../../types";
-import { api, durationLabel, formatDate, formatTime, shortEmployeeId } from "../../services/api";
+import { api, durationLabel, formatTime, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 import { WorkHoursLollipopChart, type WorkHoursDateDetail, type WorkHoursItem } from "../../WorkHoursLollipopChart";
-import { AttendanceReportCard, type AttendanceDayItem, type AttendanceReportStatus } from "../../AttendanceReportCard";
+// AttendanceReportCard removed from Employee Overview — metrics are unified inside Avg. Work Hours & Recent attendance.
+// import { AttendanceReportCard, type AttendanceDayItem, type AttendanceReportStatus } from "../../AttendanceReportCard";
 import { classifyIndianCalendarDay } from "../../utils/indianCalendar";
 import { CheckOutModal } from "../attendance/CheckOutModal";
 import { PendingAutoReport } from "../attendance/PendingAutoReport";
@@ -153,21 +156,25 @@ function PeopleStatusSection({
     { key: "leave", title: "On leave", detail: "Requested or approved for today", people: onLeave, dot: "status-leave" },
     { key: "inactive", title: "Inactive", detail: "No attendance today", people: inactive, dot: "status-inactive" },
   ].filter((group) => group.people.length > 0);
+  const secondaryLayoutClass = secondaryGroups.length === 1
+    ? "people-status-secondary-grid is-single"
+    : "people-status-secondary-grid";
 
   const renderCompactGroup = (group: (typeof secondaryGroups)[number]) => (
-    <div className="people-status-group" key={group.key}>
+    <div className={`people-status-group people-status-group-${group.key}`} key={group.key}>
       <div className="people-status-group-title">
         <span><i className={`status-dot-pulse ${group.dot}`} />{group.title}</span>
         <strong>{group.people.length}</strong>
       </div>
       <p>{group.detail}</p>
-      <div className="people-status-profiles people-status-profiles-compact">
+      <div className="people-status-profiles people-status-profiles-compact" role="list" aria-label={group.title}>
         {group.people.map((person) => {
           const role = activePersonRole(person);
           const statusClass = statusClassFor(person);
           return (
             <button
               type="button"
+              role="listitem"
               className="people-status-profile"
               key={person.id}
               onClick={() => onProfileClick(person.id)}
@@ -178,8 +185,8 @@ function PeopleStatusSection({
                 <i className={`status-dot-pulse ${statusClass}`} />
               </span>
               <span className="people-status-copy">
-                <strong>{person.name}</strong>
-                <small>{role.label} · {person.statusLabel}</small>
+                <strong title={person.name}>{person.name}</strong>
+                <small title={`${role.label} · ${person.statusLabel}`}>{role.label} · {person.statusLabel}</small>
               </span>
             </button>
           );
@@ -224,7 +231,7 @@ function PeopleStatusSection({
         </div>
       </div>
       {secondaryGroups.length > 0 && (
-        <div className="people-status-secondary-grid">
+        <div className={secondaryLayoutClass}>
           {secondaryGroups.map(renderCompactGroup)}
         </div>
       )}
@@ -279,7 +286,7 @@ function OverviewCharts({
     const month = selectedDate.slice(0, 7);
     if (fetchedMonths[month]) return;
     let active = true;
-    api<Attendance[]>(`/api/attendance?month=${month}`)
+    api<Attendance[]>(`/api/attendance?month=${month}&scope=own`)
       .then((records) => {
         if (!active) return;
         setFetchedMonths((prev) => ({ ...prev, [month]: records }));
@@ -290,8 +297,8 @@ function OverviewCharts({
     };
   }, [selectedDate, fetchedMonths]);
 
-  const trend = data?.attendanceTrend ?? [];
-  const report = data?.attendanceReport ?? [];
+  const trend = data?.personalAttendanceTrend ?? data?.attendanceTrend ?? [];
+  const report = data?.personalAttendanceReport ?? data?.attendanceReport ?? [];
   const targetConfigured = data?.settings?.attendance_policy_confirmed === "true";
   const expectedTargetMinutes = targetConfigured && Number(data?.settings?.expected_working_minutes) > 0
     ? Number(data.settings.expected_working_minutes)
@@ -375,18 +382,46 @@ function OverviewCharts({
     });
   }
 
-  // Latest 6 calendar days strictly up to activeToday for the Attendance Report panel
-  const dailyRows = buildSixDayWindow(activeToday);
+  function buildSixDayWindowStarting(windowStartKey: string): WorkHoursItem[] {
+    return Array.from({ length: 6 }, (_, index) => {
+      const d = new Date(`${windowStartKey}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + index);
+      return buildDayRow(d.toISOString().slice(0, 10));
+    });
+  }
 
-  // If employee inspects a specific older date, center/frame the 6-day Daily chart around that date
+  function isSaturdayWeeklyOffForMonday(mondayKey: string): boolean {
+    const monday = new Date(`${mondayKey}T00:00:00Z`);
+    if (monday.getUTCDay() !== 1) return false;
+    const saturday = new Date(monday);
+    saturday.setUTCDate(saturday.getUTCDate() - 2);
+    return classifyIndianCalendarDay(saturday.toISOString().slice(0, 10), holidayMap).offReason === "second_saturday";
+  }
+
+  // Keep today in the third position: two past dates and three future dates.
+  const futureWindowEnd = new Date(`${activeToday}T00:00:00Z`);
+  futureWindowEnd.setUTCDate(futureWindowEnd.getUTCDate() + 3);
+  const dailyRows = isSaturdayWeeklyOffForMonday(activeToday)
+    ? buildSixDayWindowStarting(activeToday)
+    : buildSixDayWindow(futureWindowEnd.toISOString().slice(0, 10));
+
+  // When inspecting an older date, keep it in the third position as well.
   const chartEndKey = (() => {
-    if (!selectedDate || selectedDate >= dailyRows[0].id) return activeToday;
+    if (!selectedDate || selectedDate >= dailyRows[0].id) {
+      return futureWindowEnd.toISOString().slice(0, 10);
+    }
     const candidate = new Date(`${selectedDate}T00:00:00Z`);
-    candidate.setUTCDate(candidate.getUTCDate() + 2);
+    candidate.setUTCDate(candidate.getUTCDate() + 3);
     const candidateIso = candidate.toISOString().slice(0, 10);
-    return candidateIso > activeToday ? activeToday : candidateIso;
+    return candidateIso > futureWindowEnd.toISOString().slice(0, 10)
+      ? futureWindowEnd.toISOString().slice(0, 10)
+      : candidateIso;
   })();
-  const lookupDailyRows = chartEndKey === activeToday ? dailyRows : buildSixDayWindow(chartEndKey);
+  const lookupDailyRows = selectedDate && isSaturdayWeeklyOffForMonday(selectedDate)
+    ? buildSixDayWindowStarting(selectedDate)
+    : chartEndKey === futureWindowEnd.toISOString().slice(0, 10)
+      ? dailyRows
+      : buildSixDayWindow(chartEndKey);
 
   // Weekly View: 6 weekly windows up to activeToday
   const weeklyRows: WorkHoursItem[] = Array.from({ length: 6 }, (_, index) => {
@@ -528,60 +563,20 @@ function OverviewCharts({
     }
   }
 
-  // Attendance Card Data matching real statuses and targets
-  const attendanceCardData: AttendanceDayItem[] = dailyRows.map((day) => {
-    const reportItem = reportMap.get(day.id);
-    let pct: number | null = null;
-
-    if (day.isToday) {
-      if (isWorking || isOnBreak || isCompleted || (liveElapsedMinutes > 0)) {
-        const currentMins = day.workedMinutes ?? liveElapsedMinutes;
-        pct = targetConfigured
-          ? Math.min(100, Math.round((currentMins / expectedTargetMinutes) * 100))
-          : null;
-      } else if (reportItem) {
-        pct = reportItem.attendancePercent;
-      }
-    } else if (reportItem) {
-      pct = reportItem.attendancePercent;
-    }
-
-    const cardStatus: AttendanceReportStatus =
-      !day.isToday && (reportItem?.status === "approved_leave" || reportItem?.status === "exception")
-        ? reportItem.status
-        : (day.status as AttendanceReportStatus);
-
-    return {
-      id: day.id,
-      day: day.initial,
-      fullDate: day.fullLabel,
-      attendancePercent: pct,
-      status: cardStatus,
-      workedMinutes: day.workedMinutes,
-      holidayName: day.holidayName,
-      isToday: day.isToday,
-    };
-  });
-
   return (
-    <div className="overview-grid overview-charts-grid">
-      <WorkHoursLollipopChart
-        period={chartPeriod}
-        onPeriodChange={onPeriodChange}
-        liveData={isWorking || isOnBreak || liveElapsedMinutes > 0}
-        data={workChartRows}
-        selectedDate={selectedDate}
-        onSelectDate={handleDateLookup}
-        maxDate={activeToday}
-        dateDetail={selectedDateDetail}
-        timezone={data?.settings?.timezone}
-      />
-
-      <AttendanceReportCard
-        data={attendanceCardData}
-        targetConfigured={targetConfigured}
-      />
-    </div>
+    <WorkHoursLollipopChart
+      period={chartPeriod}
+      onPeriodChange={onPeriodChange}
+      liveData={isWorking || isOnBreak || liveElapsedMinutes > 0}
+      data={workChartRows}
+      selectedDate={selectedDate}
+      onSelectDate={handleDateLookup}
+      maxDate={activeToday}
+      dateDetail={selectedDateDetail}
+      timezone={data?.settings?.timezone}
+      targetConfigured={targetConfigured}
+      expectedTargetMinutes={expectedTargetMinutes}
+    />
   );
 }
 
@@ -599,6 +594,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
     try {
       const res = await api<Dashboard>("/api/dashboard");
       setData(res);
+      window.dispatchEvent(new Event("metaminds:dashboard-updated"));
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to load overview.", "error");
     } finally {
@@ -617,14 +613,23 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         void reload();
       }
     };
+    const onWindowRestore = () => {
+      void reload();
+    };
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onWindowRestore);
+    window.addEventListener("pageshow", onWindowRestore);
     return () => {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onWindowRestore);
+      window.removeEventListener("pageshow", onWindowRestore);
     };
   }, [reload]);
 
-  const employeeAttendance = data?.attendance && !Array.isArray(data.attendance) ? data.attendance : null;
+  const employeeAttendance =
+    data?.personalAttendance ??
+    (data?.attendance && !Array.isArray(data.attendance) ? data.attendance : null);
   const isOnBreak = employeeAttendance?.status === "on_break";
   const isCompleted = Boolean(employeeAttendance?.checkOut);
   const isWorking = Boolean(employeeAttendance?.checkIn && !employeeAttendance?.checkOut && !isOnBreak);
@@ -737,7 +742,8 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   if (user.role === "ceo" || user.role === "hr") {
     const lateArrivals = data?.lateArrivals ?? [];
     const scheduledStart = data?.scheduledStart || data?.settings?.scheduled_start || "10:00";
-    const scheduledStartLabel = formatShiftClock(scheduledStart);
+    const graceMinutes = data?.lateGraceMinutes ?? Number(data?.settings?.late_grace_minutes ?? 15);
+    const lateCutoffLabel = formatShiftClock(scheduledStart, Number.isFinite(graceMinutes) ? graceMinutes : 15);
     const companyTimezone = data?.settings?.timezone || "Asia/Kolkata";
 
     return (
@@ -747,18 +753,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           today={data?.today}
           label={user.role === "ceo" ? "EXECUTIVE OVERVIEW" : "HR OVERVIEW"}
           description="Your central view of people, attendance, and onboarding at MetaMinds Pvt. Ltd."
-          action={
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-              <Button onClick={() => onNavigate("team_work")}>
-                <BriefcaseBusiness size={16} /> Assign work
-              </Button>
-              {user.role === "ceo" && (
-                <Button variant="secondary" onClick={() => onNavigate("applications")}>
-                  <FileCheck2 size={16} /> Review applications
-                </Button>
-              )}
-            </div>
-          }
         />
         {!data?.emailConfigured && (
           <div className="notice notice-warning">
@@ -792,7 +786,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           <StatCard
             label="Late arrivals"
             value={lateArrivals.length}
-            detail={`After ${scheduledStartLabel} · Click to view`}
+            detail={`After ${lateCutoffLabel} · Click to view`}
             icon={<Clock3 size={20} />}
             tone="tone-rose"
             onClick={() => setLateModalOpen(true)}
@@ -814,7 +808,17 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             onClick={user.role === "ceo" ? () => onNavigate("leave") : undefined}
           />
         </div>
-        <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
+        <div className="ceo-analytics-events-grid">
+          <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
+          {data?.today && (
+            <FutureEventsCard
+              user={user}
+              notify={notify}
+              today={data.today}
+              people={data.activePeople ?? []}
+            />
+          )}
+        </div>
         <section className="panel attendance-board-panel" style={{ marginBottom: "20px" }}>
           <div className="panel-heading">
             <div>
@@ -840,9 +844,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             people={data.activePeople ?? []}
             today={data.today}
             onNavigate={onNavigate}
+            onEmployeeClick={(employeeId) => {
+              setSelectedEmployeeId(employeeId);
+              setEmployeeDetailOpen(true);
+            }}
           />
         )}
-        <div className="overview-three-grid">
+        <div className="overview-two-grid">
           <section className="panel overview-departments">
             <div className="panel-heading">
               <div>
@@ -853,17 +861,49 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                 <Users size={18} />
               </span>
             </div>
-            {data?.departmentDistribution?.length ? (
-              <div className="department-list">
-                {data.departmentDistribution.map((item) => (
-                  <div className="department-row" key={item.name}>
-                    <span className="department-dot" />
-                    <span>{item.name}</span>
-                    <strong>{item.count}</strong>
-                  </div>
-                ))}
-              </div>
-            ) : (
+            {data?.departmentDistribution?.length ? (() => {
+              const totalDeptStaff = data.departmentDistribution.reduce(
+                (sum, d) => sum + Number(d.count || 0),
+                0
+              );
+              const maxDeptCount = Math.max(
+                1,
+                ...data.departmentDistribution.map((d) => Number(d.count || 0))
+              );
+              return (
+                <div className="department-list">
+                  {data.departmentDistribution.map((item) => {
+                    const sharePct = totalDeptStaff
+                      ? Math.round((Number(item.count || 0) / totalDeptStaff) * 100)
+                      : 0;
+                    const barPct = Math.max(
+                      8,
+                      Math.round((Number(item.count || 0) / maxDeptCount) * 100)
+                    );
+                    return (
+                      <div className="department-row" key={item.name}>
+                        <div className="department-row-head">
+                          <span className="department-label-group">
+                            <span className="department-dot" />
+                            <span className="department-name">{item.name}</span>
+                          </span>
+                          <span className="department-stats">
+                            <small>{sharePct}%</small>
+                            <strong>{item.count}</strong>
+                          </span>
+                        </div>
+                        <div className="department-bar-track" aria-hidden="true">
+                          <div
+                            className="department-bar-fill"
+                            style={{ width: `${barPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })() : (
               <EmptyState
                 title="No department data"
                 detail="Department counts will appear after approved onboarding."
@@ -907,14 +947,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
               </div>
             )}
           </section>
-          {data?.today && (
-            <FutureEventsCard
-              user={user}
-              notify={notify}
-              today={data.today}
-              people={data.activePeople ?? []}
-            />
-          )}
         </div>
         <PeopleStatusSection
           people={data?.activePeople ?? []}
@@ -940,6 +972,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           open={lateModalOpen}
           lateArrivals={lateArrivals}
           scheduledStart={scheduledStart}
+          graceMinutes={Number.isFinite(graceMinutes) ? graceMinutes : 15}
           timezone={companyTimezone}
           today={data?.today}
           onClose={() => setLateModalOpen(false)}
@@ -960,16 +993,212 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
     );
   }
 
+  const todayAttendance = employeeAttendance;
+  const currentWorkedMins = isWorking ? liveElapsedMinutes : (todayAttendance?.workedMinutes ?? null);
+  const dayPolicy = data?.attendanceDayPolicy;
+  const isWorkingDay = dayPolicy?.isWorkingDay ?? true;
+
+  function renderTodayAtWorkPanel(subtitlePrefix?: string) {
+    return (
+      <section className="panel today-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Today at work</h2>
+            <p>
+              {subtitlePrefix ? `${subtitlePrefix} · ` : ""}
+              {data?.settings?.timezone || "Company timezone"} · {data?.settings?.attendance_policy_confirmed === "true" ? "8 hours/day standard" : "Target not configured"}
+            </p>
+          </div>
+          <span
+            className={`attendance-indicator ${
+              isCompleted
+                ? "indicator-complete"
+                : isOnBreak
+                ? "indicator-break"
+                : isWorking
+                ? "indicator-active"
+                : !isWorkingDay
+                ? "indicator-holiday"
+                : "indicator-idle"
+            }`}
+            title={
+              isOnBreak
+                ? "On Break"
+                : isWorking
+                ? "Working — Active session"
+                : isCompleted
+                ? `Completed — ${durationLabel(todayAttendance?.workedMinutes)}`
+                : !isWorkingDay
+                ? dayPolicy?.message
+                : "Not checked in"
+            }
+          />
+        </div>
+        {!isWorkingDay && (
+          <div className="notice notice-info compact-notice" role="status" style={{ marginBottom: "16px" }}>
+            <CalendarDays size={18} />
+            <div>
+              <strong>
+                {dayPolicy?.reason === "sunday"
+                  ? "Sunday — Weekly Off"
+                  : dayPolicy?.reason === "second_saturday"
+                  ? "Second Saturday — Weekly Off"
+                  : `${dayPolicy?.holidayName ? `${dayPolicy.holidayName} — ` : ""}Company Holiday`}
+              </strong>
+              <p style={{ margin: "4px 0 0", fontSize: "12.5px" }}>
+                {dayPolicy?.reason === "sunday"
+                  ? "Enjoy your weekly off. Attendance will be available on your next scheduled working day."
+                  : dayPolicy?.reason === "second_saturday"
+                  ? "Today is a scheduled company holiday. Attendance is unavailable."
+                  : `${dayPolicy?.holidayName ? `${dayPolicy.holidayName} is an official company holiday.` : "Today is a company holiday."} Attendance is unavailable.`}
+              </p>
+            </div>
+          </div>
+        )}
+        <div className="time-row">
+          <div>
+            <small>CHECK IN</small>
+            <strong>
+              {formatTime(todayAttendance?.check_in ?? todayAttendance?.checkIn, data?.settings?.timezone)}
+            </strong>
+          </div>
+          <div className="time-divider" />
+          <div>
+            <small>CHECK OUT</small>
+            <strong>
+              {formatTime(todayAttendance?.check_out ?? todayAttendance?.checkOut, data?.settings?.timezone)}
+            </strong>
+          </div>
+          <div className="time-divider" />
+          <div>
+            <small>{isOnBreak ? "ACTIVE WORK" : "WORKED"}</small>
+            <strong>{todayAttendance ? durationLabel(currentWorkedMins) : "—"}</strong>
+          </div>
+          {Boolean(todayAttendance?.breakMinutes && todayAttendance.breakMinutes > 0) && (
+            <>
+              <div className="time-divider" />
+              <div>
+                <small>BREAKS</small>
+                <strong style={{ color: isOnBreak ? "#f59e0b" : "#64748b" }}>
+                  {todayAttendance?.breakMinutes ?? 0}m
+                </strong>
+              </div>
+            </>
+          )}
+        </div>
+        {todayAttendance?.checkIn && !isCompleted && (
+          <div className="notice notice-info compact-notice" role="status" style={{ marginTop: 12, marginBottom: 12 }}>
+            <Clock3 size={17} aria-hidden="true" />
+            <span>
+              <strong>
+                {currentWorkedMins !== null && currentWorkedMins >= 480
+                  ? "Eight active work hours completed"
+                  : `Active work: ${durationLabel(currentWorkedMins)} / 8h target`}
+              </strong>
+              <small style={{ display: "block" }}>
+                Your check-in stays active continuously even if the browser closes, until office hours complete (9h reminder, 10h cutoff) or you check out manually.
+              </small>
+            </span>
+          </div>
+        )}
+        <div className="attendance-actions">
+          {!todayAttendance ? (
+            <Button
+              disabled={busy || !isWorkingDay}
+              onClick={() => void handleCheckIn()}
+              title={!isWorkingDay ? dayPolicy?.message : undefined}
+            >
+              <Clock3 size={16} /> Check in
+            </Button>
+          ) : isOnBreak ? (
+            <>
+              <Button
+                onClick={() => void handleResumeWork()}
+                disabled={busy}
+                style={{ background: "#10b981", borderColor: "#059669", color: "#ffffff" }}
+              >
+                <Play size={16} /> Resume Work
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setCheckoutModalOpen(true)}
+              >
+                <ArrowDownToLine size={16} /> Finish Session
+              </Button>
+            </>
+          ) : isWorking ? (
+            <>
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void handleStartBreak()}
+                style={{ color: "#d97706" }}
+              >
+                <Coffee size={16} /> Take Break
+              </Button>
+              <Button
+                disabled={busy}
+                onClick={() => setCheckoutModalOpen(true)}
+              >
+                <ArrowDownToLine size={16} /> Check out
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant="secondary"
+              disabled={true}
+              title="Workday completed"
+            >
+              <Clock3 size={16} /> Workday Completed
+            </Button>
+          )}
+        </div>
+        {isOnBreak && (
+          <p style={{ fontSize: "12px", color: "#d97706", margin: "10px 0 0", textAlign: "center", fontWeight: 600 }}>
+            Session paused on break. Click "Resume Work" when ready to continue.
+          </p>
+        )}
+        {isCompleted && todayAttendance?.checkoutReason && (
+          <p style={{ fontSize: "12px", color: "#64748b", margin: "10px 0 0", textAlign: "center" }}>
+            Finalized ({todayAttendance.checkoutReason === "automatic_timeout" ? "Automatically checked out — report required" : todayAttendance.checkoutReason === "leaving_early" ? "Leaving Early" : todayAttendance.checkoutReason === "other" ? "Other Reason" : "Workday Complete"}).
+          </p>
+        )}
+        {!isWorkingDay && !isWorking && !isOnBreak && !isCompleted && (
+          <p style={{ fontSize: "12px", color: "#64748b", margin: "10px 0 0", textAlign: "center" }}>
+            {dayPolicy?.message}
+          </p>
+        )}
+      </section>
+    );
+  }
+
+  function renderYourProfilePanel() {
+    return (
+      <section className="panel profile-panel">
+        <UserAvatar user={user} className="profile-avatar" />
+        <p className="eyebrow">YOUR PROFILE</p>
+        <h2>{user.name}</h2>
+        <p>{user.position || "Position not assigned"}</p>
+        <div className="profile-divider" />
+        <div className="profile-detail">
+          <span>Employee ID</span>
+          <strong>{user.employeeId || "Pending"}</strong>
+        </div>
+        <div className="profile-detail">
+          <span>{user.role === "team_lead" && user.team ? "Team" : "Employment type"}</span>
+          <strong>{user.role === "team_lead" ? (user.team || "Team Lead") : (user.employmentType || "—")}</strong>
+        </div>
+        <div className="profile-detail">
+          <span>Department</span>
+          <strong>{user.department || "Unassigned"}</strong>
+        </div>
+      </section>
+    );
+  }
+
   if (user.role === "team_lead") {
     const teamRows = Array.isArray(data?.attendance) ? data.attendance : [];
-    const teamTrend = data?.attendanceTrend ?? [];
-    const hasTeamHours = teamTrend.some((item) => item.averageMinutes !== null && item.averageMinutes > 0);
-    const chartRows = teamTrend.map((item) => ({
-      day: new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" }).format(
-        new Date(`${item.date}T00:00:00Z`)
-      ),
-      hours: item.averageMinutes === null ? 0 : Math.round((item.averageMinutes / 60) * 10) / 10,
-    }));
 
     return (
       <div className="page-content">
@@ -977,17 +1206,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           user={user}
           today={data?.today}
           label="TEAM LEAD OVERVIEW"
-          description="A focused view of your team’s attendance, schedules, and leave requests."
-          action={
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-              <Button onClick={() => onNavigate("team_work")}>
-                <BriefcaseBusiness size={16} /> Assign work
-              </Button>
-              <Button variant="secondary" onClick={() => onNavigate("leave")}>
-                <CalendarDays size={16} /> Review leave
-              </Button>
-            </div>
-          }
+          description="A focused view of your workday, personal attendance hours, and your team’s live schedule."
         />
         <div className="stats-grid stats-three">
           <StatCard
@@ -1015,81 +1234,36 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             onClick={() => onNavigate("leave")}
           />
         </div>
-        <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
-        <div className="overview-grid">
-          <section className="panel chart-panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Team work-hours trend</h2>
-                <p>Average recorded hours per day · last 7 days</p>
-              </div>
-              <span className="panel-badge">
-                {hasTeamHours ? "Live data" : "No data yet"}
-              </span>
-            </div>
-            <div className="chart-wrap">
-              {hasTeamHours ? <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartRows} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke="#edf0f3" />
-                  <XAxis
-                    dataKey="day"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: "#64748b", fontSize: 13, fontWeight: 600 }}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: "#64748b", fontSize: 13, fontWeight: 600 }}
-                  />
-                  <Tooltip />
-                  <Bar
-                    dataKey="hours"
-                    name="Average hours"
-                    fill="#f28b32"
-                    radius={[6, 6, 0, 0]}
-                    maxBarSize={44}
-                  />
-                </BarChart>
-              </ResponsiveContainer> : <p className="muted-cell" role="status">Recorded work hours will appear here when your team starts checking in.</p>}
-            </div>
-          </section>
-          <section className="panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Attendance exceptions</h2>
-                <p>Cases requiring manager review</p>
-              </div>
-              <span className="panel-icon">
-                <Clock3 size={18} />
-              </span>
-            </div>
-            {data?.exceptions?.length ? (
-              <div className="recent-list">
-                {data.exceptions.map((item) => (
-                  <div className="recent-row" key={`${item.name}-${item.date}`}>
-                    <span className="recent-avatar recent-avatar-purple">
-                      <Clock3 size={18} />
-                    </span>
-                    <span className="recent-meta">
-                      <strong>{item.name}</strong>
-                      <small>
-                        {formatDate(item.date)} · deadline {formatTime(item.deadlineAt, data.settings.timezone)}
-                      </small>
-                    </span>
-                    <StatusPill status={item.status} />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <EmptyState
-                title="No open exceptions"
-                detail="Attendance exceptions for your assigned team will appear here."
-              />
-            )}
-          </section>
+        <div className="employee-grid">
+          {renderTodayAtWorkPanel()}
+          {renderYourProfilePanel()}
         </div>
-        <section className="panel">
+        <PendingAutoReport reports={data?.pendingAutoReports ?? []} notify={notify} onSubmitted={reload} timezone={data?.settings?.timezone} />
+        <div className="employee-analytics-events-grid">
+          <OverviewCharts
+            data={data}
+            chartPeriod={chartPeriod}
+            onPeriodChange={setChartPeriod}
+            isWorking={isWorking}
+            isOnBreak={isOnBreak}
+            isCompleted={isCompleted}
+            liveElapsedMinutes={liveElapsedMinutes}
+            employeeAttendance={employeeAttendance}
+            isWorkingDay={isWorkingDay}
+            dayPolicy={dayPolicy}
+          />
+          {data?.today && (
+            <FutureEventsCard
+              user={user}
+              notify={notify}
+              today={data.today}
+              people={data?.activePeople ?? []}
+            />
+          )}
+        </div>
+        <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
+        {/* Team work-hours trend & static Attendance exceptions panel omitted because AttendanceAnalyticsChart and the conditional exception notice handle them cleanly. */}
+        <section className="panel attendance-board-panel" style={{ marginBottom: "16px" }}>
           <div className="panel-heading">
             <div>
               <h2>Team attendance today</h2>
@@ -1109,19 +1283,16 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             }}
           />
         </section>
+        <CheckOutModal
+          isOpen={checkoutModalOpen}
+          onClose={() => setCheckoutModalOpen(false)}
+          onConfirmCheckout={handleCheckoutConfirm}
+        />
         {employeeDetailOpen && selectedEmployeeId && (
           <EmployeeAttendanceDetail
             employeeId={selectedEmployeeId}
             onClose={() => setEmployeeDetailOpen(false)}
             onEmployeeChange={setSelectedEmployeeId}
-          />
-        )}
-        {data?.today && (
-          <FutureEventsCard
-            user={user}
-            notify={notify}
-            today={data.today}
-            people={data?.activePeople ?? []}
           />
         )}
         {Boolean(data?.attendanceExceptions) && (
@@ -1136,11 +1307,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
       </div>
     );
   }
-
-  const todayAttendance = employeeAttendance;
-  const currentWorkedMins = isWorking ? liveElapsedMinutes : (todayAttendance?.workedMinutes ?? null);
-  const dayPolicy = data?.attendanceDayPolicy;
-  const isWorkingDay = dayPolicy?.isWorkingDay ?? true;
 
   return (
     <div className="page-content">
@@ -1162,209 +1328,34 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         </div>
       )}
       <div className="employee-grid">
-        <section className="panel today-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Today at work</h2>
-              <p>{data?.settings?.timezone || "Company timezone"} · {data?.settings?.attendance_policy_confirmed === "true" ? "8 hours/day standard" : "Target not configured"}</p>
-            </div>
-            <span
-              className={`attendance-indicator ${
-                isCompleted
-                  ? "indicator-complete"
-                  : isOnBreak
-                  ? "indicator-break"
-                  : isWorking
-                  ? "indicator-active"
-                  : !isWorkingDay
-                  ? "indicator-holiday"
-                  : "indicator-idle"
-              }`}
-              title={
-                isOnBreak
-                  ? "On Break"
-                  : isWorking
-                  ? "Working — Active session"
-                  : isCompleted
-                  ? `Completed — ${durationLabel(todayAttendance?.workedMinutes)}`
-                  : !isWorkingDay
-                  ? dayPolicy?.message
-                  : "Not checked in"
-              }
-            />
-          </div>
-          {!isWorkingDay && (
-            <div className="notice notice-info compact-notice" role="status" style={{ marginBottom: "16px" }}>
-              <CalendarDays size={18} />
-              <div>
-                <strong>
-                  {dayPolicy?.reason === "sunday"
-                    ? "Sunday — Weekly Off"
-                    : dayPolicy?.reason === "second_saturday"
-                    ? "Second Saturday — Weekly Off"
-                    : `${dayPolicy?.holidayName ? `${dayPolicy.holidayName} — ` : ""}Company Holiday`}
-                </strong>
-                <p style={{ margin: "4px 0 0", fontSize: "12.5px" }}>
-                  {dayPolicy?.reason === "sunday"
-                    ? "Enjoy your weekly off. Attendance will be available on your next scheduled working day."
-                    : dayPolicy?.reason === "second_saturday"
-                    ? "Today is a scheduled company holiday. Attendance is unavailable."
-                    : `${dayPolicy?.holidayName ? `${dayPolicy.holidayName} is an official company holiday.` : "Today is a company holiday."} Attendance is unavailable.`}
-                </p>
-              </div>
-            </div>
-          )}
-          <div className="time-row">
-            <div>
-              <small>CHECK IN</small>
-              <strong>
-                {formatTime(todayAttendance?.check_in ?? todayAttendance?.checkIn, data?.settings?.timezone)}
-              </strong>
-            </div>
-            <div className="time-divider" />
-            <div>
-              <small>CHECK OUT</small>
-              <strong>
-                {formatTime(todayAttendance?.check_out ?? todayAttendance?.checkOut, data?.settings?.timezone)}
-              </strong>
-            </div>
-            <div className="time-divider" />
-            <div>
-              <small>{isOnBreak ? "ACTIVE WORK" : "WORKED"}</small>
-              <strong>{durationLabel(currentWorkedMins)}</strong>
-            </div>
-            {Boolean(todayAttendance?.breakMinutes && todayAttendance.breakMinutes > 0) && (
-              <>
-                <div className="time-divider" />
-                <div>
-                  <small>BREAKS</small>
-                  <strong style={{ color: isOnBreak ? "#f59e0b" : "#64748b" }}>
-                    {todayAttendance?.breakMinutes ?? 0}m
-                  </strong>
-                </div>
-              </>
-            )}
-          </div>
-          {todayAttendance?.checkIn && !isCompleted && data?.attendanceAutomation && (
-            <div className="notice notice-info compact-notice" role="status" style={{ marginTop: 12, marginBottom: 12 }}>
-              <Clock3 size={17} aria-hidden="true" />
-              <span>
-                <strong>{currentWorkedMins !== null && currentWorkedMins >= 480
-                  ? "Eight active work hours completed"
-                  : `Active work: ${durationLabel(currentWorkedMins)} / 8h target`}</strong>
-                <small style={{ display: "block" }}>
-                  A reminder is sent after 9 elapsed hours. An open session automatically closes after 10 elapsed hours,
-                  including breaks.
-                </small>
-              </span>
-            </div>
-          )}
-          <div className="attendance-actions">
-            {!todayAttendance ? (
-              <Button
-                disabled={busy || !isWorkingDay}
-                onClick={() => void handleCheckIn()}
-                title={!isWorkingDay ? dayPolicy?.message : undefined}
-              >
-                <Clock3 size={16} /> Check in
-              </Button>
-            ) : isOnBreak ? (
-              <>
-                <Button
-                  onClick={() => void handleResumeWork()}
-                  disabled={busy}
-                  style={{ background: "#10b981", borderColor: "#059669", color: "#ffffff" }}
-                >
-                  <Play size={16} /> Resume Work
-                </Button>
-                <Button
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => setCheckoutModalOpen(true)}
-                >
-                  <ArrowDownToLine size={16} /> Finish Session
-                </Button>
-              </>
-            ) : isWorking ? (
-              <>
-                <Button
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => void handleStartBreak()}
-                  style={{ color: "#d97706" }}
-                >
-                  <Coffee size={16} /> Take Break
-                </Button>
-                <Button
-                  disabled={busy}
-                  onClick={() => setCheckoutModalOpen(true)}
-                >
-                  <ArrowDownToLine size={16} /> Check out
-                </Button>
-              </>
-            ) : (
-              <Button
-                variant="secondary"
-                disabled={true}
-                title="Workday completed"
-              >
-                <Clock3 size={16} /> Workday Completed
-              </Button>
-            )}
-          </div>
-          {isOnBreak && (
-            <p style={{ fontSize: "12px", color: "#d97706", margin: "10px 0 0", textAlign: "center", fontWeight: 600 }}>
-              Session paused on break. Click "Resume Work" when ready to continue.
-            </p>
-          )}
-          {isCompleted && todayAttendance?.checkoutReason && (
-            <p style={{ fontSize: "12px", color: "#64748b", margin: "10px 0 0", textAlign: "center" }}>
-              Finalized ({todayAttendance.checkoutReason === "automatic_timeout" ? "Automatically checked out — report required" : todayAttendance.checkoutReason === "leaving_early" ? "Leaving Early" : todayAttendance.checkoutReason === "other" ? "Other Reason" : "Workday Complete"}).
-            </p>
-          )}
-          {!isWorkingDay && !isWorking && !isOnBreak && !isCompleted && (
-            <p style={{ fontSize: "12px", color: "#64748b", margin: "10px 0 0", textAlign: "center" }}>
-              {dayPolicy?.message}
-            </p>
-          )}
-        </section>
-        <section className="panel profile-panel">
-          <UserAvatar user={user} className="profile-avatar" />
-          <p className="eyebrow">YOUR PROFILE</p>
-          <h2>{user.name}</h2>
-          <p>{user.position || "Position not assigned"}</p>
-          <div className="profile-divider" />
-          <div className="profile-detail">
-            <span>Employee ID</span>
-            <strong>{user.employeeId || "Pending"}</strong>
-          </div>
-          <div className="profile-detail">
-            <span>Employment type</span>
-            <strong>{user.employmentType || "—"}</strong>
-          </div>
-          <div className="profile-detail">
-            <span>Department</span>
-            <strong>{user.department || "Unassigned"}</strong>
-          </div>
-        </section>
+        {renderTodayAtWorkPanel()}
+        {renderYourProfilePanel()}
       </div>
       <PendingAutoReport reports={data?.pendingAutoReports ?? []} notify={notify} onSubmitted={reload} timezone={data?.settings?.timezone} />
-      <OverviewCharts
-        data={data}
-        chartPeriod={chartPeriod}
-        onPeriodChange={setChartPeriod}
-        isWorking={isWorking}
-        isOnBreak={isOnBreak}
-        isCompleted={isCompleted}
-        liveElapsedMinutes={liveElapsedMinutes}
-        employeeAttendance={employeeAttendance}
-        isWorkingDay={isWorkingDay}
-        dayPolicy={dayPolicy}
-      />
+      <div className="employee-analytics-events-grid">
+        <OverviewCharts
+          data={data}
+          chartPeriod={chartPeriod}
+          onPeriodChange={setChartPeriod}
+          isWorking={isWorking}
+          isOnBreak={isOnBreak}
+          isCompleted={isCompleted}
+          liveElapsedMinutes={liveElapsedMinutes}
+          employeeAttendance={employeeAttendance}
+          isWorkingDay={isWorkingDay}
+          dayPolicy={dayPolicy}
+        />
+        {data?.today && (
+          <FutureEventsCard
+            user={user}
+            notify={notify}
+            today={data.today}
+          />
+        )}
+      </div>
       <CheckOutModal
         isOpen={checkoutModalOpen}
         onClose={() => setCheckoutModalOpen(false)}
-        onConfirmBreak={handleStartBreak}
         onConfirmCheckout={handleCheckoutConfirm}
       />
       <section className="panel attendance-board-panel" style={{ marginBottom: "16px" }}>
@@ -1395,15 +1386,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           />
         )}
       </section>
-      {data?.today && (
-        <div style={{ marginTop: "16px" }}>
-          <FutureEventsCard
-            user={user}
-            notify={notify}
-            today={data.today}
-          />
-        </div>
-      )}
     </div>
   );
 }

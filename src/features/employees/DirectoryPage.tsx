@@ -3,6 +3,7 @@ import { Search, ShieldCheck, UserPlus, Users } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
 import { api, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
+import { CustomSelect } from "../../components/ui/CustomSelect";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -233,56 +234,59 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
             <div className="dir-admin-body">
               <div className="dir-assign-fields">
                 <div className="dir-field">
-                  <label htmlFor="dir-assign-team">Team</label>
-                  <select
+                  <label id="dir-assign-team-label" htmlFor="dir-assign-team">Team</label>
+                  <CustomSelect
                     id="dir-assign-team"
-                    name="teamId"
+                    ariaLabelledBy="dir-assign-team-label"
                     required
                     value={selectedTeam}
-                    onChange={(event) => setSelectedTeam(event.target.value)}
-                  >
-                    <option value="">Choose team</option>
-                    {teams.map((team) => (
-                      <option key={team.id} value={team.id}>
-                        {team.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setSelectedTeam}
+                    placeholder="Choose team"
+                    options={teams.map((team) => ({
+                      value: String(team.id),
+                      label: team.name,
+                      badge: `${teamMemberCounts.get(team.name) ?? 0} ${(teamMemberCounts.get(team.name) ?? 0) === 1 ? "member" : "members"}`,
+                    }))}
+                  />
                 </div>
 
                 <div className="dir-field">
-                  <label htmlFor="dir-assign-person">Person</label>
-                  <select
+                  <label id="dir-assign-person-label" htmlFor="dir-assign-person">Person</label>
+                  <CustomSelect
                     id="dir-assign-person"
-                    name="employeeId"
+                    ariaLabelledBy="dir-assign-person-label"
                     required
+                    searchable
+                    searchPlaceholder="Search person..."
                     value={selectedEmployee}
-                    onChange={(event) => setSelectedEmployee(event.target.value)}
-                  >
-                    <option value="">Choose person</option>
-                    {assignablePeople.map((person) => {
+                    onChange={setSelectedEmployee}
+                    placeholder="Choose person"
+                    options={assignablePeople.map((person) => {
                       const shortId = shortEmployeeId(person.employeeId);
-                      return (
-                        <option key={person.id} value={person.id}>
-                          {person.name}{shortId ? ` (${shortId})` : ""}
-                        </option>
-                      );
+                      return {
+                        value: String(person.id),
+                        label: person.name,
+                        hint: person.position || person.department || undefined,
+                        badge: shortId || undefined,
+                      };
                     })}
-                  </select>
+                  />
                 </div>
 
                 <div className="dir-field">
-                  <label htmlFor="dir-assign-role">Role access</label>
-                  <select
+                  <label id="dir-assign-role-label" htmlFor="dir-assign-role">Role access</label>
+                  <CustomSelect
                     id="dir-assign-role"
-                    name="role"
+                    ariaLabelledBy="dir-assign-role-label"
                     value={role}
-                    onChange={(event) => setRole(event.target.value)}
-                  >
-                    <option value="employee">Employee access</option>
-                    <option value="team_lead">Team Lead access</option>
-                    <option value="hr">HR access</option>
-                  </select>
+                    onChange={setRole}
+                    searchable={false}
+                    options={[
+                      { value: "employee", label: "Employee access", hint: "Personal attendance, leave & tasks" },
+                      { value: "team_lead", label: "Team Lead access", hint: "Lead assigned team & events" },
+                      { value: "hr", label: "HR access", hint: "Company directory & attendance insights" },
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -336,9 +340,20 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
               </thead>
               <tbody>
                 {filtered.map((person) => (
-                  <tr key={person.id}>
+                  <tr
+                    key={person.id}
+                    className="table-row-interactive"
+                    onClick={() => setSelectedEmployeeId(person.id)}
+                  >
                     <td>
-                      <button className="table-person" onClick={() => setSelectedEmployeeId(person.id)}>
+                      <button
+                        type="button"
+                        className="table-person"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedEmployeeId(person.id);
+                        }}
+                      >
                         <UserAvatar
                           user={{ name: person.name, photoUrl: person.photoUrl }}
                           className="tiny-avatar"

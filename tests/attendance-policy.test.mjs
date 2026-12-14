@@ -82,6 +82,7 @@ before(async () => {
       APP_URL: "http://localhost:5173",
       NODE_ENV: "development",
       COMPANY_TIMEZONE: "Asia/Kolkata",
+      TEST_CURRENT_TIME: "08:30",
     },
     stdio: ["ignore", "ignore", "inherit"],
   });

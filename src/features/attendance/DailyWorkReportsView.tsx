@@ -12,6 +12,7 @@ import { api, durationLabel, formatDate, formatTime, shortEmployeeId } from "../
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { UserAvatar } from "../../components/ui/UserAvatar";
+import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
 
 export interface DailyWorkReportsViewProps {
   user: User;
@@ -26,6 +27,7 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
   const [search, setSearch] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const [selectedReport, setSelectedReport] = useState<DailyWorkReport | null>(null);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
 
   const loadReports = useCallback(async () => {
     setLoading(true);
@@ -78,17 +80,40 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
               <thead><tr><th>Employee</th><th>Work date</th><th>Active hours</th><th>Due date</th><th>Status</th></tr></thead>
               <tbody>
                 {automaticReports.map((entry) => (
-                  <tr key={entry.attendanceRecordId}>
+                  <tr
+                    key={entry.attendanceRecordId}
+                    className={entry.employeeRowId ? "table-row-interactive" : undefined}
+                    onClick={() => entry.employeeRowId && setSelectedEmployeeId(entry.employeeRowId)}
+                  >
                     <td>
-                      <div className="employee-cell-with-avatar">
-                        <UserAvatar user={{ name: entry.employeeName || "Employee", photoUrl: entry.photoUrl }} className="table-avatar" />
-                        <div>
-                          <strong className="emp-name-with-id">
-                            <span>{entry.employeeName}</span>
-                            {entry.employeeCode && <span className="emp-short-id">{shortEmployeeId(entry.employeeCode)}</span>}
-                          </strong>
+                      {entry.employeeRowId ? (
+                        <button
+                          type="button"
+                          className="table-person"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedEmployeeId(entry.employeeRowId!);
+                          }}
+                        >
+                          <UserAvatar user={{ name: entry.employeeName || "Employee", photoUrl: entry.photoUrl }} className="table-avatar" />
+                          <div>
+                            <strong className="emp-name-with-id">
+                              <span>{entry.employeeName}</span>
+                              {entry.employeeCode && <span className="emp-short-id">{shortEmployeeId(entry.employeeCode)}</span>}
+                            </strong>
+                          </div>
+                        </button>
+                      ) : (
+                        <div className="employee-cell-with-avatar">
+                          <UserAvatar user={{ name: entry.employeeName || "Employee", photoUrl: entry.photoUrl }} className="table-avatar" />
+                          <div>
+                            <strong className="emp-name-with-id">
+                              <span>{entry.employeeName}</span>
+                              {entry.employeeCode && <span className="emp-short-id">{shortEmployeeId(entry.employeeCode)}</span>}
+                            </strong>
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </td>
                     <td>{formatDate(entry.workDate)}</td>
                     <td>{durationLabel(entry.activeWorkMinutes)}</td>
@@ -152,11 +177,24 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
               </tr>
             </thead>
             <tbody>
-              {filteredReports.map((report) => (
-                <tr key={report.id}>
+              {filteredReports.map((report) => {
+                const clickableEmployeeId = user.role !== "employee" && report.employeeId ? report.employeeId : null;
+                return (
+                <tr
+                  key={report.id}
+                  className={clickableEmployeeId ? "table-row-interactive" : undefined}
+                  onClick={() => clickableEmployeeId && setSelectedEmployeeId(clickableEmployeeId)}
+                >
                   {user.role !== "employee" && (
                     <td>
-                      <div className="employee-cell-with-avatar">
+                      <button
+                        type="button"
+                        className="table-person"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (clickableEmployeeId) setSelectedEmployeeId(clickableEmployeeId);
+                        }}
+                      >
                         <UserAvatar user={{ name: report.employeeName || "Employee", photoUrl: report.photoUrl }} className="table-avatar" />
                         <div className="report-emp-cell">
                           <strong className="emp-name-with-id">
@@ -165,7 +203,7 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                           </strong>
                           <small className="table-sub">{report.department || "Team member"}</small>
                         </div>
-                      </div>
+                      </button>
                     </td>
                   )}
                   <td>
@@ -197,14 +235,18 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                     <button
                       type="button"
                       className="btn-view-report"
-                      onClick={() => setSelectedReport(report)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setSelectedReport(report);
+                      }}
                       title="View complete report"
                     >
                       View
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -314,6 +356,13 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
             </div>
           </div>
         </div>
+      )}
+      {selectedEmployeeId && (
+        <EmployeeAttendanceDetail
+          employeeId={selectedEmployeeId}
+          onClose={() => setSelectedEmployeeId(null)}
+          onEmployeeChange={setSelectedEmployeeId}
+        />
       )}
     </div>
   );

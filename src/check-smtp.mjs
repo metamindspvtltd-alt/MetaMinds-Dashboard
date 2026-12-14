@@ -1,3 +1,4 @@
+import "./load-env.mjs";
 import nodemailer from "nodemailer";
 import { getSmtpConfiguration } from "./smtp-config.mjs";
 

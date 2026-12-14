@@ -3,6 +3,7 @@
  * This is deliberately separate from ordinary development startup.
  * Usage: npm run reset:all -- --execute --confirm-delete-all-local-data
  */
+import "../src/load-env.mjs";
 import { createServer } from "node:net";
 import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";

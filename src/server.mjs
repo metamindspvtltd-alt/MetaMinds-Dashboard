@@ -1,10 +1,11 @@
+import "./load-env.mjs";
 import { createServer } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 import { createHash, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import nodemailer from "nodemailer";
-import { getSmtpConfiguration } from "./smtp-config.mjs";
+import { getEmailJsConfiguration, getSmtpConfiguration } from "./smtp-config.mjs";
 import { db, dataDir, encryptionKey } from "./database.mjs";
 import {
   attendanceProgress,
@@ -19,9 +20,20 @@ import {
   verifyPassword,
   workedMinutes,
 } from "./domain.mjs";
-import { applicationApprovedEmail, applicationInviteEmail, applicationOtpEmail, applicationSubmittedEmail } from "./email-templates.mjs";
+import {
+  applicationApprovedEmail,
+  applicationInviteEmail,
+  applicationOtpEmail,
+  applicationSubmittedEmail,
+  COMPANY_LOGO_BUFFER,
+  COMPANY_LOGO_CID,
+  COMPANY_LOGO_DATA_URI,
+  portalNoticeEmail,
+  resolveEmailLogoSrc,
+} from "./email-templates.mjs";
 import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_ELAPSED_MINUTES, ATTENDANCE_MAX_ELAPSED_MINUTES } from "./attendance-automation.mjs";
 import { employeeSelfService } from "./hr-self-service.mjs";
+import { generateTotpSecret, buildTotpUri, verifyTotpCode, renderQrCodeSvg } from "./authenticator.mjs";
 
 const port = Number(process.env.PORT || 3001);
 const host = process.env.HOST || "0.0.0.0";
@@ -44,6 +56,12 @@ const REQUIRED_APPLICATION_DOCUMENTS = [
   { key: "aadharFront", label: "Aadhaar Card (Front)", defaultFileName: "aadhaar-front" },
   { key: "aadharBack", label: "Aadhaar Card (Back)", defaultFileName: "aadhaar-back" },
 ];
+const INTERN_EXPERIENCE_DOCUMENTS = [
+  { key: "experienceLetter", label: "Experience Letter", defaultFileName: "experience-letter" },
+  { key: "paySlip", label: "Pay Slip", defaultFileName: "pay-slip" },
+  { key: "offerLetter", label: "Offer Letter", defaultFileName: "offer-letter" },
+];
+const ALL_APPLICATION_DOCUMENTS = [...REQUIRED_APPLICATION_DOCUMENTS, ...INTERN_EXPERIENCE_DOCUMENTS];
 const sessions = db.prepare(`
   SELECT s.token_hash, s.csrf_hash, s.expires_at, u.id AS user_id, u.email, u.role, u.active,
          e.id AS employee_row_id, e.employee_id, e.full_name, e.employment_type, e.position,
@@ -97,8 +115,54 @@ function readDbSmtpSettings() {
   }
 }
 
+function readDbEmailJsSettings() {
+  try {
+    const rows = db.prepare(`
+      SELECT key, value FROM company_settings
+      WHERE key IN ('emailjs_service_id', 'emailjs_template_id', 'emailjs_public_key', 'emailjs_private_key_enc', 'emailjs_from_name', 'emailjs_from_email', 'emailjs_logo_url')
+    `).all();
+    const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    let decryptedPrivateKey = "";
+    if (map.emailjs_private_key_enc) {
+      try {
+        decryptedPrivateKey = decryptPayload(map.emailjs_private_key_enc)?.privateKey || "";
+      } catch {
+        decryptedPrivateKey = "";
+      }
+    }
+    return {
+      serviceId: (map.emailjs_service_id || "").trim(),
+      templateId: (map.emailjs_template_id || "").trim(),
+      publicKey: (map.emailjs_public_key || "").trim(),
+      privateKey: decryptedPrivateKey,
+      hasPrivateKey: Boolean(decryptedPrivateKey),
+      fromName: (map.emailjs_from_name || "MetaMinds Pvt. Ltd.").trim(),
+      fromEmail: (map.emailjs_from_email || "").trim(),
+      logoUrl: (map.emailjs_logo_url || "").trim(),
+    };
+  } catch {
+    return {
+      serviceId: "",
+      templateId: "",
+      publicKey: "",
+      privateKey: "",
+      hasPrivateKey: false,
+      fromName: "MetaMinds Pvt. Ltd.",
+      fromEmail: "",
+      logoUrl: "",
+    };
+  }
+}
+
 function ceoNotificationEmailAddress() {
   return process.env.CEO_NOTIFICATION_EMAIL?.trim() || getSetting("ceo_notification_email")?.trim() || "";
+}
+
+function resolvedCompanyLogoUrl() {
+  const envUrl = process.env.COMPANY_LOGO_URL?.trim() || process.env.EMAILJS_LOGO_URL?.trim() || "";
+  if (/^https:\/\//i.test(envUrl)) return envUrl;
+  const dbLogo = (getSetting("emailjs_logo_url") || "").trim();
+  return /^https:\/\//i.test(dbLogo) ? dbLogo : "";
 }
 
 function smtpConfiguration() {
@@ -120,6 +184,95 @@ function smtpConfiguration() {
     return { ...dbConfig, source: dbConfig.configured ? "database" : "none" };
   }
   return { ...envConfig, source: "none" };
+}
+
+function emailJsConfiguration() {
+  const envConfig = getEmailJsConfiguration(process.env);
+  if (envConfig.configured) {
+    return { ...envConfig, logoUrl: envConfig.logoUrl || resolvedCompanyLogoUrl(), source: "env" };
+  }
+  const dbSettings = readDbEmailJsSettings();
+  if (dbSettings.serviceId || dbSettings.templateId || dbSettings.publicKey) {
+    const dbConfig = getEmailJsConfiguration({
+      EMAILJS_SERVICE_ID: dbSettings.serviceId,
+      EMAILJS_TEMPLATE_ID: dbSettings.templateId,
+      EMAILJS_PUBLIC_KEY: dbSettings.publicKey,
+      EMAILJS_PRIVATE_KEY: dbSettings.privateKey,
+      EMAILJS_FROM_NAME: dbSettings.fromName,
+      EMAILJS_FROM_EMAIL: dbSettings.fromEmail,
+      EMAILJS_LOGO_URL: dbSettings.logoUrl,
+    });
+    return { ...dbConfig, source: dbConfig.configured ? "database" : "none" };
+  }
+  return { ...envConfig, logoUrl: envConfig.logoUrl || resolvedCompanyLogoUrl(), source: "none" };
+}
+
+/**
+ * Resolves the active company mail provider across Official Company SMTP and EmailJS.
+ */
+function mailProviderConfiguration() {
+  const smtp = smtpConfiguration();
+  const emailjs = emailJsConfiguration();
+  let preferred = "";
+  try {
+    preferred = (getSetting("mail_provider") || "").trim().toLowerCase();
+  } catch {
+    preferred = "";
+  }
+
+  if (preferred === "emailjs" && emailjs.configured) {
+    return {
+      provider: "emailjs",
+      configured: true,
+      source: emailjs.source,
+      message: "",
+      from: emailjs.fromEmail || smtp.from || "noreply@metaminds.local",
+      smtp,
+      emailjs,
+    };
+  }
+  if (preferred === "smtp" && smtp.configured) {
+    return {
+      provider: "smtp",
+      configured: true,
+      source: smtp.source,
+      message: "",
+      from: smtp.from,
+      smtp,
+      emailjs,
+    };
+  }
+  if (smtp.configured) {
+    return {
+      provider: "smtp",
+      configured: true,
+      source: smtp.source,
+      message: "",
+      from: smtp.from,
+      smtp,
+      emailjs,
+    };
+  }
+  if (emailjs.configured) {
+    return {
+      provider: "emailjs",
+      configured: true,
+      source: emailjs.source,
+      message: "",
+      from: emailjs.fromEmail || "noreply@metaminds.local",
+      smtp,
+      emailjs,
+    };
+  }
+  return {
+    provider: preferred === "emailjs" ? "emailjs" : "smtp",
+    configured: false,
+    source: "none",
+    message: preferred === "emailjs" ? emailjs.message : smtp.message,
+    from: smtp.from,
+    smtp,
+    emailjs,
+  };
 }
 
 class HttpError extends Error {
@@ -212,6 +365,160 @@ function currentDateInZone(zone = getSetting("timezone") || "Asia/Kolkata", date
   }).format(date);
 }
 
+function currentTimeInZone(zone = getSetting("timezone") || "Asia/Kolkata", date = new Date(), context) {
+  if (process.env.NODE_ENV !== "production") {
+    const testHeader = context?.headers?.["x-test-time"] || context?.req?.headers?.["x-test-time"];
+    if (testHeader && /^([01]\d|2[0-3]):[0-5]\d$/.test(testHeader)) {
+      return testHeader;
+    }
+    if (process.env.TEST_CURRENT_TIME && /^([01]\d|2[0-3]):[0-5]\d$/.test(process.env.TEST_CURRENT_TIME)) {
+      return process.env.TEST_CURRENT_TIME;
+    }
+  }
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const hh = parts.find((p) => p.type === "hour")?.value || "00";
+  const mm = parts.find((p) => p.type === "minute")?.value || "00";
+  return `${hh === "24" ? "00" : hh}:${mm}`;
+}
+
+const MEETING_ALARM_LEAD_MS = 5 * 60_000;
+
+/**
+ * Resolve the current instant in UTC, honoring dev/test date and time overrides when active.
+ */
+function effectiveClockInstant(zone = getSetting("timezone") || "Asia/Kolkata", context = null) {
+  const now = new Date();
+  if (process.env.NODE_ENV !== "production") {
+    const headerDate = context?.headers?.["x-test-date"] || context?.req?.headers?.["x-test-date"];
+    const headerTime = context?.headers?.["x-test-time"] || context?.req?.headers?.["x-test-time"];
+    const envDate = process.env.TEST_CURRENT_DATE;
+    const envTime = process.env.TEST_CURRENT_TIME;
+    const dateOverride = headerDate && /^\d{4}-\d{2}-\d{2}$/.test(headerDate)
+      ? headerDate
+      : (envDate && /^\d{4}-\d{2}-\d{2}$/.test(envDate) ? envDate : null);
+    const timeOverride = headerTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(headerTime)
+      ? headerTime
+      : (envTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(envTime) ? envTime : null);
+    if (dateOverride || timeOverride) {
+      const targetDate = dateOverride || currentDateInZone(zone, now, context);
+      const targetTime = timeOverride || currentTimeInZone(zone, now, context);
+      return localDateTimeToUtc(targetDate, targetTime, zone);
+    }
+  }
+  return now;
+}
+
+/**
+ * Convert an event date + local HH:MM string in the company timezone into a UTC ISO string.
+ */
+function safeEventStartIso(eventDate, startTime, zone) {
+  try {
+    return localDateTimeToUtc(eventDate, startTime, zone).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Collect active user IDs who should receive the pre-meeting alarm for a scheduled event.
+ */
+function resolveEventAlarmRecipients(audience, createdBy) {
+  const userIds = new Set();
+  if (typeof audience === "string" && audience.startsWith("team:")) {
+    const teamId = Number(audience.slice(5));
+    if (Number.isInteger(teamId) && teamId > 0) {
+      const rows = db.prepare(`
+        SELECT DISTINCT u.id
+        FROM team_members tm
+        JOIN employees e ON e.id = tm.employee_id
+        JOIN users u ON u.id = e.user_id AND u.active = 1
+        WHERE tm.team_id = ?
+      `).all(teamId);
+      for (const row of rows) userIds.add(row.id);
+    }
+    if (createdBy) {
+      const creator = db.prepare("SELECT id FROM users WHERE id = ? AND active = 1").get(createdBy);
+      if (creator) userIds.add(creator.id);
+    }
+    return [...userIds];
+  }
+  const activeUsers = db.prepare("SELECT id FROM users WHERE active = 1").all();
+  for (const row of activeUsers) userIds.add(row.id);
+  return [...userIds];
+}
+
+/**
+ * Dispatch a one-time 5-minute pre-meeting alarm notification for any upcoming event entering its lead window.
+ */
+function processUpcomingMeetingAlarms(context = null) {
+  const timezone = getSetting("timezone") || "Asia/Kolkata";
+  const nowInstant = effectiveClockInstant(timezone, context);
+  const nowMs = nowInstant.valueOf();
+  const today = currentDateInZone(timezone, nowInstant, context);
+  const candidates = db.prepare(`
+    SELECT ce.id, ce.title, ce.description, ce.event_date AS eventDate,
+           ce.start_time AS startTime, ce.end_time AS endTime,
+           ce.audience, ce.created_by AS createdBy,
+           creator_emp.id AS creatorEmployeeId
+    FROM company_events ce
+    LEFT JOIN employees creator_emp ON creator_emp.user_id = ce.created_by
+    WHERE ce.event_date IN (?, date(?, '+1 day'))
+    ORDER BY ce.event_date ASC, ce.start_time ASC
+  `).all(today, today);
+
+  if (!candidates.length) return [];
+
+  const triggeredEventIds = [];
+  const markAlert = db.prepare(`
+    INSERT OR IGNORE INTO event_reminder_alerts (event_id, user_id, reminder_type)
+    VALUES (?, ?, '5m_before')
+  `);
+
+  withTransaction(() => {
+    for (const ev of candidates) {
+      const startIso = safeEventStartIso(ev.eventDate, ev.startTime, timezone);
+      if (!startIso) continue;
+      const diffMs = Date.parse(startIso) - nowMs;
+      if (diffMs < 0 || diffMs > MEETING_ALARM_LEAD_MS) continue;
+
+      const minsLeft = diffMs === 0 ? 0 : Math.max(1, Math.ceil(diffMs / 60_000));
+      const alarmTitle = minsLeft === 0
+        ? `Meeting starting now: ${ev.title}`
+        : `Meeting starting in ${minsLeft} min: ${ev.title}`;
+      const alarmMessage = `${ev.title} runs ${ev.startTime}–${ev.endTime} (${ev.eventDate})${ev.description ? ` · ${ev.description}` : ""}.`;
+      const recipients = resolveEventAlarmRecipients(ev.audience, ev.createdBy);
+      for (const recipientId of recipients) {
+        const res = markAlert.run(ev.id, recipientId);
+        if (res.changes !== 1) continue;
+        notifyUser(recipientId, "meeting_alarm", alarmTitle, alarmMessage, ev.creatorEmployeeId ?? null, {
+          kind: "meeting_alarm",
+          eventId: ev.id,
+          eventDate: ev.eventDate,
+          startTime: ev.startTime,
+          endTime: ev.endTime,
+          minutesUntilStart: minsLeft,
+        });
+      }
+      triggeredEventIds.push(ev.id);
+    }
+  });
+  return triggeredEventIds;
+}
+
+function normalizeIdentityText(value) {
+  return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function normalizePhoneDigits(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
 function safeUser(user) {
   if (!user) return null;
   let branch = "Head Office";
@@ -253,13 +560,24 @@ function setCookies(res, values) {
   res.setHeader("Set-Cookie", values);
 }
 
-function csrfToken(res, cookieJar, session) {
-  if (cookieJar.mm_csrf && (!session || timingSafeHashEqual(hash(cookieJar.mm_csrf), session.csrf_hash))) return cookieJar.mm_csrf;
+const SESSION_TTL_SECONDS = 16 * 60 * 60;
+const SESSION_RENEW_THRESHOLD_MS = 12 * 60 * 60 * 1000;
+
+function csrfToken(res, cookieJar, session, renewedSession = false) {
+  if (cookieJar.mm_csrf && (!session || timingSafeHashEqual(hash(cookieJar.mm_csrf), session.csrf_hash))) {
+    if (renewedSession && session) {
+      setCookies(res, [
+        cookieHeader("mm_session", cookieJar.mm_session, SESSION_TTL_SECONDS, true),
+        cookieHeader("mm_csrf", cookieJar.mm_csrf, SESSION_TTL_SECONDS, false),
+      ]);
+    }
+    return cookieJar.mm_csrf;
+  }
   const value = randomBytes(32).toString("base64url");
   if (session) db.prepare("UPDATE sessions SET csrf_hash = ? WHERE token_hash = ?").run(hash(value), session.token_hash);
   setCookies(res, [
-    ...(session ? [cookieHeader("mm_session", cookieJar.mm_session, 8 * 60 * 60, true)] : []),
-    cookieHeader("mm_csrf", value, 8 * 60 * 60, false),
+    ...(session ? [cookieHeader("mm_session", cookieJar.mm_session, SESSION_TTL_SECONDS, true)] : []),
+    cookieHeader("mm_csrf", value, SESSION_TTL_SECONDS, false),
   ]);
   return value;
 }
@@ -271,10 +589,18 @@ function getSession(req, res) {
   if (!session || !session.active) {
     db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(jar.mm_session));
     const csrf = jar.mm_csrf || randomBytes(32).toString("base64url");
-    setCookies(res, [cookieHeader("mm_session", "", 0, true), cookieHeader("mm_csrf", csrf, 8 * 60 * 60, false)]);
+    setCookies(res, [cookieHeader("mm_session", "", 0, true), cookieHeader("mm_csrf", csrf, SESSION_TTL_SECONDS, false)]);
     return { user: null, csrf, jar: { ...jar, mm_csrf: csrf } };
   }
-  return { user: session, csrf: csrfToken(res, jar, session), jar };
+  let renewedSession = false;
+  const remainingMs = Date.parse(session.expires_at) - Date.now();
+  if (!Number.isFinite(remainingMs) || remainingMs < SESSION_RENEW_THRESHOLD_MS) {
+    const nextExpiry = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+    db.prepare("UPDATE sessions SET expires_at = ? WHERE token_hash = ?").run(nextExpiry, session.token_hash);
+    session.expires_at = nextExpiry;
+    renewedSession = true;
+  }
+  return { user: session, csrf: csrfToken(res, jar, session, renewedSession), jar };
 }
 
 function requireUser(context) {
@@ -371,6 +697,77 @@ function requiredString(value, field, maxLength, minLength = 1) {
   return result;
 }
 
+function validateInternProfile(value, employmentType, application) {
+  if (employmentType !== "intern") return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    fail(400, "Intern agreement details are required.");
+  }
+  const experienceLevel = value.experienceLevel;
+  if (!["fresher", "experienced"].includes(experienceLevel)) {
+    fail(400, "Choose Fresher or Experienced.");
+  }
+  const designation = requiredString(value.designation, "Intern designation", 120, 2);
+  const reportingManager = requiredString(value.reportingManager, "Reporting manager", 120, 2);
+  const companyName = typeof value.companyName === "string" ? value.companyName.trim().slice(0, 120) : "";
+  const companyContact = typeof value.companyContact === "string" ? value.companyContact.trim().slice(0, 25) : "";
+  if (experienceLevel === "experienced") {
+    requiredString(companyName, "Previous company name", 120, 2);
+    requiredString(companyContact, "Previous company contact number", 25, 10);
+  }
+
+  const agreement = value.agreement;
+  if (!agreement || typeof agreement !== "object" || Array.isArray(agreement)) {
+    fail(400, "Intern agreement acceptance is required.");
+  }
+  const legalName = requiredString(agreement.legalName, "Typed legal name", 120, 2);
+  if (normalizeIdentityText(legalName) !== normalizeIdentityText(application.fullName)) {
+    fail(400, "Typed legal name must match your full legal name.");
+  }
+  if (
+    agreement.readComplete !== true
+    || agreement.agreeTerms !== true
+    || agreement.trueInformation !== true
+  ) {
+    fail(400, "Complete all three intern agreement acknowledgements.");
+  }
+
+  const signatureDataUrl = requiredString(value.signatureDataUrl, "Intern signature", 3 * 1024 * 1024, 20);
+  let signature;
+  try {
+    signature = validateUploadedDataUrl(signatureDataUrl, {
+      allowPdf: false,
+      maxBytes: 2 * 1024 * 1024,
+      fieldLabel: "Intern signature",
+    }).dataUrl;
+  } catch (error) {
+    fail(400, error instanceof Error ? error.message : "Intern signature is invalid.");
+  }
+
+  return {
+    profile: {
+      experienceLevel,
+      designation,
+      reportingManager,
+      ...(experienceLevel === "experienced" ? { companyName, companyContact } : {}),
+      agreement: {
+        fullName: application.fullName,
+        email: application.email,
+        mobile: application.phone,
+        position: application.position,
+        department: application.department,
+        startDate: application.proposedJoiningDate,
+        reportingManager,
+        workMode: application.workMode,
+        legalName,
+        readComplete: true,
+        agreeTerms: true,
+        trueInformation: true,
+      },
+    },
+    signature,
+  };
+}
+
 function requiredPositiveInteger(value, field) {
   const result = Number(value);
   if (!Number.isSafeInteger(result) || result < 1) fail(400, `${field} is invalid.`);
@@ -388,8 +785,11 @@ function audit(actor, action, entityType, entityId) {
   db.prepare("INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id) VALUES (?, ?, ?, ?)").run(actor ?? null, action, entityType, String(entityId));
 }
 
-function notifyUser(userId, category, title, message) {
-  db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (?, ?, ?, ?)").run(userId, category, title, message);
+function notifyUser(userId, category, title, message, actorEmployeeId = null, metadata = null) {
+  const metadataJson = metadata ? JSON.stringify(metadata) : null;
+  db.prepare(
+    "INSERT INTO notifications(user_id, category, title, message, actor_employee_id, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(userId, category, title, message, actorEmployeeId ?? null, metadataJson);
 }
 
 function encryptPayload(payload) {
@@ -406,18 +806,19 @@ function decryptPayload(value) {
   return JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8"));
 }
 
-function queueEmailMessage(recipient, subject, text, html) {
-  if (!recipient || !smtpConfiguration().configured) return null;
+function queueEmailMessage(recipient, subject, text, html, meta = null) {
+  const mailConfig = mailProviderConfiguration();
+  if (!recipient || !mailConfig.configured) return null;
   const result = db.prepare("INSERT INTO email_outbox(recipient, subject, encrypted_payload) VALUES (?, ?, ?)").run(
     recipient,
     subject,
-    encryptPayload({ text, ...(html ? { html } : {}) }),
+    encryptPayload({ text, ...(html ? { html } : {}), ...(meta ? { meta } : {}) }),
   );
   return Number(result.lastInsertRowid);
 }
 
-function queueEmail(recipient, subject, text, html) {
-  return queueEmailMessage(recipient, subject, text, html) !== null;
+function queueEmail(recipient, subject, text, html, meta = null) {
+  return queueEmailMessage(recipient, subject, text, html, meta) !== null;
 }
 
 function classifySmtpFailure(error) {
@@ -431,13 +832,19 @@ function classifySmtpFailure(error) {
   if (safeCode === "EAUTH" || responseCode === 535) {
     return {
       safeCode,
-      userMessage: "SMTP authentication failed (EAUTH). For Gmail, use smtp.gmail.com, port 465 with SMTP_SECURE=true, and a Google App Password in SMTP_PASSWORD.",
+      userMessage: "SMTP authentication failed (EAUTH). For Gmail/Workspace, use a 16-character Google App Password in SMTP Password, and ensure SMTP Username matches the Gmail account.",
+    };
+  }
+  if (responseCode === 550 || responseCode === 553) {
+    return {
+      safeCode,
+      userMessage: `Sender address rejected (${responseCode}). Ensure From Email matches your authenticated SMTP Username or verified domain alias.`,
     };
   }
   if (["ECONNECTION", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "ESOCKET"].includes(safeCode)) {
     return {
       safeCode,
-      userMessage: `Could not connect to SMTP server (${safeCode}). Check SMTP_HOST, SMTP_PORT, SMTP_SECURE, and network connectivity.`,
+      userMessage: `Could not connect to SMTP server (${safeCode}). Check SMTP host/port/TLS or switch temporarily to EmailJS API in Settings -> Email Delivery.`,
     };
   }
   return {
@@ -446,56 +853,236 @@ function classifySmtpFailure(error) {
   };
 }
 
+function prepareSmtpMailOptions({ from, to, subject, text, html }) {
+  if (!html) {
+    return { from, to, subject, text };
+  }
+  const normalizedHtml = html.includes(COMPANY_LOGO_DATA_URI)
+    ? html.replaceAll(COMPANY_LOGO_DATA_URI, `cid:${COMPANY_LOGO_CID}`)
+    : html;
+  const needsCidLogo = normalizedHtml.includes(`cid:${COMPANY_LOGO_CID}`);
+  return {
+    from,
+    to,
+    subject,
+    text,
+    html: normalizedHtml,
+    ...(needsCidLogo
+      ? {
+          attachments: [
+            {
+              filename: "Company_Logo.png",
+              content: COMPANY_LOGO_BUFFER,
+              cid: COMPANY_LOGO_CID,
+              contentType: "image/png",
+              contentDisposition: "inline",
+            },
+          ],
+        }
+      : {}),
+  };
+}
+
+function buildEmailJsTemplateParams(emailjsConfig, { to, toName, subject, text, html, meta }) {
+  const recipientName = (toName || meta?.fullName || to.split("@")[0] || "Candidate").trim();
+  const replyEmail = emailjsConfig.fromEmail || ceoNotificationEmailAddress() || "noreply@metaminds.local";
+  return {
+    to_email: to,
+    email: to,
+    recipient: to,
+    to_name: recipientName,
+    name: recipientName,
+    from_name: emailjsConfig.fromName || "MetaMinds Pvt. Ltd.",
+    from_email: replyEmail,
+    reply_to: replyEmail,
+    logo_url: resolveEmailLogoSrc(appUrl.origin, emailjsConfig.logoUrl || resolvedCompanyLogoUrl()),
+    subject,
+    message: text,
+    message_html: html || text,
+    html: html || text,
+    invite_url: meta?.inviteUrl || "",
+    otp_code: meta?.otpCode || "",
+  };
+}
+
+/**
+ * Dispatches an email through EmailJS REST API, flagging browser-only restrictions when no private access token is accepted.
+ */
+async function sendViaEmailJs(emailjsConfig, { to, toName, subject, text, html, meta }) {
+  const templateParams = buildEmailJsTemplateParams(emailjsConfig, { to, toName, subject, text, html, meta });
+  const requestBody = {
+    service_id: emailjsConfig.serviceId,
+    template_id: emailjsConfig.templateId,
+    user_id: emailjsConfig.publicKey,
+    ...(emailjsConfig.privateKey ? { accessToken: emailjsConfig.privateKey } : {}),
+    template_params: templateParams,
+  };
+  try {
+    const response = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.ok) {
+      return { ok: true, templateParams };
+    }
+    const bodyText = (await response.text().catch(() => "")).trim().slice(0, 240);
+    const nonBrowserBlocked = response.status === 403 && (
+      !emailjsConfig.privateKey ||
+      /non-browser|server-side|client-side|browser|strict|private key|access|disabled/i.test(bodyText)
+    );
+    return {
+      ok: false,
+      browserRequired: nonBrowserBlocked,
+      templateParams,
+      userMessage: nonBrowserBlocked
+        ? "EmailJS API Settings must allow Hybrid/Server-side requests with your Private Key saved in Portal Settings."
+        : `EmailJS rejected delivery (${response.status}): ${bodyText || "Verify Service ID, Template ID, and Public Key."}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      browserRequired: false,
+      templateParams,
+      userMessage: `Could not reach EmailJS API (${error instanceof Error ? error.message : "network error"}).`,
+    };
+  }
+}
+
+function companionSmtpTransportConfig(baseTransport) {
+  if (!baseTransport.requireTLS) return null;
+  if (Number(baseTransport.port) === 465) {
+    return { ...baseTransport, port: 587, secure: false, requireTLS: true };
+  }
+  if (Number(baseTransport.port) === 587) {
+    return { ...baseTransport, port: 465, secure: true, requireTLS: true };
+  }
+  return null;
+}
+
+/**
+ * Verifies or delivers over SMTP, automatically trying companion TLS port (465 <-> 587) on connection/socket failures.
+ */
+async function executeSmtpOperation(smtpConfig, callback) {
+  const primary = nodemailer.createTransport(smtpConfig.transport);
+  try {
+    return await callback(primary);
+  } catch (primaryError) {
+    const safeCode = typeof primaryError?.code === "string" ? primaryError.code : "";
+    const fallbackTransport = ["ECONNECTION", "ECONNREFUSED", "ETIMEDOUT", "ESOCKET"].includes(safeCode)
+      ? companionSmtpTransportConfig(smtpConfig.transport)
+      : null;
+    if (!fallbackTransport) throw primaryError;
+    const secondary = nodemailer.createTransport(fallbackTransport);
+    try {
+      return await callback(secondary);
+    } finally {
+      try {
+        secondary.close?.();
+      } catch {}
+    }
+  } finally {
+    try {
+      primary.close?.();
+    } catch (closeError) {
+      console.error("SMTP transport close failed", { error: closeError?.code ?? "SMTP_CLOSE_FAILED" });
+    }
+  }
+}
+
 function smtpTransport() {
   const configuration = smtpConfiguration();
   return configuration.configured ? nodemailer.createTransport(configuration.transport) : null;
 }
 
-async function deliverOutboxMessage(message, transport, fromAddress) {
+async function deliverOutboxMessage(message, transport, mailConfig) {
   const claimed = db.prepare("UPDATE email_outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ? AND status = 'pending'").run(message.id);
-  if (claimed.changes !== 1) return false;
+  if (claimed.changes !== 1) return { sent: false, browserRequired: false };
   let payload;
   try {
     payload = decryptPayload(message.encrypted_payload);
   } catch (error) {
     db.prepare("UPDATE email_outbox SET status = 'pending', last_error = ? WHERE id = ?")
       .run(`Outbox payload could not be decrypted (${error.code ?? "DECRYPTION_FAILED"})`, message.id);
-    return false;
+    return { sent: false, browserRequired: false };
   }
+
+  if (mailConfig.provider === "emailjs") {
+    const res = await sendViaEmailJs(mailConfig.emailjs, {
+      to: message.recipient,
+      toName: payload.meta?.fullName,
+      subject: message.subject,
+      text: payload.text,
+      html: payload.html,
+      meta: payload.meta,
+    });
+    if (res.ok) {
+      db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
+      return { sent: true, browserRequired: false };
+    }
+    if (res.browserRequired) {
+      db.prepare("UPDATE email_outbox SET status = 'pending', attempts = MAX(0, attempts - 1), last_error = ? WHERE id = ?")
+        .run("EMAILJS_BROWSER_REQUIRED", message.id);
+      return { sent: false, browserRequired: true, templateParams: res.templateParams };
+    }
+    db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = ? WHERE id = ?")
+      .run(res.userMessage, message.id);
+    return { sent: false, browserRequired: false };
+  }
+
   try {
-    await transport.sendMail({
-      from: fromAddress,
+    const mailOptions = prepareSmtpMailOptions({
+      from: mailConfig.from,
       to: message.recipient,
       subject: message.subject,
       text: payload.text,
-      ...(payload.html ? { html: payload.html } : {}),
+      html: payload.html,
     });
+    if (transport) {
+      await transport.sendMail(mailOptions);
+    } else {
+      await executeSmtpOperation(mailConfig.smtp, async (activeTransport) => {
+        await activeTransport.sendMail(mailOptions);
+      });
+    }
     db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
-    return true;
+    return { sent: true, browserRequired: false };
   } catch (error) {
     const { userMessage } = classifySmtpFailure(error);
     db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = ? WHERE id = ?")
       .run(userMessage, message.id);
-    return false;
+    return { sent: false, browserRequired: false };
   }
 }
 
-async function deliverOutboxMessageById(messageId) {
-  if (!messageId) return false;
-  const configuration = smtpConfiguration();
-  if (!configuration.configured) return false;
+async function deliverOutboxMessageDetailed(messageId) {
+  if (!messageId) return { sent: false, browserRelay: null };
+  const mailConfig = mailProviderConfiguration();
+  if (!mailConfig.configured) return { sent: false, browserRelay: null };
   const message = db.prepare("SELECT * FROM email_outbox WHERE id = ? AND status = 'pending' AND attempts < 8").get(messageId);
-  if (!message) return false;
-  const transport = nodemailer.createTransport(configuration.transport);
-  try {
-    return await deliverOutboxMessage(message, transport, configuration.from);
-  } finally {
-    try {
-      transport.close?.();
-    } catch (error) {
-      console.error("SMTP transport close failed", { error: error.code ?? "SMTP_CLOSE_FAILED" });
-    }
+  if (!message) return { sent: false, browserRelay: null };
+  const result = await deliverOutboxMessage(message, null, mailConfig);
+  if (result.sent) return { sent: true, browserRelay: null };
+  if (result.browserRequired && mailConfig.provider === "emailjs") {
+    return {
+      sent: false,
+      browserRelay: {
+        provider: "emailjs",
+        outboxId: message.id,
+        serviceId: mailConfig.emailjs.serviceId,
+        templateId: mailConfig.emailjs.templateId,
+        publicKey: mailConfig.emailjs.publicKey,
+        templateParams: result.templateParams,
+      },
+    };
   }
+  return { sent: false, browserRelay: null };
+}
+
+async function deliverOutboxMessageById(messageId) {
+  const result = await deliverOutboxMessageDetailed(messageId);
+  return result.sent;
 }
 
 async function drainOutbox() {
@@ -503,14 +1090,16 @@ async function drainOutbox() {
   drainingOutbox = true;
   let transport = null;
   try {
-    const configuration = smtpConfiguration();
-    if (!configuration.configured) return;
-    transport = nodemailer.createTransport(configuration.transport);
+    const mailConfig = mailProviderConfiguration();
+    if (!mailConfig.configured) return;
+    if (mailConfig.provider === "smtp") {
+      transport = nodemailer.createTransport(mailConfig.smtp.transport);
+    }
     for (let pass = 0; pass < 10; pass += 1) {
       const messages = db.prepare("SELECT * FROM email_outbox WHERE status = 'pending' AND attempts < 8 ORDER BY id LIMIT 10").all();
       if (!messages.length) break;
       for (const message of messages) {
-        await deliverOutboxMessage(message, transport, configuration.from);
+        await deliverOutboxMessage(message, transport, mailConfig);
       }
     }
   } catch (error) {
@@ -569,11 +1158,11 @@ function makeSession(res, userId) {
     hash(rawSession),
     hash(csrf),
     userId,
-    new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
+    new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString(),
   );
   setCookies(res, [
-    cookieHeader("mm_session", rawSession, 8 * 60 * 60, true),
-    cookieHeader("mm_csrf", csrf, 8 * 60 * 60, false),
+    cookieHeader("mm_session", rawSession, SESSION_TTL_SECONDS, true),
+    cookieHeader("mm_csrf", csrf, SESSION_TTL_SECONDS, false),
   ]);
   return { rawSession, csrf };
 }
@@ -638,6 +1227,231 @@ function activePeopleSummary(today, employeeIds = null) {
   `).all(...params);
 }
 
+function buildPersonalAttendanceSnapshot(employee, today, settings, holidaysMap, expectedMinutes) {
+  let attendance = db.prepare(`
+    SELECT id, employee_id AS employeeId, attendance_date AS date, attendance_date,
+           check_in AS checkIn, check_out AS checkOut, worked_minutes AS workedMinutes,
+           check_in, check_out, worked_minutes,
+           break_minutes AS breakMinutes, break_minutes,
+           status, checkout_reason AS checkoutReason, checkout_reason,
+           checkout_note AS checkoutNote, checkout_note
+    FROM attendance_records WHERE employee_id = ? AND attendance_date = ?
+  `).get(employee.id, today);
+
+  if (!attendance) {
+    attendance = db.prepare(`
+      SELECT id, employee_id AS employeeId, attendance_date AS date, attendance_date,
+             check_in AS checkIn, check_out AS checkOut, worked_minutes AS workedMinutes,
+             check_in, check_out, worked_minutes,
+             break_minutes AS breakMinutes, break_minutes,
+             status, checkout_reason AS checkoutReason, checkout_reason,
+             checkout_note AS checkoutNote, checkout_note
+      FROM attendance_records WHERE employee_id = ? AND check_out IS NULL
+      ORDER BY attendance_date DESC, check_in DESC LIMIT 1
+    `).get(employee.id);
+  }
+
+  let activeBreak = null;
+  let totalBreakMinutes = attendance?.break_minutes ?? 0;
+  if (attendance && !attendance.check_out) {
+    activeBreak = db.prepare(`
+      SELECT * FROM attendance_breaks WHERE attendance_record_id = ? AND break_end IS NULL ORDER BY break_start DESC LIMIT 1
+    `).get(attendance.id);
+    const breakSumRow = db.prepare(`
+      SELECT SUM(MAX(0, CAST((julianday(COALESCE(break_end, 'now')) - julianday(break_start)) * 1440 AS INTEGER))) AS total
+      FROM attendance_breaks WHERE attendance_record_id = ?
+    `).get(attendance.id);
+    totalBreakMinutes = breakSumRow?.total || 0;
+  }
+
+  const elapsedSessionMinutes = attendance
+    ? Math.max(0, Math.floor(((attendance.check_out ? Date.parse(attendance.check_out) : Date.now()) - Date.parse(attendance.check_in)) / 60000))
+    : null;
+  const liveWorkedMinutes = attendance
+    ? (attendance.check_out
+        ? (attendance.worked_minutes ?? 0)
+        : Math.max(0, elapsedSessionMinutes - totalBreakMinutes))
+    : null;
+  const automationStart = db.prepare("SELECT activated_at FROM attendance_automation_policy WHERE id = 1").get()?.activated_at;
+  const automationEligible = attendance && automationStart && attendance.check_in >= automationStart;
+  const autoCheckoutAt = automationEligible
+    ? new Date(Date.parse(attendance.check_in) + ATTENDANCE_MAX_ELAPSED_MINUTES * 60_000).toISOString()
+    : null;
+
+  const sessionStatus = attendance
+    ? (attendance.check_out ? "completed" : (activeBreak ? "on_break" : "active"))
+    : null;
+
+  const progress = liveWorkedMinutes !== null
+    ? attendanceProgress(liveWorkedMinutes, expectedMinutes)
+    : null;
+
+  const liveAttendance = attendance
+    ? {
+        ...attendance,
+        status: sessionStatus,
+        workedMinutes: liveWorkedMinutes,
+        worked_minutes: liveWorkedMinutes,
+        breakMinutes: totalBreakMinutes,
+        break_minutes: totalBreakMinutes,
+        activeBreakStart: activeBreak?.break_start ?? null,
+        activeWorkMinutes: liveWorkedMinutes,
+        elapsedSessionMinutes,
+        autoCheckoutAt,
+        progress,
+      }
+    : null;
+
+  const attendanceTrend = db.prepare(`
+    SELECT attendance_date AS date, 1 AS present,
+      CASE
+        WHEN worked_minutes IS NOT NULL THEN worked_minutes
+        WHEN check_out IS NULL THEN MAX(0, CAST((julianday('now') - julianday(check_in)) * 1440 AS INTEGER) - COALESCE(break_minutes, 0))
+        ELSE 0
+      END AS averageMinutes,
+      status,
+      check_in AS checkIn,
+      check_out AS checkOut,
+      break_minutes AS breakMinutes
+    FROM attendance_records
+    WHERE employee_id = ? AND attendance_date >= date(?, '-365 days') AND attendance_date <= ?
+    ORDER BY attendance_date
+  `).all(employee.id, today, today);
+
+  if (liveAttendance) {
+    const recordDate = liveAttendance.date || liveAttendance.attendance_date || today;
+    const existingTrend = attendanceTrend.find((item) => item.date === recordDate);
+    if (existingTrend) {
+      existingTrend.averageMinutes = liveWorkedMinutes;
+      existingTrend.status = liveAttendance.status;
+      existingTrend.breakMinutes = totalBreakMinutes;
+      existingTrend.checkIn = liveAttendance.checkIn;
+      existingTrend.checkOut = liveAttendance.checkOut;
+    } else {
+      attendanceTrend.push({
+        date: recordDate,
+        present: 1,
+        averageMinutes: liveWorkedMinutes,
+        status: liveAttendance.status,
+        checkIn: liveAttendance.checkIn,
+        checkOut: liveAttendance.checkOut,
+        breakMinutes: totalBreakMinutes,
+      });
+    }
+  }
+
+  const rawEmployeeRecords = db.prepare(`
+    SELECT attendance_date AS date, check_in AS checkIn, check_out AS checkOut,
+           worked_minutes AS workedMinutes, break_minutes AS breakMinutes, status
+    FROM attendance_records
+    WHERE employee_id = ? AND attendance_date >= date(?, '-30 days') AND attendance_date <= ?
+  `).all(employee.id, today, today);
+  const employeeRecordsMap = new Map(rawEmployeeRecords.map((r) => [r.date, r]));
+
+  const employeeApprovedLeaves = db.prepare(`
+    SELECT start_date, end_date FROM leave_requests
+    WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= date(?, '-30 days')
+  `).all(employee.id, today, today);
+
+  const employeeExceptions = new Set(db.prepare(`
+    SELECT attendance_date FROM attendance_exceptions
+    WHERE employee_id = ? AND status != 'resolved' AND attendance_date >= date(?, '-30 days') AND attendance_date <= ?
+  `).all(employee.id, today, today).map((r) => r.attendance_date));
+
+  const attendanceReport = [];
+  const startDay = new Date(`${today}T00:00:00Z`);
+  for (let offset = 29; offset >= 0; offset -= 1) {
+    const d = new Date(startDay);
+    d.setUTCDate(d.getUTCDate() - offset);
+    const dayStr = d.toISOString().slice(0, 10);
+    const isToday = dayStr === today;
+    const dayPolicy = evaluateAttendanceDayPolicy(dayStr, holidaysMap);
+    const rec = isToday && liveAttendance && liveAttendance.attendance_date === dayStr ? liveAttendance : employeeRecordsMap.get(dayStr);
+    const hasApprovedLeave = employeeApprovedLeaves.some((l) => l.start_date <= dayStr && l.end_date >= dayStr);
+    const hasException = employeeExceptions.has(dayStr);
+
+    let status = "not_recorded";
+    let workedMins = null;
+    let pct = null;
+
+    if (rec) {
+      workedMins = rec.workedMinutes ?? rec.worked_minutes ?? null;
+      if (rec.check_out || rec.checkOut) {
+        status = "completed";
+      } else if (rec.status === "on_break") {
+        status = "on_break";
+      } else {
+        status = "working";
+      }
+      if (expectedMinutes && expectedMinutes > 0 && workedMins !== null) {
+        pct = Math.min(100, Math.round((workedMins / expectedMinutes) * 100));
+      }
+    } else if (hasApprovedLeave) {
+      status = "approved_leave";
+      pct = expectedMinutes ? 100 : null;
+    } else if (hasException) {
+      status = "exception";
+      pct = 0;
+    } else if (!dayPolicy.isWorkingDay) {
+      if (dayPolicy.reason === "sunday" || dayPolicy.reason === "second_saturday") {
+        status = "weekly_off";
+      } else {
+        status = "company_holiday";
+      }
+    } else {
+      status = "not_recorded";
+      pct = expectedMinutes ? 0 : null;
+    }
+
+    attendanceReport.push({
+      date: dayStr,
+      present: rec ? 1 : 0,
+      expected: dayPolicy.isWorkingDay && !hasApprovedLeave ? 1 : 0,
+      approvedLeave: hasApprovedLeave ? 1 : 0,
+      reviewRequired: hasException ? 1 : 0,
+      attendancePercent: pct,
+      status,
+      workedMinutes: workedMins,
+      holidayName: dayPolicy.holidayName || null,
+      breakMinutes: rec?.break_minutes ?? rec?.breakMinutes ?? 0,
+    });
+  }
+
+  return {
+    attendance,
+    liveAttendance,
+    liveWorkedMinutes,
+    elapsedSessionMinutes,
+    autoCheckoutAt,
+    attendanceTrend,
+    attendanceReport,
+    attendanceAutomation: {
+      standardWorkMinutes: ATTENDANCE_TARGET_MINUTES,
+      warningAfterElapsedMinutes: ATTENDANCE_WARNING_ELAPSED_MINUTES,
+      autoCloseAfterElapsedMinutes: ATTENDANCE_MAX_ELAPSED_MINUTES,
+      activeWorkMinutes: liveWorkedMinutes,
+      elapsedSessionMinutes,
+      autoCheckoutAt,
+    },
+    pendingAutoReports: db.prepare(`
+      SELECT r.id AS attendanceRecordId, r.attendance_date AS workDate,
+             r.check_in AS checkIn, r.check_out AS checkOut,
+             a.report_due_at AS dueAt,
+             CASE WHEN a.report_due_at < ? THEN 'overdue' ELSE 'pending' END AS status
+      FROM attendance_records r
+      JOIN attendance_automation a ON a.attendance_record_id = r.id
+      WHERE r.employee_id = ? AND a.auto_closed_at IS NOT NULL AND a.report_submitted_at IS NULL
+      ORDER BY r.attendance_date DESC LIMIT 10
+    `).all(timestamp(), employee.id),
+    todayWorkReport: attendance?.id ? db.prepare(`
+      SELECT id, work_summary AS workSummary, project_reference AS projectReference,
+             blockers, submitted_at AS submittedAt
+      FROM daily_work_reports WHERE attendance_record_id = ?
+    `).get(attendance.id) || null : null,
+    recentAttendance: db.prepare("SELECT attendance_date AS date, check_in AS checkIn, check_out AS checkOut, worked_minutes AS workedMinutes, break_minutes AS breakMinutes, checkout_reason AS checkoutReason, checkout_note AS checkoutNote, status FROM attendance_records WHERE employee_id = ? ORDER BY attendance_date DESC, check_in DESC LIMIT 7").all(employee.id),
+  };
+}
+
 function buildDashboard(user, context) {
   const settings = settingsObject();
   const today = currentDateInZone(settings.timezone, undefined, context);
@@ -648,6 +1462,7 @@ function buildDashboard(user, context) {
   if (user.role === "ceo" || user.role === "hr") {
     const zone = settings.timezone || "Asia/Kolkata";
     const scheduledStart = settings.scheduled_start || "10:00";
+    const graceMinutes = resolveLateGraceMinutes(settings);
     const startMinutes = parseTimeMinutes(scheduledStart);
     const todayAttendanceAll = db.prepare(`
       SELECT e.id, e.full_name AS name, e.employee_id AS employeeId,
@@ -665,8 +1480,8 @@ function buildDashboard(user, context) {
     const lateArrivals = startMinutes === null ? [] : todayAttendanceAll
       .map((row) => {
         const checkInMin = localTimeMinutes(row.checkIn, zone);
-        const lateMinutes = checkInMin !== null ? Math.max(0, checkInMin - startMinutes) : 0;
-        return { ...row, lateMinutes, scheduledStart };
+        const lateMinutes = computeLateArrivalMinutes(checkInMin, startMinutes, graceMinutes);
+        return { ...row, lateMinutes, scheduledStart, lateGraceMinutes: graceMinutes };
       })
       .filter((row) => row.lateMinutes > 0)
       .sort((a, b) => b.lateMinutes - a.lateMinutes || a.name.localeCompare(b.name));
@@ -675,9 +1490,10 @@ function buildDashboard(user, context) {
       role: user.role,
       today,
       scheduledStart,
+      lateGraceMinutes: graceMinutes,
       attendanceDayPolicy,
       settings,
-      emailConfigured: smtpConfiguration().configured,
+      emailConfigured: mailProviderConfiguration().configured,
       employees: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE u.active = 1").get().value,
       interns: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE e.employment_type = 'intern' AND u.active = 1").get().value,
       activePeople: activePeopleSummary(today),
@@ -809,6 +1625,10 @@ function buildDashboard(user, context) {
       SELECT COUNT(*) AS value FROM leave_requests
       WHERE status = 'pending' AND employee_id IN (${placeholders})
     `).get(...employeeIds).value : 0;
+    const leadEmployee = db.prepare("SELECT * FROM employees WHERE user_id = ?").get(user.user_id);
+    const personal = leadEmployee
+      ? buildPersonalAttendanceSnapshot(leadEmployee, today, settings, holidaysMap, expectedMinutes)
+      : null;
     return {
       role: user.role,
       today,
@@ -821,85 +1641,16 @@ function buildDashboard(user, context) {
       attendanceExceptions: exceptions.length,
       attendanceTrend: trend,
       attendance: teamAttendance,
+      personalAttendance: personal?.liveAttendance ?? null,
+      personalAttendanceTrend: personal?.attendanceTrend ?? [],
+      personalAttendanceReport: personal?.attendanceReport ?? [],
+      attendanceAutomation: personal?.attendanceAutomation,
+      pendingAutoReports: personal?.pendingAutoReports ?? [],
       exceptions,
     };
   }
   const employee = getEmployeeForUser(user);
-  let attendance = db.prepare(`
-    SELECT id, employee_id AS employeeId, attendance_date AS date, attendance_date,
-           check_in AS checkIn, check_out AS checkOut, worked_minutes AS workedMinutes,
-           check_in, check_out, worked_minutes,
-           break_minutes AS breakMinutes, break_minutes,
-           status, checkout_reason AS checkoutReason, checkout_reason,
-           checkout_note AS checkoutNote, checkout_note
-    FROM attendance_records WHERE employee_id = ? AND attendance_date = ?
-  `).get(employee.id, today);
-
-  if (!attendance) {
-    attendance = db.prepare(`
-      SELECT id, employee_id AS employeeId, attendance_date AS date, attendance_date,
-             check_in AS checkIn, check_out AS checkOut, worked_minutes AS workedMinutes,
-             check_in, check_out, worked_minutes,
-             break_minutes AS breakMinutes, break_minutes,
-             status, checkout_reason AS checkoutReason, checkout_reason,
-             checkout_note AS checkoutNote, checkout_note
-      FROM attendance_records WHERE employee_id = ? AND check_out IS NULL
-      ORDER BY attendance_date DESC, check_in DESC LIMIT 1
-    `).get(employee.id);
-  }
-
-  let activeBreak = null;
-  let totalBreakMinutes = attendance?.break_minutes ?? 0;
-  if (attendance && !attendance.check_out) {
-    activeBreak = db.prepare(`
-      SELECT * FROM attendance_breaks WHERE attendance_record_id = ? AND break_end IS NULL ORDER BY break_start DESC LIMIT 1
-    `).get(attendance.id);
-    const breakSumRow = db.prepare(`
-      SELECT SUM(MAX(0, CAST((julianday(COALESCE(break_end, 'now')) - julianday(break_start)) * 1440 AS INTEGER))) AS total
-      FROM attendance_breaks WHERE attendance_record_id = ?
-    `).get(attendance.id);
-    totalBreakMinutes = breakSumRow?.total || 0;
-  }
-
-  // New attendance policy: active-work duration excludes recorded breaks.
-  // Historical completed records retain their original stored minute totals.
-  const elapsedSessionMinutes = attendance
-    ? Math.max(0, Math.floor(((attendance.check_out ? Date.parse(attendance.check_out) : Date.now()) - Date.parse(attendance.check_in)) / 60000))
-    : null;
-  const liveWorkedMinutes = attendance
-    ? (attendance.check_out
-        ? (attendance.worked_minutes ?? 0)
-        : Math.max(0, elapsedSessionMinutes - totalBreakMinutes))
-    : null;
-  const automationStart = db.prepare("SELECT activated_at FROM attendance_automation_policy WHERE id = 1").get()?.activated_at;
-  const automationEligible = attendance && automationStart && attendance.check_in >= automationStart;
-  const autoCheckoutAt = automationEligible
-    ? new Date(Date.parse(attendance.check_in) + ATTENDANCE_MAX_ELAPSED_MINUTES * 60_000).toISOString()
-    : null;
-
-  const sessionStatus = attendance
-    ? (attendance.check_out ? "completed" : (activeBreak ? "on_break" : "active"))
-    : null;
-
-  const progress = liveWorkedMinutes !== null
-    ? attendanceProgress(liveWorkedMinutes, expectedMinutes)
-    : null;
-
-  const liveAttendance = attendance
-    ? {
-        ...attendance,
-        status: sessionStatus,
-        workedMinutes: liveWorkedMinutes,
-        worked_minutes: liveWorkedMinutes,
-        breakMinutes: totalBreakMinutes,
-        break_minutes: totalBreakMinutes,
-        activeBreakStart: activeBreak?.break_start ?? null,
-        activeWorkMinutes: liveWorkedMinutes,
-        elapsedSessionMinutes,
-        autoCheckoutAt,
-        progress,
-      }
-    : null;
+  const personal = buildPersonalAttendanceSnapshot(employee, today, settings, holidaysMap, expectedMinutes);
 
   const leaves = db.prepare(`
     SELECT lr.id, lr.start_date AS startDate, lr.end_date AS endDate, lr.status, lt.name AS leaveType,
@@ -908,123 +1659,6 @@ function buildDashboard(user, context) {
     FROM leave_requests lr JOIN leave_types lt ON lt.id = lr.leave_type_id
     WHERE lr.employee_id = ? ORDER BY lr.id DESC LIMIT 5
   `).all(employee.id);
-
-  const attendanceTrend = db.prepare(`
-    SELECT attendance_date AS date, 1 AS present,
-      CASE
-        WHEN worked_minutes IS NOT NULL THEN worked_minutes
-        WHEN check_out IS NULL THEN MAX(0, CAST((julianday('now') - julianday(check_in)) * 1440 AS INTEGER) - COALESCE(break_minutes, 0))
-        ELSE 0
-      END AS averageMinutes,
-      status,
-      check_in AS checkIn,
-      check_out AS checkOut,
-      break_minutes AS breakMinutes
-    FROM attendance_records
-    WHERE employee_id = ? AND attendance_date >= date(?, '-365 days') AND attendance_date <= ?
-    ORDER BY attendance_date
-  `).all(employee.id, today, today);
-
-  // Synchronize current attendance session in trend
-  if (liveAttendance) {
-    const recordDate = liveAttendance.date || liveAttendance.attendance_date || today;
-    const existingTrend = attendanceTrend.find((item) => item.date === recordDate);
-    if (existingTrend) {
-      existingTrend.averageMinutes = liveWorkedMinutes;
-      existingTrend.status = liveAttendance.status;
-      existingTrend.breakMinutes = totalBreakMinutes;
-      existingTrend.checkIn = liveAttendance.checkIn;
-      existingTrend.checkOut = liveAttendance.checkOut;
-    } else {
-      attendanceTrend.push({
-        date: recordDate,
-        present: 1,
-        averageMinutes: liveWorkedMinutes,
-        status: liveAttendance.status,
-        checkIn: liveAttendance.checkIn,
-        checkOut: liveAttendance.checkOut,
-        breakMinutes: totalBreakMinutes,
-      });
-    }
-  }
-
-  // Authoritative 30-day attendance report
-  const rawEmployeeRecords = db.prepare(`
-    SELECT attendance_date AS date, check_in AS checkIn, check_out AS checkOut,
-           worked_minutes AS workedMinutes, break_minutes AS breakMinutes, status
-    FROM attendance_records
-    WHERE employee_id = ? AND attendance_date >= date(?, '-30 days') AND attendance_date <= ?
-  `).all(employee.id, today, today);
-  const employeeRecordsMap = new Map(rawEmployeeRecords.map((r) => [r.date, r]));
-
-  const employeeApprovedLeaves = db.prepare(`
-    SELECT start_date, end_date FROM leave_requests
-    WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= date(?, '-30 days')
-  `).all(employee.id, today, today);
-
-  const employeeExceptions = new Set(db.prepare(`
-    SELECT attendance_date FROM attendance_exceptions
-    WHERE employee_id = ? AND status != 'resolved' AND attendance_date >= date(?, '-30 days') AND attendance_date <= ?
-  `).all(employee.id, today, today).map((r) => r.attendance_date));
-
-  const attendanceReport = [];
-  const startDay = new Date(`${today}T00:00:00Z`);
-  for (let offset = 29; offset >= 0; offset -= 1) {
-    const d = new Date(startDay);
-    d.setUTCDate(d.getUTCDate() - offset);
-    const dayStr = d.toISOString().slice(0, 10);
-    const isToday = dayStr === today;
-    const dayPolicy = evaluateAttendanceDayPolicy(dayStr, holidaysMap);
-    const rec = isToday && liveAttendance && liveAttendance.attendance_date === dayStr ? liveAttendance : employeeRecordsMap.get(dayStr);
-    const hasApprovedLeave = employeeApprovedLeaves.some((l) => l.start_date <= dayStr && l.end_date >= dayStr);
-    const hasException = employeeExceptions.has(dayStr);
-
-    let status = "not_recorded";
-    let workedMins = null;
-    let pct = null;
-
-    if (rec) {
-      workedMins = rec.workedMinutes ?? rec.worked_minutes ?? null;
-      if (rec.check_out || rec.checkOut) {
-        status = "completed";
-      } else if (rec.status === "on_break") {
-        status = "on_break";
-      } else {
-        status = "working";
-      }
-      if (expectedMinutes && expectedMinutes > 0 && workedMins !== null) {
-        pct = Math.min(100, Math.round((workedMins / expectedMinutes) * 100));
-      }
-    } else if (hasApprovedLeave) {
-      status = "approved_leave";
-      pct = expectedMinutes ? 100 : null;
-    } else if (hasException) {
-      status = "exception";
-      pct = 0;
-    } else if (!dayPolicy.isWorkingDay) {
-      if (dayPolicy.reason === "sunday" || dayPolicy.reason === "second_saturday") {
-        status = "weekly_off";
-      } else {
-        status = "company_holiday";
-      }
-    } else {
-      status = "not_recorded";
-      pct = expectedMinutes ? 0 : null;
-    }
-
-    attendanceReport.push({
-      date: dayStr,
-      present: rec ? 1 : 0,
-      expected: dayPolicy.isWorkingDay && !hasApprovedLeave ? 1 : 0,
-      approvedLeave: hasApprovedLeave ? 1 : 0,
-      reviewRequired: hasException ? 1 : 0,
-      attendancePercent: pct,
-      status,
-      workedMinutes: workedMins,
-      holidayName: dayPolicy.holidayName || null,
-      breakMinutes: rec?.break_minutes ?? rec?.breakMinutes ?? 0,
-    });
-  }
 
   // Calculate 25 Paid Leaves Entitlement & Balance
   const yearStr = today.slice(0, 4);
@@ -1049,38 +1683,18 @@ function buildDashboard(user, context) {
     today,
     attendanceDayPolicy,
     settings,
-    attendance: liveAttendance,
+    attendance: personal.liveAttendance,
     pendingLeaves: db.prepare("SELECT COUNT(*) AS value FROM leave_requests WHERE employee_id = ? AND status = 'pending'").get(employee.id).value,
     leaveTypes: db.prepare("SELECT id, name, paid FROM leave_types WHERE active = 1 ORDER BY name").all(),
     leaves,
     leaveBalance,
-    attendanceAutomation: {
-      standardWorkMinutes: ATTENDANCE_TARGET_MINUTES,
-      warningAfterElapsedMinutes: ATTENDANCE_WARNING_ELAPSED_MINUTES,
-      autoCloseAfterElapsedMinutes: ATTENDANCE_MAX_ELAPSED_MINUTES,
-      activeWorkMinutes: liveWorkedMinutes,
-      elapsedSessionMinutes,
-      autoCheckoutAt,
-    },
-    pendingAutoReports: db.prepare(`
-      SELECT r.id AS attendanceRecordId, r.attendance_date AS workDate,
-             r.check_in AS checkIn, r.check_out AS checkOut,
-             a.report_due_at AS dueAt,
-             CASE WHEN a.report_due_at < ? THEN 'overdue' ELSE 'pending' END AS status
-      FROM attendance_records r
-      JOIN attendance_automation a ON a.attendance_record_id = r.id
-      WHERE r.employee_id = ? AND a.auto_closed_at IS NOT NULL AND a.report_submitted_at IS NULL
-      ORDER BY r.attendance_date DESC LIMIT 10
-    `).all(timestamp(), employee.id),
-    todayWorkReport: attendance?.id ? db.prepare(`
-      SELECT id, work_summary AS workSummary, project_reference AS projectReference,
-             blockers, submitted_at AS submittedAt
-      FROM daily_work_reports WHERE attendance_record_id = ?
-    `).get(attendance.id) || null : null,
+    attendanceAutomation: personal.attendanceAutomation,
+    pendingAutoReports: personal.pendingAutoReports,
+    todayWorkReport: personal.todayWorkReport,
     exceptions: db.prepare("SELECT attendance_date AS date, deadline_at AS deadlineAt, status FROM attendance_exceptions WHERE employee_id = ? ORDER BY id DESC LIMIT 5").all(employee.id),
-    recentAttendance: db.prepare("SELECT attendance_date AS date, check_in AS checkIn, check_out AS checkOut, worked_minutes AS workedMinutes, break_minutes AS breakMinutes, checkout_reason AS checkoutReason, checkout_note AS checkoutNote, status FROM attendance_records WHERE employee_id = ? ORDER BY attendance_date DESC, check_in DESC LIMIT 7").all(employee.id),
-    attendanceTrend,
-    attendanceReport,
+    recentAttendance: personal.recentAttendance,
+    attendanceTrend: personal.attendanceTrend,
+    attendanceReport: personal.attendanceReport,
   };
 }
 
@@ -1160,7 +1774,13 @@ async function createApplicationInvitation(body, context) {
   const expiryLabel = new Intl.DateTimeFormat("en", {
     dateStyle: "medium", timeStyle: "short", timeZone: process.env.COMPANY_TIMEZONE || "Asia/Kolkata",
   }).format(new Date(expiresAt));
-  const emailContent = applicationInviteEmail({ name: fullName, inviteUrl, expiresAt: expiryLabel });
+  const emailContent = applicationInviteEmail({
+    name: fullName,
+    inviteUrl,
+    expiresAt: expiryLabel,
+    appUrl: appUrl.origin,
+    logoUrl: resolvedCompanyLogoUrl(),
+  });
   const created = withTransaction(() => {
     const existing = db.prepare(`
       SELECT 1 FROM users WHERE email = ? COLLATE NOCASE
@@ -1174,25 +1794,41 @@ async function createApplicationInvitation(body, context) {
       INSERT INTO application_invitations(email, full_name, token_hash, invited_by, expires_at)
       VALUES (?, ?, ?, ?, ?)
     `).run(email, fullName, hash(rawToken), user.user_id, expiresAt);
-    const emailMessageId = queueEmailMessage(email, emailContent.subject, emailContent.text, emailContent.html);
+    const emailMessageId = queueEmailMessage(email, emailContent.subject, emailContent.text, emailContent.html, {
+      fullName,
+      inviteUrl,
+      kind: "invitation",
+    });
     audit(user.user_id, "application.invitation_created", "application_invitation", Number(result.lastInsertRowid));
     return { id: Number(result.lastInsertRowid), email, fullName, expiresAt, emailMessageId, invitationUrl: inviteUrl };
   });
   let emailQueued = false;
   let emailError = "";
+  let browserRelay = null;
+  const activeMail = mailProviderConfiguration();
   if (created.emailMessageId) {
-    emailQueued = await deliverOutboxMessageById(created.emailMessageId);
+    const delivered = await deliverOutboxMessageDetailed(created.emailMessageId);
     const message = db.prepare("SELECT status, last_error FROM email_outbox WHERE id = ?").get(created.emailMessageId);
-    emailQueued = emailQueued || message?.status === "sent";
-    if (!emailQueued) {
+    emailQueued = delivered.sent || message?.status === "sent";
+    browserRelay = delivered.browserRelay;
+    if (!emailQueued && !browserRelay) {
       emailError = message?.last_error
-        || (message?.status === "pending" ? "Email is queued but delivery is still pending." : "SMTP delivery failed.");
+        || (message?.status === "pending" ? "Email is queued but delivery is still pending." : "Email delivery failed.");
     }
   } else {
-    emailError = smtpConfiguration().message;
+    emailError = activeMail.message || smtpConfiguration().message;
   }
   const { emailMessageId, ...response } = created;
-  return { status: 201, body: { ...response, emailQueued, emailError } };
+  return {
+    status: 201,
+    body: {
+      ...response,
+      emailQueued,
+      emailError,
+      mailProvider: activeMail.provider,
+      ...(browserRelay ? { browserRelay } : {}),
+    },
+  };
 }
 
 async function resendApplicationInvitation(invitationId, context) {
@@ -1217,26 +1853,48 @@ async function resendApplicationInvitation(invitationId, context) {
       UPDATE application_invitations SET token_hash = ?, expires_at = ?
       WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL
     `).run(hash(rawToken), expiresAt, invitationId);
-    const emailContent = applicationInviteEmail({ name: existing.fullName, inviteUrl, expiresAt: expiryLabel });
-    const emailMessageId = queueEmailMessage(existing.email, emailContent.subject, emailContent.text, emailContent.html);
+    const emailContent = applicationInviteEmail({
+      name: existing.fullName,
+      inviteUrl,
+      expiresAt: expiryLabel,
+      appUrl: appUrl.origin,
+      logoUrl: resolvedCompanyLogoUrl(),
+    });
+    const emailMessageId = queueEmailMessage(existing.email, emailContent.subject, emailContent.text, emailContent.html, {
+      fullName: existing.fullName,
+      inviteUrl,
+      kind: "invitation",
+    });
     audit(user.user_id, "application.invitation_resent", "application_invitation", invitationId);
     return { id: existing.id, email: existing.email, fullName: existing.fullName, expiresAt, emailMessageId, invitationUrl: inviteUrl };
   });
 
   let emailQueued = false;
   let emailError = "";
+  let browserRelay = null;
+  const activeMail = mailProviderConfiguration();
   if (updated.emailMessageId) {
-    emailQueued = await deliverOutboxMessageById(updated.emailMessageId);
+    const delivered = await deliverOutboxMessageDetailed(updated.emailMessageId);
     const message = db.prepare("SELECT status, last_error FROM email_outbox WHERE id = ?").get(updated.emailMessageId);
-    emailQueued = emailQueued || message?.status === "sent";
-    if (!emailQueued) {
-      emailError = message?.last_error || "SMTP delivery failed.";
+    emailQueued = delivered.sent || message?.status === "sent";
+    browserRelay = delivered.browserRelay;
+    if (!emailQueued && !browserRelay) {
+      emailError = message?.last_error || "Email delivery failed.";
     }
   } else {
-    emailError = smtpConfiguration().message;
+    emailError = activeMail.message || smtpConfiguration().message;
   }
   const { emailMessageId, ...response } = updated;
-  return { status: 200, body: { ...response, emailQueued, emailError } };
+  return {
+    status: 200,
+    body: {
+      ...response,
+      emailQueued,
+      emailError,
+      mailProvider: activeMail.provider,
+      ...(browserRelay ? { browserRelay } : {}),
+    },
+  };
 }
 
 async function sendApplicationOtp(body, context) {
@@ -1244,7 +1902,7 @@ async function sendApplicationOtp(body, context) {
   const invitation = getActiveInvitationById(verification.invitation_id);
   const contact = getVerifiedEmail(body.email);
   if (contact !== invitation.email.toLowerCase()) fail(403, "Use the email address HR invited to continue registration.");
-  const mailConfiguration = smtpConfiguration();
+  const mailConfiguration = mailProviderConfiguration();
   if (!mailConfiguration.configured && !isDemoMode) {
     fail(503, mailConfiguration.message);
   }
@@ -1258,24 +1916,42 @@ async function sendApplicationOtp(body, context) {
   const code = createApplicationOtp();
   const codeHash = hash(`${sessionHash}:email:${code}`);
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  const otpMail = applicationOtpEmail({
+    name: verification.full_name,
+    code,
+    expiryMinutes: 10,
+    appUrl: appUrl.origin,
+    logoUrl: resolvedCompanyLogoUrl(),
+  });
   if (mailConfiguration.configured) {
-    const transport = smtpTransport();
-    if (!transport) fail(503, mailConfiguration.message);
-    try {
-      await transport.sendMail({
-        from: mailConfiguration.from,
+    if (mailConfiguration.provider === "emailjs") {
+      const sent = await sendViaEmailJs(mailConfiguration.emailjs, {
         to: contact,
-        ...applicationOtpEmail({ name: verification.full_name, code, expiryMinutes: 10 }),
+        toName: verification.full_name,
+        subject: otpMail.subject,
+        text: otpMail.text,
+        html: otpMail.html,
+        meta: { fullName: verification.full_name, otpCode: code },
       });
-    } catch (error) {
-      const { safeCode, userMessage } = classifySmtpFailure(error);
-      console.error("Application email OTP delivery failed", { error: safeCode });
-      fail(502, `The email verification code could not be delivered. ${userMessage}`);
-    } finally {
+      if (!sent.ok) {
+        console.error("Application EmailJS OTP delivery failed");
+        fail(502, `The email verification code could not be delivered. ${sent.userMessage}`);
+      }
+    } else {
       try {
-        transport.close?.();
-      } catch (closeError) {
-        console.error("SMTP transport close failed", { error: closeError?.code ?? "SMTP_CLOSE_FAILED" });
+        await executeSmtpOperation(mailConfiguration.smtp, async (transport) => {
+          await transport.sendMail(
+            prepareSmtpMailOptions({
+              from: mailConfiguration.from,
+              to: contact,
+              ...otpMail,
+            }),
+          );
+        });
+      } catch (error) {
+        const { safeCode, userMessage } = classifySmtpFailure(error);
+        console.error("Application email OTP delivery failed", { error: safeCode });
+        fail(502, `The email verification code could not be delivered. ${userMessage}`);
       }
     }
   }
@@ -1328,6 +2004,28 @@ function createApplication(body, context) {
   const emergencyName = requiredString(body.emergencyName, "Emergency contact name", 120, 2);
   const emergencyRelationship = requiredString(body.emergencyRelationship, "Emergency contact relationship", 60, 2);
   const emergencyPhone = requiredString(body.emergencyPhone, "Emergency contact phone", 25, 10);
+
+  // Strict rule: legal first name / personal details must not match emergency contact details.
+  const normFirst = normalizeIdentityText(firstName);
+  const normLast = normalizeIdentityText(lastName);
+  const normFull = normalizeIdentityText(fullName);
+  const normEmergency = normalizeIdentityText(emergencyName);
+  const emergencyFirstToken = normEmergency.split(" ")[0] || "";
+  const candidateFirstToken = normFirst.split(" ")[0] || normFull.split(" ")[0] || "";
+  if (
+    (normFirst && normEmergency === normFirst)
+    || (normFull && normEmergency === normFull)
+    || (normLast && normEmergency === normLast)
+    || (candidateFirstToken.length >= 2 && emergencyFirstToken === candidateFirstToken)
+  ) {
+    fail(400, "Emergency contact name must belong to another person and cannot match your legal first name or full name.");
+  }
+  const normPhone = normalizePhoneDigits(phone);
+  const normEmergencyPhone = normalizePhoneDigits(emergencyPhone);
+  if (normPhone && normEmergencyPhone && normPhone === normEmergencyPhone) {
+    fail(400, "Emergency contact phone number cannot match your personal mobile number.");
+  }
+
   const employmentType = body.employmentType;
   if (!["employee", "intern"].includes(employmentType)) fail(400, "Choose employee or intern.");
   const position = requiredString(body.position, "Requested position", 120, 2);
@@ -1336,6 +2034,7 @@ function createApplication(body, context) {
   const proposedJoiningDate = (typeof body.proposedJoiningDate === "string" && body.proposedJoiningDate.trim())
     ? validDate(body.proposedJoiningDate, "Proposed joining date")
     : currentDateInZone();
+  // Discussed monthly salary is optional while payroll settings are commented out.
   const discussedSalary = typeof body.discussedSalary === "string" ? body.discussedSalary.trim().slice(0, 50) : "";
   const education = typeof body.education === "string" ? body.education.trim().slice(0, 1000) : "";
   const rawPassword = requiredString(body.password, "Password", 256, 12);
@@ -1344,6 +2043,16 @@ function createApplication(body, context) {
   if (!/[^A-Za-z0-9]/.test(rawPassword)) fail(400, "Password must include at least one special character (!@#$%^&*...).");
   const passwordHash = hashPassword(rawPassword);
   if (body.privacyAcknowledged !== true) fail(400, "Please acknowledge the privacy notice to submit.");
+
+  const internAcceptance = validateInternProfile(body.internProfile, employmentType, {
+    fullName,
+    email,
+    phone,
+    position,
+    department,
+    proposedJoiningDate,
+    workMode,
+  });
 
   let photoUrl = null;
   if (typeof body.photoUrl === "string" && body.photoUrl.trim()) {
@@ -1359,7 +2068,10 @@ function createApplication(body, context) {
   }
 
   const encryptedDocs = [];
-  for (const spec of REQUIRED_APPLICATION_DOCUMENTS) {
+  const requiredDocuments = employmentType === "intern" && internAcceptance?.profile.experienceLevel === "experienced"
+    ? ALL_APPLICATION_DOCUMENTS
+    : REQUIRED_APPLICATION_DOCUMENTS;
+  for (const spec of requiredDocuments) {
     const raw = body[spec.key];
     let rawDataUrl = raw;
     let rawFileName = "";
@@ -1413,9 +2125,11 @@ function createApplication(body, context) {
         reference, full_name, first_name, last_name, email, mobile, phone, address,
         emergency_name, emergency_relationship, emergency_phone, employment_type,
         position, department, proposed_joining_date, education, discussed_salary, work_mode,
-        privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at, photo_url, invitation_id
+        privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at, photo_url,
+        intern_profile_json, intern_agreement_accepted_at, intern_agreement_version,
+        intern_signature_enc, invitation_id
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       reference,
       fullName,
@@ -1440,6 +2154,10 @@ function createApplication(body, context) {
       verification.email_verified_at,
       null,
       photoUrl,
+      internAcceptance ? JSON.stringify(internAcceptance.profile) : null,
+      internAcceptance ? timestamp() : null,
+      internAcceptance ? "1.0" : null,
+      internAcceptance ? encryptPayload({ dataUrl: internAcceptance.signature }) : null,
       invitation.id,
     );
     const applicationId = Number(result.lastInsertRowid);
@@ -1467,6 +2185,7 @@ function createApplication(body, context) {
       position,
       employmentType,
       appUrl: appUrl.origin,
+      logoUrl: resolvedCompanyLogoUrl(),
     });
     const confirmationEmailQueued = queueEmail(email, confirmation.subject, confirmation.text, confirmation.html);
     for (const ceo of db.prepare("SELECT id FROM users WHERE role = 'ceo' AND active = 1").all()) {
@@ -1501,15 +2220,26 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
 
     let userRowId;
     const existingUser = db.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").get(application.email);
+    const initialTotpSecretEnc = encryptPayload({ secret: generateTotpSecret() });
     if (existingUser) {
-      db.prepare("UPDATE users SET password_hash = COALESCE(?, password_hash), role = 'employee', active = ? WHERE id = ?")
-        .run(application.password_hash, Number(accountActive), existingUser.id);
+      db.prepare(`
+        UPDATE users
+        SET password_hash = COALESCE(?, password_hash),
+            role = 'employee',
+            active = ?,
+            totp_secret_enc = COALESCE(NULLIF(totp_secret_enc, ''), ?)
+        WHERE id = ?
+      `).run(application.password_hash, Number(accountActive), initialTotpSecretEnc, existingUser.id);
       userRowId = existingUser.id;
     } else {
-      const userResult = db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'employee', ?)").run(
+      const userResult = db.prepare(`
+        INSERT INTO users(email, password_hash, role, active, totp_secret_enc, totp_confirmed)
+        VALUES (?, ?, 'employee', ?, ?, 0)
+      `).run(
         application.email,
         application.password_hash,
         Number(accountActive),
+        initialTotpSecretEnc,
       );
       userRowId = Number(userResult.lastInsertRowid);
     }
@@ -1623,7 +2353,13 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
 
     db.prepare("UPDATE employee_applications SET status = 'approved', reviewed_by = ?, reviewed_at = ?, password_hash = NULL WHERE id = ? AND status = 'pending'").run(user.user_id, timestamp(), application.id);
     audit(user.user_id, "application.approved", "employee_application", application.id);
-    const approvalEmail = applicationApprovedEmail({ name: application.full_name, employeeId, appUrl: appUrl.origin });
+    const approvalEmail = applicationApprovedEmail({
+      name: application.full_name,
+      employeeId,
+      email: application.email,
+      appUrl: appUrl.origin,
+      logoUrl: resolvedCompanyLogoUrl(),
+    });
     let emailQueued = false;
     let activationUrl;
     if (accountActive) {
@@ -1742,8 +2478,18 @@ function runAttendanceExceptions() {
   }
 }
 
-function attendanceRecordsFor(user, month) {
+function attendanceRecordsFor(user, month, scope = null) {
   if (!/^\d{4}-\d{2}$/.test(month)) fail(400, "Month must use YYYY-MM format.");
+  if (user.role === "employee" || scope === "own") {
+    const employee = getEmployeeForUser(user);
+    return db.prepare(`
+      SELECT a.id, a.attendance_date AS date, a.check_in AS checkIn, a.check_out AS checkOut,
+             a.worked_minutes AS workedMinutes, a.break_minutes AS breakMinutes,
+             x.status AS exceptionStatus
+      FROM attendance_records a LEFT JOIN attendance_exceptions x ON x.employee_id = a.employee_id AND x.attendance_date = a.attendance_date
+      WHERE a.employee_id = ? AND substr(a.attendance_date, 1, 7) = ? ORDER BY a.attendance_date DESC
+    `).all(employee.id, month);
+  }
   if (user.role === "ceo" || user.role === "hr") {
     return db.prepare(`
       SELECT a.id, e.id AS employeeRowId, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name,
@@ -1769,13 +2515,7 @@ function attendanceRecordsFor(user, month) {
       WHERE substr(a.attendance_date, 1, 7) = ? AND e.id IN (${placeholders}) ORDER BY a.attendance_date DESC, e.full_name
     `).all(month, ...visible);
   }
-  const employee = getEmployeeForUser(user);
-  return db.prepare(`
-    SELECT a.id, a.attendance_date AS date, a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes,
-           x.status AS exceptionStatus
-    FROM attendance_records a LEFT JOIN attendance_exceptions x ON x.employee_id = a.employee_id AND x.attendance_date = a.attendance_date
-    WHERE a.employee_id = ? AND substr(a.attendance_date, 1, 7) = ? ORDER BY a.attendance_date DESC
-  `).all(employee.id, month);
+  return [];
 }
 
 function analyticsPeriodKeys(range, today) {
@@ -1940,7 +2680,21 @@ function localTimeMinutes(value, zone) {
   return hour * 60 + minute;
 }
 
-function attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today) {
+const DEFAULT_LATE_GRACE_MINUTES = 15;
+
+function resolveLateGraceMinutes(settings) {
+  const raw = settings?.late_grace_minutes;
+  if (raw === undefined || raw === null || raw === "") return DEFAULT_LATE_GRACE_MINUTES;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.min(120, Math.floor(parsed)) : DEFAULT_LATE_GRACE_MINUTES;
+}
+
+function computeLateArrivalMinutes(checkInMin, startMin, graceMin = DEFAULT_LATE_GRACE_MINUTES) {
+  if (checkInMin === null || startMin === null) return 0;
+  return checkInMin > startMin + graceMin ? Math.max(0, checkInMin - startMin) : 0;
+}
+
+function attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today, graceMinutes = DEFAULT_LATE_GRACE_MINUTES) {
   const startMinutes = parseTimeMinutes(scheduledStart);
   const endMinutes = parseTimeMinutes(scheduledEnd);
   const recordMap = new Map(records.map((record) => [record.date, record]));
@@ -1959,9 +2713,7 @@ function attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, 
     const record = recordMap.get(date);
     const checkInMinutes = localTimeMinutes(record?.check_in, zone);
     const checkOutMinutes = localTimeMinutes(record?.check_out, zone);
-    const lateMinutes = checkInMinutes !== null && startMinutes !== null
-      ? Math.max(0, checkInMinutes - startMinutes)
-      : 0;
+    const lateMinutes = computeLateArrivalMinutes(checkInMinutes, startMinutes, graceMinutes);
     const overtimeMinutes = checkOutMinutes !== null && endMinutes !== null
       ? Math.max(0, checkOutMinutes - endMinutes)
       : 0;
@@ -2030,6 +2782,7 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
   const zone = settings.timezone || "Asia/Kolkata";
   const scheduledStart = settings.scheduled_start || "10:00";
   const scheduledEnd = settings.scheduled_end || "18:00";
+  const graceMinutes = resolveLateGraceMinutes(settings);
   const expectedMinutes = attendancePolicyConfigured(settings)
     ? Number(settings.expected_working_minutes)
     : 480;
@@ -2044,14 +2797,15 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
     SELECT attendance_date AS date, check_in, check_out, worked_minutes, break_minutes
     FROM attendance_records WHERE employee_id = ? AND substr(attendance_date, 1, 7) = ?
   `).all(employeeRowId, previous);
-  const currentData = attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today);
-  const previousData = attendanceMonthData(previous, previousRecords, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today);
+  const currentData = attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today, graceMinutes);
+  const previousData = attendanceMonthData(previous, previousRecords, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today, graceMinutes);
 
   return {
     employee,
     timezone: zone,
     scheduledStart,
     scheduledEnd,
+    lateGraceMinutes: graceMinutes,
     month,
     today,
     previousEmployeeId: visible[visibleIndex - 1]?.id ?? null,
@@ -2069,12 +2823,14 @@ async function route(req, res, context, body, url) {
   if (method !== "GET" && method !== "HEAD") checkCsrf(req, context);
 
   if (method === "GET" && path === "/api/health") {
+    const mailConfig = mailProviderConfiguration();
     return { status: 200, body: {
       ok: true,
       database: "connected",
-      emailConfigured: smtpConfiguration().configured,
-      emailConfigurationMessage: smtpConfiguration().message,
-      demoEmailVerification: isDemoMode,
+      emailConfigured: mailConfig.configured,
+      mailProvider: mailConfig.provider,
+      emailConfigurationMessage: mailConfig.message,
+      demoEmailVerification: isDemoMode && !mailConfig.configured,
     } };
   }
   if (method === "GET" && path === "/api/auth/me") {
@@ -2137,9 +2893,109 @@ async function route(req, res, context, body, url) {
     if (!user.active || !user.password_hash || !verifyPassword(password, user.password_hash)) {
       fail(401, "Email/employee ID or password is incorrect.");
     }
+
+    const companySettings = settingsObject();
+    const zone = companySettings.timezone || "Asia/Kolkata";
+    const today = currentDateInZone(zone, undefined, context);
+    const nowTime = currentTimeInZone(zone, undefined, context);
+    const scheduledStart = companySettings.scheduled_start || "10:00";
+    const scheduledEnd = companySettings.scheduled_end || "18:00";
+    const inOfficeHours = nowTime >= scheduledStart && nowTime <= scheduledEnd;
+
+    if (user.role === "employee" && inOfficeHours && user.totp_verified_date !== today) {
+      let secret = "";
+      if (user.totp_secret_enc) {
+        try {
+          secret = decryptPayload(user.totp_secret_enc)?.secret || "";
+        } catch {
+          secret = "";
+        }
+      }
+      if (!secret) {
+        secret = generateTotpSecret();
+        db.prepare("UPDATE users SET totp_secret_enc = ?, totp_confirmed = 0 WHERE id = ?")
+          .run(encryptPayload({ secret }), user.id);
+      }
+
+      const rawChallenge = randomBytes(32).toString("base64url");
+      const challengeExpiry = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+      db.prepare("DELETE FROM login_authenticator_challenges WHERE user_id = ? AND used_at IS NULL").run(user.id);
+      db.prepare("INSERT INTO login_authenticator_challenges(user_id, token_hash, expires_at) VALUES (?, ?, ?)")
+        .run(user.id, hash(rawChallenge), challengeExpiry);
+
+      const setupRequired = !user.totp_confirmed;
+      const otpauthUri = buildTotpUri({ secret, accountEmail: user.email, issuer: "MetaMinds Pvt. Ltd." });
+      return {
+        status: 200,
+        body: {
+          authenticatorRequired: true,
+          challengeToken: rawChallenge,
+          setupRequired,
+          expectedEmail: user.email,
+          officeHours: `${scheduledStart} – ${scheduledEnd}`,
+          ...(setupRequired
+            ? {
+                manualKey: secret,
+                otpauthUri,
+                qrSvg: renderQrCodeSvg(otpauthUri),
+              }
+            : {}),
+        },
+      };
+    }
+
     if (context.jar.mm_session) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(context.jar.mm_session));
     const session = makeSession(res, user.id);
     audit(user.id, "auth.login", "user", user.id);
+    return { status: 200, body: { user: safeUser(sessions.get(hash(session.rawSession), timestamp())), csrfToken: session.csrf } };
+  }
+  if (method === "POST" && path === "/api/auth/login/authenticator") {
+    const challengeToken = requiredString(body.challengeToken, "Challenge token", 200, 16);
+    const authenticatorEmail = requiredString(body.authenticatorEmail, "Authenticator email address", 254, 5).toLowerCase();
+    const code = requiredString(body.code, "Authenticator code", 12, 6).replace(/\s+/g, "");
+    const challenge = db.prepare(`
+      SELECT c.*, u.id AS uid, u.email AS userEmail, u.active AS userActive, u.role AS userRole, u.totp_secret_enc AS totpSecretEnc
+      FROM login_authenticator_challenges c
+      JOIN users u ON u.id = c.user_id
+      WHERE c.token_hash = ?
+    `).get(hash(challengeToken));
+    if (!challenge || !challenge.userActive || challenge.used_at || Date.parse(challenge.expires_at) <= Date.now()) {
+      fail(401, "Your Authenticator verification session expired. Please sign in again.");
+    }
+    if (challenge.attempts >= 5) {
+      fail(429, "Too many invalid Authenticator attempts. Return to Sign In and try again.");
+    }
+
+    const expectedEmail = String(challenge.userEmail || "").trim().toLowerCase();
+    if (authenticatorEmail !== expectedEmail) {
+      db.prepare("UPDATE login_authenticator_challenges SET attempts = attempts + 1 WHERE id = ?").run(challenge.id);
+      fail(
+        400,
+        `Warning: Authenticator email (${authenticatorEmail}) does not match the email registered with MetaMinds (${expectedEmail}). Use the same email given to the company.`,
+      );
+    }
+
+    let secret = "";
+    try {
+      secret = decryptPayload(challenge.totpSecretEnc)?.secret || "";
+    } catch {
+      secret = "";
+    }
+    if (!secret || !verifyTotpCode(secret, code)) {
+      db.prepare("UPDATE login_authenticator_challenges SET attempts = attempts + 1 WHERE id = ?").run(challenge.id);
+      fail(401, `Invalid 6-digit Authenticator code. Verify your Authenticator app is linked to ${expectedEmail} and your device clock is automatic.`);
+    }
+
+    const companySettings = settingsObject();
+    const today = currentDateInZone(companySettings.timezone || "Asia/Kolkata", undefined, context);
+    withTransaction(() => {
+      db.prepare("UPDATE login_authenticator_challenges SET used_at = ? WHERE id = ?").run(timestamp(), challenge.id);
+      db.prepare("UPDATE users SET totp_confirmed = 1, totp_verified_date = ? WHERE id = ?").run(today, challenge.uid);
+    });
+    if (context.jar.mm_session) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(context.jar.mm_session));
+    const session = makeSession(res, challenge.uid);
+    audit(challenge.uid, "auth.authenticator_verified", "user", challenge.uid, { verifiedDate: today });
+    audit(challenge.uid, "auth.login", "user", challenge.uid);
     return { status: 200, body: { user: safeUser(sessions.get(hash(session.rawSession), timestamp())), csrfToken: session.csrf } };
   }
   if (method === "POST" && path === "/api/auth/logout") {
@@ -2171,7 +3027,7 @@ async function route(req, res, context, body, url) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, "Enter a valid work email address.");
     rateLimit(req, `password-reset:${hash(email)}`, 5, 60 * 60 * 1000);
     const user = db.prepare("SELECT id, role FROM users WHERE email = ? COLLATE NOCASE AND active = 1").get(email);
-    if (user && smtpConfiguration().configured) {
+    if (user && mailProviderConfiguration().configured) {
       const rawToken = randomBytes(32).toString("base64url");
       withTransaction(() => {
         db.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL").run(timestamp(), user.id);
@@ -2181,7 +3037,17 @@ async function route(req, res, context, body, url) {
           new Date(Date.now() + 60 * 60 * 1000).toISOString(),
         );
       });
-      if (queueEmail(email, "Reset your MetaMinds Pvt. Ltd. password", `Use this one-time link within 60 minutes to reset your password: ${appUrl.origin}/?reset=${encodeURIComponent(rawToken)}`)) {
+      const resetUrl = `${appUrl.origin}/?reset=${encodeURIComponent(rawToken)}`;
+      const resetMail = portalNoticeEmail({
+        heading: "Reset your MetaMinds Pvt. Ltd. password",
+        preheader: "One-time link to reset your MetaMinds password",
+        message: "Use this one-time link within 60 minutes to reset your password. If you did not request a password reset, you can safely ignore this message.",
+        ctaLabel: "Reset Password",
+        ctaUrl: resetUrl,
+        appUrl: appUrl.origin,
+        logoUrl: resolvedCompanyLogoUrl(),
+      });
+      if (queueEmail(email, resetMail.subject, resetMail.text, resetMail.html, { kind: "password_reset" })) {
         void drainOutbox();
       }
     }
@@ -2318,7 +3184,11 @@ async function route(req, res, context, body, url) {
       a.email, a.phone, a.employment_type AS employmentType, a.position, a.department,
       a.proposed_joining_date AS proposedJoiningDate, a.discussed_salary AS discussedSalary,
       a.education, a.status, a.rejection_reason AS rejectionReason,
-      a.photo_url AS photoUrl, a.created_at AS createdAt, e.employee_id AS employeeId
+      a.photo_url AS photoUrl, a.created_at AS createdAt, e.employee_id AS employeeId,
+      a.intern_profile_json AS internProfileJson,
+      a.intern_agreement_accepted_at AS internAgreementAcceptedAt,
+      a.intern_agreement_version AS internAgreementVersion,
+      a.intern_signature_enc AS internSignatureEnc
     `;
     const rawStatus = url.searchParams.get("status");
     const statusParam = rawStatus ? rawStatus.toLowerCase().trim() : "pending";
@@ -2336,7 +3206,29 @@ async function route(req, res, context, body, url) {
     `);
     return {
       status: 200,
-      body: rows.map((row) => ({ ...row, documents: listDocs.all(row.id) })),
+      body: rows.map((row) => {
+        let internProfile = null;
+        try {
+          internProfile = row.internProfileJson ? JSON.parse(row.internProfileJson) : null;
+        } catch {
+          internProfile = null;
+        }
+        let internSignatureDataUrl = null;
+        try {
+          internSignatureDataUrl = row.internSignatureEnc
+            ? decryptPayload(row.internSignatureEnc)?.dataUrl ?? null
+            : null;
+        } catch {
+          internSignatureDataUrl = null;
+        }
+        const { internProfileJson, internSignatureEnc, ...application } = row;
+        return {
+          ...application,
+          internProfile,
+          internSignatureDataUrl,
+          documents: listDocs.all(row.id),
+        };
+      }),
     };
   }
   const applicationDocumentMatch = path.match(/^\/api\/applications\/(\d+)\/documents\/([A-Za-z0-9_]+)$/);
@@ -2345,7 +3237,7 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo");
     const applicationId = requiredPositiveInteger(applicationDocumentMatch[1], "Application ID");
     const docType = applicationDocumentMatch[2];
-    if (!REQUIRED_APPLICATION_DOCUMENTS.some((item) => item.key === docType)) {
+    if (!ALL_APPLICATION_DOCUMENTS.some((item) => item.key === docType)) {
       fail(404, "Document type not found.");
     }
     const doc = db.prepare(`
@@ -2529,7 +3421,7 @@ async function route(req, res, context, body, url) {
   */
   if (method === "GET" && path === "/api/attendance") {
     const user = requireUser(context);
-    return { status: 200, body: attendanceRecordsFor(user, url.searchParams.get("month") || currentDateInZone().slice(0, 7)) };
+    return { status: 200, body: attendanceRecordsFor(user, url.searchParams.get("month") || currentDateInZone().slice(0, 7), url.searchParams.get("scope")) };
   }
   if (method === "GET" && path === "/api/policy") {
     requireUser(context);
@@ -2774,6 +3666,7 @@ async function route(req, res, context, body, url) {
     const scope = visibleIds ? `AND r.employee_id IN (${placeholders})` : "";
     const rows = db.prepare(`
       SELECT r.id AS attendanceRecordId, r.attendance_date AS workDate,
+             e.id AS employeeRowId,
              e.full_name AS employeeName, e.employee_id AS employeeCode, e.photo_url AS photoUrl,
              r.check_in AS checkIn, r.check_out AS checkOut,
              r.worked_minutes AS activeWorkMinutes, r.break_minutes AS breakMinutes,
@@ -2999,6 +3892,25 @@ async function route(req, res, context, body, url) {
       if (leaveUpdate.changes !== 1) fail(409, "This leave request has already been reviewed.");
       db.prepare("INSERT INTO leave_approvals(leave_request_id, reviewer_user_id, decision, reason) VALUES (?, ?, ?, ?)")
         .run(request.id, user.user_id, decision, reason || ceoNotes);
+      // Remove reviewer notification(s) for this specific employee leave request once reacted to.
+      db.prepare(`
+        DELETE FROM notifications
+        WHERE category = 'leave'
+          AND user_id != ?
+          AND json_extract(metadata_json, '$.leaveRequestId') = ?
+      `).run(employeeUser.id, request.id);
+      const remainingPendingForEmployee = db.prepare(
+        "SELECT COUNT(*) AS count FROM leave_requests WHERE employee_id = ? AND status = 'pending'",
+      ).get(request.employee_id)?.count ?? 0;
+      if (remainingPendingForEmployee === 0) {
+        db.prepare(`
+          DELETE FROM notifications
+          WHERE category = 'leave'
+            AND user_id != ?
+            AND metadata_json IS NULL
+            AND actor_employee_id = ?
+        `).run(employeeUser.id, request.employee_id);
+      }
       const treatmentLabel = request.policy_mode === "personal"
         ? ""
         : finalPayTreatment === "half_pay"
@@ -3006,9 +3918,22 @@ async function route(req, res, context, body, url) {
           : finalPayTreatment === "full_paid"
             ? " (Approved as 100% Paid Leave)"
             : " (Approved as Unpaid Leave)";
-      notifyUser(employeeUser.id, "leave", `Leave request ${decision}`, decision === "approved"
-        ? `Your leave request was approved${treatmentLabel}.`
-        : `Your leave request was not approved. ${reason}`);
+      notifyUser(
+        employeeUser.id,
+        "leave",
+        `Leave request ${decision}`,
+        decision === "approved"
+          ? `Your leave request was approved${treatmentLabel}.`
+          : `Your leave request was not approved. ${reason}`,
+        user.employee_row_id ?? null,
+        {
+          leaveRequestId: request.id,
+          decision,
+          startDate: request.start_date,
+          endDate: request.end_date,
+          workingDays: request.working_days_count,
+        },
+      );
       queueEmail(employeeUser.email, `Leave request ${decision}`, decision === "approved"
         ? `Your leave request was approved${treatmentLabel}. Sign in to the people portal to view the details.`
         : `Your leave request was not approved. Reason: ${reason}`);
@@ -3034,18 +3959,41 @@ async function route(req, res, context, body, url) {
     } };
   }
   if (method === "GET" && path === "/api/events") {
-    requireUser(context);
+    const user = requireUser(context);
+    const timezone = getSetting("timezone") || "Asia/Kolkata";
+    if (user.role === "ceo" || user.role === "hr") {
+      const rows = db.prepare(`
+        SELECT id, title, description, event_date AS eventDate,
+               start_time AS startTime, end_time AS endTime, audience,
+               created_by AS createdBy, created_at AS createdAt
+        FROM company_events
+        ORDER BY event_date ASC, start_time ASC
+      `).all();
+      return {
+        status: 200,
+        body: rows.map((row) => ({ ...row, startAtUtc: safeEventStartIso(row.eventDate, row.startTime, timezone) })),
+      };
+    }
+    const teamRow = user.employee_row_id
+      ? db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id)
+      : null;
+    const teamAudience = teamRow?.teamId ? `team:${teamRow.teamId}` : "";
     const rows = db.prepare(`
       SELECT id, title, description, event_date AS eventDate,
              start_time AS startTime, end_time AS endTime, audience,
              created_by AS createdBy, created_at AS createdAt
       FROM company_events
+      WHERE audience = 'all' OR created_by = ? OR (? != '' AND audience = ?)
       ORDER BY event_date ASC, start_time ASC
-    `).all();
-    return { status: 200, body: rows };
+    `).all(user.user_id, teamAudience, teamAudience);
+    return {
+      status: 200,
+      body: rows.map((row) => ({ ...row, startAtUtc: safeEventStartIso(row.eventDate, row.startTime, timezone) })),
+    };
   }
   if (method === "POST" && path === "/api/events") {
-    const user = requireRole(context, ["ceo", "team_lead"]);
+    const user = requireUser(context);
+    requireRole(user, "ceo", "team_lead");
     const title = typeof body.title === "string" ? body.title.trim() : "";
     const description = typeof body.description === "string" ? body.description.trim() : "";
     const eventDate = typeof body.eventDate === "string" ? body.eventDate.trim() : "";
@@ -3055,21 +4003,55 @@ async function route(req, res, context, body, url) {
     if (!validDate(eventDate)) fail(400, "Choose a valid event date.");
     if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) fail(400, "Use HH:MM time format.");
     const info = withTransaction(() => {
+      let audience = "all";
+      let teamId = null;
+      if (user.role === "team_lead" && user.employee_row_id) {
+        const teamRow = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+        if (teamRow?.teamId) {
+          teamId = teamRow.teamId;
+          audience = `team:${teamRow.teamId}`;
+        }
+      }
       const inserted = db.prepare(`
-        INSERT INTO company_events (title, description, event_date, start_time, end_time, created_by)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(title, description.slice(0, 300), eventDate, startTime, endTime, user.user_id);
-      audit(user.user_id, "event.created", "company_event", Number(inserted.lastInsertRowid), { title, eventDate });
+        INSERT INTO company_events (title, description, event_date, start_time, end_time, audience, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(title, description.slice(0, 300), eventDate, startTime, endTime, audience, user.user_id);
+
+      const recipients = teamId
+        ? db.prepare(`
+            SELECT DISTINCT u.id
+            FROM team_members tm
+            JOIN employees e ON e.id = tm.employee_id
+            JOIN users u ON u.id = e.user_id AND u.active = 1
+            WHERE tm.team_id = ? AND u.id != ?
+          `).all(teamId, user.user_id)
+        : db.prepare(`
+            SELECT id FROM users
+            WHERE active = 1 AND id != ? AND role IN ('employee', 'team_lead', 'hr')
+          `).all(user.user_id);
+      const eventTitle = teamId ? "New team event scheduled" : "New future event scheduled";
+      const eventMsg = `${title} scheduled for ${eventDate} (${startTime}–${endTime}).`;
+      for (const row of recipients) {
+        notifyUser(row.id, "event", eventTitle, eventMsg, user.employee_row_id ?? null);
+      }
+
+      audit(user.user_id, "event.created", "company_event", Number(inserted.lastInsertRowid), { title, eventDate, audience });
       return inserted;
     });
-    return { status: 201, body: { ok: true, id: Number(info.lastInsertRowid) } };
+    const eventId = Number(info.lastInsertRowid);
+    const triggeredIds = processUpcomingMeetingAlarms(context);
+    return { status: 201, body: { ok: true, id: eventId, startingSoon: triggeredIds.includes(eventId) } };
   }
   if (method === "DELETE" && path.startsWith("/api/events/")) {
-    const user = requireRole(context, ["ceo", "team_lead"]);
+    const user = requireUser(context);
+    requireRole(user, "ceo", "team_lead");
     const id = Number(path.split("/").pop());
     if (!Number.isInteger(id) || id <= 0) fail(400, "Invalid event ID.");
-    const existing = db.prepare("SELECT id, title FROM company_events WHERE id = ?").get(id);
+    const existing = db.prepare("SELECT id, title, created_by AS createdBy FROM company_events WHERE id = ?").get(id);
     if (!existing) fail(404, "Event not found.");
+    if (user.role === "team_lead" && existing.createdBy !== user.user_id) {
+      fail(403, "You can delete only events you created.");
+    }
     withTransaction(() => {
       db.prepare("DELETE FROM company_events WHERE id = ?").run(id);
       audit(user.user_id, "event.deleted", "company_event", id, { title: existing.title });
@@ -3304,11 +4286,16 @@ async function route(req, res, context, body, url) {
         JOIN users creator ON creator.id = task.created_by
         LEFT JOIN employees creator_emp ON creator_emp.user_id = creator.id
       `;
+      const taskOrderClause = `
+        ORDER BY CASE WHEN task.status = 'completed' THEN 1 ELSE 0 END,
+                 CASE task.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+                 CASE task.status WHEN 'blocked' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'assigned' THEN 2 ELSE 3 END,
+                 task.due_date, task.id DESC
+      `;
       if (user.role === "ceo" || user.role === "hr") {
         return { status: 200, body: db.prepare(`
           ${taskSelect}
-          ORDER BY CASE task.status WHEN 'blocked' THEN 0 WHEN 'assigned' THEN 1 WHEN 'in_progress' THEN 2 ELSE 3 END,
-                   task.due_date, task.id DESC LIMIT 500
+          ${taskOrderClause} LIMIT 500
         `).all() };
       }
       if (user.role === "team_lead") {
@@ -3317,23 +4304,20 @@ async function route(req, res, context, body, url) {
           return { status: 200, body: db.prepare(`
             ${taskSelect}
             WHERE task.assigned_to = ?
-            ORDER BY CASE task.status WHEN 'blocked' THEN 0 WHEN 'assigned' THEN 1 WHEN 'in_progress' THEN 2 ELSE 3 END,
-                     task.due_date, task.id DESC LIMIT 500
+            ${taskOrderClause} LIMIT 500
           `).all(user.employee_row_id) };
         }
         return { status: 200, body: db.prepare(`
           ${taskSelect}
           WHERE (task.team_id = ? OR task.assigned_to = ?)
-          ORDER BY CASE task.status WHEN 'blocked' THEN 0 WHEN 'assigned' THEN 1 WHEN 'in_progress' THEN 2 ELSE 3 END,
-                   task.due_date, task.id DESC LIMIT 500
+          ${taskOrderClause} LIMIT 500
         `).all(team.teamId, user.employee_row_id) };
       }
       const employee = getEmployeeForUser(user);
       return { status: 200, body: db.prepare(`
         ${taskSelect}
         WHERE task.assigned_to = ?
-        ORDER BY CASE task.status WHEN 'blocked' THEN 0 WHEN 'assigned' THEN 1 WHEN 'in_progress' THEN 2 ELSE 3 END,
-                 task.due_date, task.id DESC LIMIT 200
+        ${taskOrderClause} LIMIT 200
       `).all(employee.id) };
     }
     if (method === "POST") {
@@ -3378,6 +4362,18 @@ async function route(req, res, context, body, url) {
           VALUES (?, ?, ?, ?, ?, ?, ?)`)
           .run(taskTeamId, title, description, priority, dueDate, member.id, user.user_id);
         notifyUser(member.userId, "task", "New team task assigned", `${title} is due ${dueDate}. Open Team Work to view the details.`);
+        if (user.role === "team_lead" && taskTeamId) {
+          const fellowMembers = db.prepare(`
+            SELECT DISTINCT u.id
+            FROM team_members tm
+            JOIN employees e ON e.id = tm.employee_id
+            JOIN users u ON u.id = e.user_id AND u.active = 1
+            WHERE tm.team_id = ? AND u.id != ? AND u.id != ?
+          `).all(taskTeamId, user.user_id, member.userId);
+          for (const fellow of fellowMembers) {
+            notifyUser(fellow.id, "task", "Team task update", `${title} was assigned to ${member.name} (due ${dueDate}).`);
+          }
+        }
         audit(user.user_id, "team_task.created", "team_task", result.lastInsertRowid);
         return Number(result.lastInsertRowid);
       });
@@ -3508,27 +4504,121 @@ async function route(req, res, context, body, url) {
     });
     return { status: 200, body: { ok: true, status } };
   }
+  if (method === "GET" && path === "/api/account/settings") {
+    const user = requireUser(context);
+    const company = settingsObject();
+    let prefs = {};
+    try {
+      const saved = getSetting(`user_prefs_${user.user_id}`);
+      if (saved) prefs = JSON.parse(saved);
+    } catch {
+      prefs = {};
+    }
+    const teamMemberCount = user.team_id
+      ? db.prepare("SELECT COUNT(*) AS count FROM employees e JOIN users u ON u.id = e.user_id AND u.active = 1 WHERE e.team_id = ?").get(user.team_id).count
+      : 0;
+    return {
+      status: 200,
+      body: {
+        preferences: {
+          notifyLateArrivals: prefs.notifyLateArrivals !== false,
+          notifyLeaveRequests: prefs.notifyLeaveRequests !== false,
+          notifyTaskUpdates: prefs.notifyTaskUpdates !== false,
+          workdayReminder: prefs.workdayReminder !== false,
+          compactMode: Boolean(prefs.compactMode),
+          defaultChartPeriod: ["daily", "weekly", "monthly"].includes(prefs.defaultChartPeriod)
+            ? prefs.defaultChartPeriod
+            : "daily",
+        },
+        workspace: {
+          role: user.role,
+          employeeId: user.employee_id || null,
+          name: user.full_name || user.email,
+          email: user.email,
+          team: user.team || null,
+          teamMemberCount,
+          branch: company.company_branch || "Head Office",
+          timezone: company.timezone || "Asia/Kolkata",
+          scheduledStart: company.scheduled_start || "10:00",
+          scheduledEnd: company.scheduled_end || "18:00",
+          expectedHours: company.expected_working_minutes ? Number(company.expected_working_minutes) / 60 : null,
+          attendancePolicyConfirmed: company.attendance_policy_confirmed === "true",
+        },
+      },
+    };
+  }
+  if (method === "POST" && path === "/api/account/settings") {
+    const user = requireUser(context);
+    const nextPrefs = {
+      notifyLateArrivals: Boolean(body.notifyLateArrivals),
+      notifyLeaveRequests: Boolean(body.notifyLeaveRequests),
+      notifyTaskUpdates: Boolean(body.notifyTaskUpdates),
+      workdayReminder: Boolean(body.workdayReminder),
+      compactMode: Boolean(body.compactMode),
+      defaultChartPeriod: ["daily", "weekly", "monthly"].includes(body.defaultChartPeriod)
+        ? body.defaultChartPeriod
+        : "daily",
+    };
+    withTransaction(() => {
+      setSetting(`user_prefs_${user.user_id}`, JSON.stringify(nextPrefs));
+      audit(user.user_id, "account.preferences_updated", "company_settings", `user_${user.user_id}`);
+    });
+    return { status: 200, body: { ok: true, preferences: nextPrefs, message: "Workspace preferences saved." } };
+  }
+  if (method === "POST" && path === "/api/auth/change-password") {
+    const user = requireUser(context);
+    const currentPassword = requiredString(body.currentPassword, "Current password", 256, 1);
+    const newPassword = requiredString(body.newPassword, "New password", 256, 12);
+    if (!/[A-Z]/.test(newPassword)) fail(400, "New password must include at least one capital letter (A-Z).");
+    if (!/[0-9]/.test(newPassword)) fail(400, "New password must include at least one number (0-9).");
+    if (!/[^A-Za-z0-9]/.test(newPassword)) fail(400, "New password must include at least one special character (!@#$%^&*...).");
+    const row = db.prepare("SELECT id, password_hash FROM users WHERE id = ? AND active = 1").get(user.user_id);
+    if (!row || !row.password_hash || !verifyPassword(currentPassword, row.password_hash)) {
+      fail(401, "Current password is incorrect.");
+    }
+    if (currentPassword === newPassword) fail(400, "Choose a new password that differs from your current password.");
+    withTransaction(() => {
+      db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), user.user_id);
+      audit(user.user_id, "auth.password_changed", "user", user.user_id);
+    });
+    return { status: 200, body: { ok: true, message: "Password updated successfully." } };
+  }
   if (method === "GET" && path === "/api/settings") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const mailConfig = smtpConfiguration();
+    const activeMail = mailProviderConfiguration();
+    const mailConfig = activeMail.smtp;
     const dbSmtp = readDbSmtpSettings();
-    const envSource = mailConfig.source === "env";
+    const dbEmailJs = readDbEmailJsSettings();
+    const envSmtp = mailConfig.source === "env";
+    const envEmailJs = activeMail.emailjs.source === "env";
     return { status: 200, body: {
       settings: settingsObject(),
-      emailConfigured: mailConfig.configured,
+      emailConfigured: activeMail.configured,
+      mailProvider: activeMail.provider,
       ceoNotificationConfigured: Boolean(ceoNotificationEmailAddress()),
       pendingEmails: db.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status IN ('pending', 'sending')").get().count,
       failedEmails: db.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status = 'failed'").get().count,
       smtpConfig: {
         source: mailConfig.source || "none",
-        host: envSource ? (process.env.SMTP_HOST?.trim() || "") : dbSmtp.host,
-        port: envSource ? (process.env.SMTP_PORT?.trim() || "587") : (dbSmtp.port || "587"),
-        secure: envSource ? process.env.SMTP_SECURE === "true" : dbSmtp.secure,
-        user: envSource ? (process.env.SMTP_USER?.trim() || "") : dbSmtp.user,
-        from: envSource ? (process.env.SMTP_FROM?.trim() || "") : dbSmtp.from,
-        hasPassword: envSource ? Boolean(process.env.SMTP_PASSWORD) : dbSmtp.hasPassword,
+        host: envSmtp ? (process.env.SMTP_HOST?.trim() || "") : dbSmtp.host,
+        port: envSmtp ? (process.env.SMTP_PORT?.trim() || "587") : (dbSmtp.port || "587"),
+        secure: envSmtp ? process.env.SMTP_SECURE === "true" : dbSmtp.secure,
+        user: envSmtp ? (process.env.SMTP_USER?.trim() || "") : dbSmtp.user,
+        from: envSmtp ? (process.env.SMTP_FROM?.trim() || "") : dbSmtp.from,
+        hasPassword: envSmtp ? Boolean(process.env.SMTP_PASSWORD) : dbSmtp.hasPassword,
         ceoNotificationEmail: ceoNotificationEmailAddress(),
+      },
+      emailjsConfig: {
+        source: activeMail.emailjs.source || "none",
+        configured: activeMail.emailjs.configured,
+        serviceId: envEmailJs ? (process.env.EMAILJS_SERVICE_ID?.trim() || "") : dbEmailJs.serviceId,
+        templateId: envEmailJs ? (process.env.EMAILJS_TEMPLATE_ID?.trim() || "") : dbEmailJs.templateId,
+        publicKey: envEmailJs ? (process.env.EMAILJS_PUBLIC_KEY?.trim() || "") : dbEmailJs.publicKey,
+        hasPrivateKey: envEmailJs ? Boolean(process.env.EMAILJS_PRIVATE_KEY) : dbEmailJs.hasPrivateKey,
+        fromName: envEmailJs ? (process.env.EMAILJS_FROM_NAME?.trim() || "MetaMinds Pvt. Ltd.") : dbEmailJs.fromName,
+        fromEmail: envEmailJs ? (process.env.EMAILJS_FROM_EMAIL?.trim() || "") : dbEmailJs.fromEmail,
+        logoUrl: envEmailJs ? (process.env.COMPANY_LOGO_URL?.trim() || process.env.EMAILJS_LOGO_URL?.trim() || "") : dbEmailJs.logoUrl,
       },
       // payrollConfigured: false,
     } };
@@ -3536,7 +4626,7 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/settings") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const allowed = new Set(["timezone", "scheduled_start", "scheduled_end", "expected_working_minutes", "absence_warning_hours", "attendance_policy_confirmed", "company_branch"]);
+    const allowed = new Set(["timezone", "scheduled_start", "scheduled_end", "late_grace_minutes", "expected_working_minutes", "absence_warning_hours", "attendance_policy_confirmed", "company_branch"]);
     withTransaction(() => {
     for (const [key, value] of Object.entries(body)) {
       if (!allowed.has(key) || typeof value !== "string") fail(400, "Settings contain an unsupported or invalid value.");
@@ -3551,6 +4641,8 @@ async function route(req, res, context, body, url) {
         }
       } else if (["scheduled_start", "scheduled_end"].includes(key) && !/^([01]\d|2[0-3]):[0-5]\d$/.test(sanitized)) {
         fail(400, `${key} must use 24-hour HH:MM format.`);
+      } else if (key === "late_grace_minutes" && (!/^\d+$/.test(sanitized) || Number(sanitized) < 0 || Number(sanitized) > 120)) {
+        fail(400, "Late arrival grace period must be 0-120 minutes.");
       } else if (key === "expected_working_minutes" && sanitized && (!/^\d+$/.test(sanitized) || Number(sanitized) < 1 || Number(sanitized) > 1440)) {
         fail(400, "Expected paid working time must be 1-1440 minutes, or blank until configured.");
       } else if (key === "absence_warning_hours" && (!/^\d+$/.test(sanitized) || Number(sanitized) < 1 || Number(sanitized) > 24)) {
@@ -3581,10 +4673,110 @@ async function route(req, res, context, body, url) {
     });
     return { status: 200, body: { settings: settingsObject() } };
   }
+  if (method === "POST" && path === "/api/settings/email/provider") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const requested = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
+    if (!["smtp", "emailjs", "auto"].includes(requested)) {
+      fail(400, "Select a valid email provider: EmailJS or Official Company SMTP.");
+    }
+    if (requested === "emailjs" && !emailJsConfiguration().configured) {
+      fail(400, "Save your EmailJS Service ID, Template ID, and Public Key before activating EmailJS.");
+    }
+    if (requested === "smtp" && !smtpConfiguration().configured) {
+      fail(400, "Save verified company SMTP credentials before activating Official SMTP.");
+    }
+    withTransaction(() => {
+      if (requested === "auto") {
+        db.prepare("DELETE FROM company_settings WHERE key = 'mail_provider'").run();
+      } else {
+        setSetting("mail_provider", requested);
+      }
+      audit(user.user_id, "email.provider_switched", "company_settings", requested);
+    });
+    const resolved = mailProviderConfiguration();
+    if (resolved.configured) await drainOutbox();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        mailProvider: resolved.provider,
+        emailConfigured: resolved.configured,
+        message:
+          resolved.provider === "emailjs"
+            ? "Switched active mail delivery to EmailJS."
+            : "Switched active mail delivery to Official Company SMTP.",
+      },
+    };
+  }
+  if (method === "POST" && path === "/api/settings/email/emailjs") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    if (body.clear === true) {
+      withTransaction(() => {
+        for (const k of ["emailjs_service_id", "emailjs_template_id", "emailjs_public_key", "emailjs_private_key_enc", "emailjs_from_name", "emailjs_from_email", "emailjs_logo_url"]) {
+          db.prepare("DELETE FROM company_settings WHERE key = ?").run(k);
+        }
+        if ((getSetting("mail_provider") || "") === "emailjs") {
+          db.prepare("DELETE FROM company_settings WHERE key = 'mail_provider'").run();
+        }
+        audit(user.user_id, "email.emailjs_cleared", "company_settings", "emailjs");
+      });
+      const resolved = mailProviderConfiguration();
+      return { status: 200, body: { ok: true, emailConfigured: resolved.configured, mailProvider: resolved.provider } };
+    }
+    const serviceId = requiredString(body.serviceId, "EmailJS Service ID", 120, 3);
+    const templateId = requiredString(body.templateId, "EmailJS Template ID", 120, 3);
+    const publicKey = requiredString(body.publicKey, "EmailJS Public Key", 120, 4);
+    const privateKeyInput = typeof body.privateKey === "string" ? body.privateKey.trim().slice(0, 200) : "";
+    const fromName = typeof body.fromName === "string" && body.fromName.trim()
+      ? body.fromName.trim().slice(0, 120)
+      : "MetaMinds Pvt. Ltd.";
+    const fromEmail = typeof body.fromEmail === "string" && body.fromEmail.trim()
+      ? getVerifiedEmail(body.fromEmail)
+      : "";
+    const rawLogoUrl = typeof body.logoUrl === "string" ? body.logoUrl.trim().slice(0, 500) : "";
+    if (rawLogoUrl && !/^https:\/\/.+/i.test(rawLogoUrl)) {
+      fail(400, "Company Logo URL must start with https:// so email clients can load it safely.");
+    }
+    const existingEmailJs = readDbEmailJsSettings();
+    const effectivePrivateKey = privateKeyInput ? privateKeyInput : existingEmailJs.privateKey;
+    withTransaction(() => {
+      setSetting("emailjs_service_id", serviceId);
+      setSetting("emailjs_template_id", templateId);
+      setSetting("emailjs_public_key", publicKey);
+      setSetting("emailjs_private_key_enc", effectivePrivateKey ? encryptPayload({ privateKey: effectivePrivateKey }) : "");
+      setSetting("emailjs_from_name", fromName);
+      setSetting("emailjs_from_email", fromEmail);
+      setSetting("emailjs_logo_url", rawLogoUrl);
+      setSetting("mail_provider", "emailjs");
+      audit(user.user_id, "email.emailjs_configured", "company_settings", "emailjs");
+    });
+    await drainOutbox();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        emailConfigured: true,
+        mailProvider: "emailjs",
+        message: effectivePrivateKey
+          ? "EmailJS configuration saved and activated for all outgoing emails."
+          : "EmailJS saved cleanly. CEO invites and tests will send immediately via EmailJS (add your Private Key for background OTP/reset mail, or switch to Official Company SMTP later).",
+      },
+    };
+  }
+  if (method === "POST" && path === "/api/settings/email/outbox-sent") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const outboxId = requiredPositiveInteger(body.outboxId, "Outbox ID");
+    const updated = db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?")
+      .run(timestamp(), outboxId);
+    return { status: 200, body: { ok: updated.changes > 0 } };
+  }
   if (method === "POST" && path === "/api/settings/email/retry") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const mailConfiguration = smtpConfiguration();
+    const mailConfiguration = mailProviderConfiguration();
     if (!mailConfiguration.configured) fail(503, mailConfiguration.message);
     const result = db.prepare("UPDATE email_outbox SET status = 'pending', attempts = 0, last_error = NULL WHERE status = 'failed'").run();
     await drainOutbox();
@@ -3596,35 +4788,85 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/settings/email/test") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const mailConfiguration = smtpConfiguration();
+    const mailConfiguration = mailProviderConfiguration();
     if (!mailConfiguration.configured) fail(503, mailConfiguration.message);
     const targetRecipient = typeof body.recipient === "string" && body.recipient.trim()
       ? getVerifiedEmail(body.recipient)
-      : user.email;
-    const transport = nodemailer.createTransport(mailConfiguration.transport);
-    try {
-      await transport.verify();
-      await transport.sendMail({
-        from: mailConfiguration.from,
+      : (mailConfiguration.provider === "emailjs" && mailConfiguration.emailjs.fromEmail) || ceoNotificationEmailAddress() || user.email;
+    const testSubject = mailConfiguration.provider === "smtp"
+      ? "MetaMinds Pvt. Ltd. | SMTP Test Email"
+      : "MetaMinds Pvt. Ltd. | Mail Delivery Test";
+    const testBody = `This is a live mail verification message from MetaMinds People Portal (${appUrl.origin}) using ${mailConfiguration.provider.toUpperCase()}. Registration invitations, verification codes, approval notifications, and password resets are ready to send.`;
+
+    const testMail = portalNoticeEmail({
+      heading: testSubject,
+      preheader: "Mail delivery verification test from MetaMinds People Portal",
+      message: testBody,
+      ctaLabel: "Open MetaMinds Portal",
+      ctaUrl: appUrl.origin,
+      appUrl: appUrl.origin,
+      logoUrl: resolvedCompanyLogoUrl(),
+    });
+
+    if (mailConfiguration.provider === "emailjs") {
+      const sent = await sendViaEmailJs(mailConfiguration.emailjs, {
         to: targetRecipient,
-        subject: "MetaMinds Pvt. Ltd. | SMTP Test Email",
-        text: `This is a live SMTP verification message from MetaMinds People Portal (${appUrl.origin}). Registration invitations, email verification codes, approval notifications, and password resets are ready to send.`,
+        toName: user.full_name || "CEO",
+        subject: testSubject,
+        text: testMail.text,
+        html: testMail.html,
+      });
+      if (sent.ok) {
+        audit(user.user_id, "email.test_sent", "email_outbox", user.user_id);
+        return {
+          status: 200,
+          body: { ok: true, mailProvider: "emailjs", recipient: targetRecipient, message: `EmailJS test sent successfully to ${targetRecipient}.` },
+        };
+      }
+      if (sent.browserRequired) {
+        return {
+          status: 200,
+          body: {
+            ok: false,
+            mailProvider: "emailjs",
+            recipient: targetRecipient,
+            browserRelay: {
+              provider: "emailjs",
+              outboxId: null,
+              serviceId: mailConfiguration.emailjs.serviceId,
+              templateId: mailConfiguration.emailjs.templateId,
+              publicKey: mailConfiguration.emailjs.publicKey,
+              templateParams: sent.templateParams,
+            },
+            message: "Completing EmailJS test from browser…",
+          },
+        };
+      }
+      fail(502, sent.userMessage);
+    }
+
+    try {
+      await executeSmtpOperation(mailConfiguration.smtp, async (transport) => {
+        await transport.verify();
+        await transport.sendMail(
+          prepareSmtpMailOptions({
+            from: mailConfiguration.from,
+            to: targetRecipient,
+            subject: testSubject,
+            text: testBody,
+            html: testMail.html,
+          }),
+        );
       });
       audit(user.user_id, "email.test_sent", "email_outbox", user.user_id);
       return {
         status: 200,
-        body: { ok: true, recipient: targetRecipient, message: `Test email sent successfully to ${targetRecipient}.` },
+        body: { ok: true, mailProvider: "smtp", recipient: targetRecipient, message: `Test email sent successfully to ${targetRecipient}.` },
       };
     } catch (error) {
       const { safeCode, userMessage } = classifySmtpFailure(error);
       console.error("SMTP test delivery failed", { error: safeCode });
       fail(502, userMessage);
-    } finally {
-      try {
-        transport.close?.();
-      } catch (closeError) {
-        console.error("SMTP transport close failed", { error: closeError?.code ?? "SMTP_CLOSE_FAILED" });
-      }
     }
   }
   if (method === "POST" && path === "/api/settings/email/config") {
@@ -3635,9 +4877,13 @@ async function route(req, res, context, body, url) {
         for (const k of ["smtp_host", "smtp_port", "smtp_secure", "smtp_user", "smtp_from", "smtp_password_enc", "ceo_notification_email"]) {
           db.prepare("DELETE FROM company_settings WHERE key = ?").run(k);
         }
+        if ((getSetting("mail_provider") || "") === "smtp") {
+          db.prepare("DELETE FROM company_settings WHERE key = 'mail_provider'").run();
+        }
         audit(user.user_id, "email.smtp_cleared", "company_settings", "smtp");
       });
-      return { status: 200, body: { ok: true, emailConfigured: smtpConfiguration().configured } };
+      const resolved = mailProviderConfiguration();
+      return { status: 200, body: { ok: true, emailConfigured: resolved.configured, mailProvider: resolved.provider } };
     }
     const hostInput = requiredString(body.host, "SMTP host", 180, 3);
     const portInput = String(body.port ?? "587").trim();
@@ -3667,26 +4913,24 @@ async function route(req, res, context, body, url) {
     if (!candidateConfig.configured) {
       fail(400, candidateConfig.message || "SMTP configuration is incomplete.");
     }
-    const transport = nodemailer.createTransport(candidateConfig.transport);
     try {
-      await transport.verify();
+      await executeSmtpOperation(candidateConfig, async (transport) => {
+        await transport.verify();
+      });
     } catch (error) {
       const { safeCode, userMessage } = classifySmtpFailure(error);
       console.error("SMTP configuration verify failed", { error: safeCode });
       fail(400, userMessage);
-    } finally {
-      try {
-        transport.close?.();
-      } catch {}
     }
     withTransaction(() => {
       setSetting("smtp_host", hostInput);
       setSetting("smtp_port", String(portNum));
-      setSetting("smtp_secure", secureInput ? "true" : "false");
+      setSetting("smtp_secure", candidateConfig.transport.secure ? "true" : "false");
       setSetting("smtp_user", userInput);
       setSetting("smtp_from", fromInput);
       setSetting("smtp_password_enc", effectivePassword ? encryptPayload({ password: effectivePassword }) : "");
       setSetting("ceo_notification_email", ceoAlertInput);
+      setSetting("mail_provider", "smtp");
       audit(user.user_id, "email.smtp_configured", "company_settings", "smtp");
     });
     await drainOutbox();
@@ -3695,7 +4939,8 @@ async function route(req, res, context, body, url) {
       body: {
         ok: true,
         emailConfigured: true,
-        message: "SMTP verified and saved. Registration invitations, verification codes, and notifications are active.",
+        mailProvider: "smtp",
+        message: "Official SMTP verified and saved. Registration invitations, verification codes, and notifications are active.",
       },
     };
   }
@@ -3882,7 +5127,41 @@ async function route(req, res, context, body, url) {
   */
   if (method === "GET" && path === "/api/notifications") {
     const user = requireUser(context);
-    return { status: 200, body: db.prepare("SELECT id, category, title, message, read_at AS readAt, created_at AS createdAt FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 30").all(user.user_id) };
+    processUpcomingMeetingAlarms(context);
+    const rows = db.prepare(`
+      SELECT n.id, n.category, n.title, n.message, n.read_at AS readAt, n.created_at AS createdAt,
+             n.metadata_json AS metadataJson,
+             actor.full_name AS actorName, actor.employee_id AS actorEmployeeId,
+             actor.photo_url AS actorPhotoUrl, actor.position AS actorPosition
+      FROM notifications n
+      LEFT JOIN employees actor ON actor.id = n.actor_employee_id
+      WHERE n.user_id = ?
+      ORDER BY n.id DESC LIMIT 30
+    `).all(user.user_id);
+    return {
+      status: 200,
+      body: rows.map((row) => {
+        let metadata = null;
+        if (row.metadataJson) {
+          try { metadata = JSON.parse(row.metadataJson); } catch {}
+        }
+        return {
+          id: row.id,
+          category: row.category,
+          title: row.title,
+          message: row.message,
+          readAt: row.readAt,
+          createdAt: row.createdAt,
+          metadata,
+          actor: row.actorName ? {
+            name: row.actorName,
+            employeeId: row.actorEmployeeId ?? null,
+            photoUrl: row.actorPhotoUrl ?? null,
+            position: row.actorPosition ?? null,
+          } : null,
+        };
+      }),
+    };
   }
   if (method === "POST" && path === "/api/notifications/read") {
     const user = requireUser(context);
@@ -3962,7 +5241,7 @@ const server = createServer(async (req, res) => {
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   res.setHeader("Cache-Control", "no-store");
   if (isProduction) {
-    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://images.unsplash.com; frame-src 'self' blob: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://images.unsplash.com https://plus.unsplash.com; frame-src 'self' blob: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
   try {
@@ -4012,6 +5291,7 @@ db.prepare("DELETE FROM application_verifications WHERE created_at <= ?").run(ne
 db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(timestamp());
 try {
   runAutomationTick(); // Resume missed deadlines after a server restart.
+  processUpcomingMeetingAlarms();
 } catch (error) {
   console.error("Startup attendance automation failed", { error: error.code ?? "JOB_ERROR" });
 }
@@ -4028,6 +5308,13 @@ setInterval(() => {
   }
   void drainOutbox();
 }, 60_000).unref();
+setInterval(() => {
+  try {
+    processUpcomingMeetingAlarms();
+  } catch (error) {
+    console.error("Upcoming meeting alarm check failed", { error: error.code ?? "JOB_ERROR" });
+  }
+}, 15_000).unref();
 void drainOutbox();
 server.on("error", (error) => {
   if (error?.code === "EADDRINUSE") {
@@ -4042,8 +5329,18 @@ server.on("error", (error) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`MetaMinds Pvt. Ltd. portal API listening on http://localhost:${port}`);
-  if (!smtpConfiguration().configured) console.log(smtpConfiguration().message);
+  const apiUrlOrigin = `http://localhost:${port}`;
+  console.log(`MetaMinds Pvt. Ltd. portal API listening on ${apiUrlOrigin}`);
+  if (appUrl.origin !== apiUrlOrigin) {
+    console.log(`MetaMinds Pvt. Ltd. frontend app available at ${appUrl.origin}`);
+  }
+  const mailConfig = mailProviderConfiguration();
+  if (mailConfig.configured) {
+    const providerLabel = mailConfig.provider === "emailjs" ? "EmailJS" : "Official Company SMTP";
+    console.log(`Mail delivery ready via ${providerLabel} (${mailConfig.from}).`);
+  } else {
+    console.log(mailConfig.message);
+  }
 });
 
 let serverShuttingDown = false;

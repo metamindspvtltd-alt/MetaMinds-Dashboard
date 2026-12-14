@@ -44,9 +44,16 @@ let restartTimer = null;
 
 function startServer() {
   if (shuttingDown) return;
+  const hasDotEnv = fs.existsSync(path.resolve(repoRoot, ".env"));
+  const serverArgs = [
+    "--watch",
+    ...(hasDotEnv ? ["--env-file-if-exists=.env"] : []),
+    "--disable-warning=ExperimentalWarning",
+    serverEntryPath,
+  ];
   serverProcess = spawn(
     process.execPath,
-    ["--watch", "--env-file-if-exists=.env", "--disable-warning=ExperimentalWarning", serverEntryPath],
+    serverArgs,
     { stdio: "inherit" }
   );
 

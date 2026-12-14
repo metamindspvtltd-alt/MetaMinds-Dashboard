@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { api, durationLabel, formatDate, formatTime } from "../../services/api";
 import { CustomMonthPicker } from "../../components/ui/CustomMonthPicker";
+import { CustomSelect } from "../../components/ui/CustomSelect";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
@@ -160,7 +161,7 @@ function Timeline({ day, timezone }: { day: DetailDay; timezone: string }) {
   } else if (day.clockIn) {
     const inMinRaw = localMinutesOfDay(day.clockIn, timezone) ?? axisStart;
     const outMinRaw = localMinutesOfDay(day.clockOut, timezone);
-    const lateMins = Math.max(0, inMinRaw - axisStart);
+    const lateMins = day.timeline.lateMinutes > 0 ? day.timeline.lateMinutes : 0;
     const workStartMin = Math.max(axisStart, inMinRaw);
 
     if (lateMins > 0) {
@@ -558,17 +559,22 @@ export function EmployeeAttendanceDetail({
                     placeholder="Search"
                   />
                 </label>
-                <label className="att-filter-pill">
-                  <select aria-label="Filter status" value={status} onChange={(event) => setStatus(event.target.value)}>
-                    <option value="all">All Status</option>
-                    <option value="present">Present</option>
-                    <option value="late">Late</option>
-                    <option value="no_clock_out">No clock-out</option>
-                    <option value="day_off">Day off</option>
-                    <option value="absent">Absent</option>
-                    <option value="upcoming">Upcoming</option>
-                  </select>
-                </label>
+                <CustomSelect
+                  className="att-status-select"
+                  searchable={false}
+                  ariaLabel="Filter status"
+                  value={status}
+                  onChange={setStatus}
+                  options={[
+                    { value: "all", label: "All Status" },
+                    { value: "present", label: "Present" },
+                    { value: "late", label: "Late" },
+                    { value: "no_clock_out", label: "No clock-out" },
+                    { value: "day_off", label: "Day off" },
+                    { value: "absent", label: "Absent" },
+                    { value: "upcoming", label: "Upcoming" },
+                  ]}
+                />
               </div>
             </div>
 

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hashPassword } from "../src/domain.mjs";
+import { computeTotpCode } from "../src/authenticator.mjs";
 
 let child;
 let baseUrl;
@@ -18,6 +19,7 @@ let employeeJar = {};
 let adminCsrf = "";
 let employeeCsrf = "";
 let smtpServer;
+let smtpPort;
 let smtpMessages = [];
 
 async function freePort() {
@@ -39,14 +41,14 @@ function applyCookies(jar, response) {
   }
 }
 
-async function request(path, { jar, csrf, method = "GET", body, headers: customHeaders } = {}) {
+async function request(path, { jar, csrf, method = "GET", body, headers: customHeaders, url = baseUrl } = {}) {
   const headers = { Origin: "http://localhost:5173", ...(customHeaders || {}) };
   if (jar && Object.keys(jar).length) headers.Cookie = Object.entries(jar).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("; ");
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
     headers["X-CSRF-Token"] = csrf;
   }
-  const response = await fetch(`${baseUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const response = await fetch(`${url}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   if (jar) applyCookies(jar, response);
   const payload = await response.json();
   return { status: response.status, payload, response };
@@ -155,10 +157,11 @@ function buildSyntheticDocuments() {
   };
 }
 
-async function createCandidateInvitation(name, email) {
+async function createCandidateInvitation(name, email, { jar = adminJar, csrf = adminCsrf, url = baseUrl } = {}) {
   const response = await request("/api/application-invitations", {
-    jar: adminJar,
-    csrf: adminCsrf,
+    jar,
+    csrf,
+    url,
     method: "POST",
     body: { fullName: name, email },
   });
@@ -168,11 +171,13 @@ async function createCandidateInvitation(name, email) {
   return { ...response.payload, token };
 }
 
-async function submitVerifiedApplication({ jar, csrf, name, email, employmentType, position, extraFields = {}, omitFields = [] }) {
-  const invitation = await createCandidateInvitation(name, email);
+async function submitVerifiedApplication({ jar, csrf, name, email, employmentType, position, extraFields = {}, omitFields = [], adminContext = {} }) {
+  const url = adminContext.url || baseUrl;
+  const invitation = await createCandidateInvitation(name, email, adminContext);
   const started = await request("/api/applications/verification/start", {
     jar,
     csrf,
+    url,
     method: "POST",
     body: { fullName: name, invitationToken: invitation.token },
   });
@@ -180,6 +185,7 @@ async function submitVerifiedApplication({ jar, csrf, name, email, employmentTyp
   const removedPhoneVerification = await request("/api/applications/verification/phone/send", {
     jar,
     csrf,
+    url,
     method: "POST",
     body: { mobile: "9000000000" },
   });
@@ -187,6 +193,7 @@ async function submitVerifiedApplication({ jar, csrf, name, email, employmentTyp
   const emailSent = await request("/api/applications/verification/email/send", {
     jar,
     csrf,
+    url,
     method: "POST",
     body: { email },
   });
@@ -197,6 +204,7 @@ async function submitVerifiedApplication({ jar, csrf, name, email, employmentTyp
   const emailVerified = await request("/api/applications/verification/email/verify", {
     jar,
     csrf,
+    url,
     method: "POST",
     body: { code: emailCode },
   });
@@ -222,6 +230,7 @@ async function submitVerifiedApplication({ jar, csrf, name, email, employmentTyp
   return request("/api/applications", {
     jar,
     csrf,
+    url,
     method: "POST",
     body: payloadBody,
   });
@@ -229,7 +238,7 @@ async function submitVerifiedApplication({ jar, csrf, name, email, employmentTyp
 
 before(async () => {
   smtpMessages = [];
-  const smtpPort = await startMockSmtp();
+  smtpPort = await startMockSmtp();
   dataDir = mkdtempSync(join(tmpdir(), "meta-minds-portal-test-"));
   const oldDatabase = new DatabaseSync(join(dataDir, "portal.sqlite"));
   oldDatabase.exec(`
@@ -264,6 +273,7 @@ before(async () => {
       SMTP_PORT: String(smtpPort),
       SMTP_FROM: "portal@example.test",
       TEST_CURRENT_DATE: "2026-11-04",
+      TEST_CURRENT_TIME: "08:30",
     },
     stdio: ["ignore", "ignore", "inherit"],
   });
@@ -278,6 +288,7 @@ before(async () => {
   assert.equal(missingAssetResponse.status, 404, "Missing static assets must not receive index.html.");
 
   adminDb = new DatabaseSync(join(dataDir, "portal.sqlite"));
+  adminDb.exec("PRAGMA busy_timeout = 5000;");
   if (process.platform !== "win32") {
     assert.equal(statSync(dataDir).mode & 0o077, 0, "Database directory must not be accessible by group or other users.");
     assert.equal(statSync(join(dataDir, "portal.sqlite")).mode & 0o077, 0, "SQLite database must be private.");
@@ -289,7 +300,8 @@ before(async () => {
     .run("ceo@example.test", hashPassword("Test-only CEO password 9876!"));
 assert.deepEqual(
   adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version),
-[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29,30,31]);  
+  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32, 33, 34, 35],
+);
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("test@example.test").status, "sending");
 });
@@ -631,6 +643,25 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
     email: "rejected@example.test",
     employmentType: "intern",
     position: "Test intern",
+    extraFields: {
+      internProfile: {
+        experienceLevel: "experienced",
+        designation: "Frontend Intern",
+        reportingManager: "Synthetic Mentor",
+        companyName: "Synthetic Previous Company",
+        companyContact: "+91 98765 43212",
+        signatureDataUrl: SAMPLE_PNG_DATA_URL,
+        agreement: {
+          readComplete: true,
+          agreeTerms: true,
+          trueInformation: true,
+          legalName: "Synthetic Rejected Applicant",
+        },
+      },
+      experienceLetter: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "experience-letter.pdf" },
+      paySlip: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "pay-slip.pdf" },
+      offerLetter: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "offer-letter.pdf" },
+    },
   });
   assert.equal(secondApplication.status, 201);
   const rejected = await request(`/api/applications/${secondApplication.payload.id}/reject`, {
@@ -1111,11 +1142,30 @@ test("self-service profile is owner-scoped and personal leave follows the one-da
   assert.equal(row.policy_mode, "personal");
   assert.equal(row.requires_ceo_approval, 1);
   assert.equal(row.reason_category, "personal");
+  const ceoNotifs = await request("/api/notifications", { jar: adminJar });
+  const expectedActorName = profile.payload.preferredName || profile.payload.legalName || "Synthetic Employee";
+  const richLeaveNotif = ceoNotifs.payload.find((entry) => entry.category === "leave" && entry.actor?.employeeId === profile.payload.employeeId);
+  assert.ok(richLeaveNotif, `Expected CEO notification with applicant actor metadata: ${JSON.stringify(ceoNotifs.payload)}`);
+  assert.equal(richLeaveNotif.actor.name, expectedActorName);
+  assert.match(richLeaveNotif.actor.employeeId || "", /^MM-/);
+  assert.ok(richLeaveNotif.message.includes(expectedActorName));
+  assert.ok(richLeaveNotif.message.includes(profile.payload.employeeId));
   const reviewed = await request(`/api/leave/${second.payload.id}/approve`, {
     jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
   });
   assert.equal(reviewed.status, 200);
   assert.equal(adminDb.prepare("SELECT status FROM leave_requests WHERE id=?").get(second.payload.id).status,"approved");
+  const ceoNotifsAfterApprove = await request("/api/notifications", { jar: adminJar });
+  assert.equal(
+    ceoNotifsAfterApprove.payload.filter((entry) => entry.metadata?.leaveRequestId === second.payload.id).length,
+    0,
+    "Pending leave reviewer notification must be removed once approved.",
+  );
+  const empNotifsAfterApprove = await request("/api/notifications", { jar });
+  assert.ok(
+    empNotifsAfterApprove.payload.some((entry) => entry.category === "leave" && /Leave request approved/i.test(entry.title)),
+    "Employee should receive approval outcome notification.",
+  );
   const exemptions=adminDb.prepare("SELECT COUNT(*) AS n FROM leave_requests WHERE employee_id=(SELECT id FROM employees WHERE user_id=(SELECT id FROM users WHERE email='applicant@example.test')) AND exemption_day=1 AND status='approved' AND substr(start_date,1,4)='2027'").get().n;
   assert.equal(exemptions,1);
   const futureQuota = await request("/api/personal-leave/quota?year=2027", { jar });
@@ -1179,11 +1229,42 @@ test("skills are self-managed and attendance corrections require scoped human re
 });
 */
 
-test("CEO and HR dashboard reports late arrivals and HR can assign work", async () => {
-  const todayStr = new Date().toISOString().slice(0, 10);
+test("CEO and HR dashboard reports late arrivals after 15m grace (10:15 AM) and HR can assign work", async () => {
+  const dashPolicy = await request("/api/policy", { jar: adminJar });
+  const todayStr = dashPolicy.payload.today;
   const existingEmp = adminDb.prepare("SELECT e.id, e.user_id FROM employees e JOIN users u ON u.id = e.user_id WHERE u.role = 'employee' LIMIT 1").get();
   assert.ok(existingEmp);
-  // Ensure a late check-in (10:25 IST = 04:55 UTC) exists for today
+
+  // Check-in at 10:15 AM IST (04:45 UTC) is within the 15-minute grace window -> NOT counted late
+  adminDb.prepare("DELETE FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").run(existingEmp.id, todayStr);
+  adminDb.prepare(`
+    INSERT INTO attendance_records(employee_id, attendance_date, check_in, check_out, worked_minutes, break_minutes, status)
+    VALUES (?, ?, ?, NULL, NULL, 0, 'active')
+  `).run(existingEmp.id, todayStr, `${todayStr}T04:45:00.000Z`);
+
+  const graceDash = await request("/api/dashboard", { jar: adminJar });
+  assert.equal(graceDash.status, 200);
+  assert.equal(graceDash.payload.lateGraceMinutes, 15);
+  assert.ok(!graceDash.payload.lateArrivals.some((row) => row.id === existingEmp.id), "10:15 AM check-in must be within 15m grace period");
+
+  // Monthly employee detail for that month should also count 0 lateClockIn for 10:15 AM check-in
+  const monthParam = todayStr.slice(0, 7);
+  const graceDetail = await request(`/api/employees/${existingEmp.id}/attendance?month=${monthParam}`, { jar: adminJar });
+  assert.equal(graceDetail.status, 200);
+  const todayDetailRow = graceDetail.payload.days.find((d) => d.date === todayStr);
+  assert.equal(todayDetailRow?.timeline?.lateMinutes ?? 0, 0);
+
+  // Ensure a check-in just past grace (10:16 IST = 04:46 UTC) and 10:25 IST (04:55 UTC) ARE flagged late
+  adminDb.prepare("DELETE FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").run(existingEmp.id, todayStr);
+  adminDb.prepare(`
+    INSERT INTO attendance_records(employee_id, attendance_date, check_in, check_out, worked_minutes, break_minutes, status)
+    VALUES (?, ?, ?, NULL, NULL, 0, 'active')
+  `).run(existingEmp.id, todayStr, `${todayStr}T04:46:00.000Z`);
+
+  const minLateDash = await request("/api/dashboard", { jar: adminJar });
+  assert.equal(minLateDash.status, 200);
+  assert.ok(minLateDash.payload.lateArrivals.some((row) => row.id === existingEmp.id && row.lateMinutes === 16));
+
   adminDb.prepare("DELETE FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").run(existingEmp.id, todayStr);
   adminDb.prepare(`
     INSERT INTO attendance_records(employee_id, attendance_date, check_in, check_out, worked_minutes, break_minutes, status)
@@ -1437,4 +1518,491 @@ test("Registration invite links, resends, email OTP verification, and CEO SMTP t
   assert.ok(settingsView.payload.smtpConfig && "source" in settingsView.payload.smtpConfig);
   assert.equal("password" in settingsView.payload.smtpConfig, false);
   assert.ok(notifUser);
+});
+
+test("EmailJS configuration, removal of Demo Inbox provider, Team Lead workspace preferences, and change-password endpoints work cleanly", async () => {
+  // CEO can configure EmailJS with official sender email and Demo Inbox provider is rejected
+  const savedEmailJs = await request("/api/settings/email/emailjs", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      serviceId: "service_demo123",
+      templateId: "template_demo456",
+      publicKey: "pub_demo789",
+      fromName: "MetaMinds Pvt. Ltd.",
+      fromEmail: "vijaykumaryenuganti1@gmail.com",
+    },
+  });
+  assert.equal(savedEmailJs.status, 200, JSON.stringify(savedEmailJs.payload));
+  assert.equal(savedEmailJs.payload.mailProvider, "emailjs");
+
+  const rejectedDemo = await request("/api/settings/email/provider", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { provider: "demo" },
+  });
+  assert.equal(rejectedDemo.status, 400);
+
+  // Restore active SMTP for remaining state cleanliness
+  const switchedSmtp = await request("/api/settings/email/provider", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { provider: "smtp" },
+  });
+  assert.equal(switchedSmtp.status, 200);
+  assert.equal(switchedSmtp.payload.mailProvider, "smtp");
+
+  // Team Lead can load & save personal workspace settings while /api/settings remains CEO-only
+  const leadUserRow = adminDb.prepare("SELECT id, email FROM users WHERE role = 'team_lead' AND active = 1 LIMIT 1").get();
+  assert.ok(leadUserRow, "Expected an active Team Lead account");
+  adminDb.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword("Lead-Test-Pass-9876!"), leadUserRow.id);
+  const localLeadJar = {};
+  const leadMe = await request("/api/auth/me", { jar: localLeadJar });
+  const localLeadLogin = await request("/api/auth/login", {
+    jar: localLeadJar,
+    csrf: leadMe.payload.csrfToken,
+    method: "POST",
+    body: { identifier: leadUserRow.email, password: "Lead-Test-Pass-9876!" },
+  });
+  assert.equal(localLeadLogin.status, 200);
+  const localLeadCsrf = localLeadLogin.payload.csrfToken;
+
+  assert.equal((await request("/api/settings", { jar: localLeadJar })).status, 403);
+  const leadSettings = await request("/api/account/settings", { jar: localLeadJar });
+  assert.equal(leadSettings.status, 200);
+  assert.equal(leadSettings.payload.workspace.role, "team_lead");
+
+  const savedLeadPrefs = await request("/api/account/settings", {
+    jar: localLeadJar,
+    csrf: localLeadCsrf,
+    method: "POST",
+    body: {
+      notifyLateArrivals: false,
+      notifyLeaveRequests: true,
+      notifyTaskUpdates: true,
+      workdayReminder: false,
+      defaultChartPeriod: "weekly",
+    },
+  });
+  assert.equal(savedLeadPrefs.status, 200);
+  assert.equal(savedLeadPrefs.payload.preferences.notifyLateArrivals, false);
+  assert.equal(savedLeadPrefs.payload.preferences.defaultChartPeriod, "weekly");
+
+  // Team Lead can also update password securely via /api/auth/change-password
+  const pwChange = await request("/api/auth/change-password", {
+    jar: localLeadJar,
+    csrf: localLeadCsrf,
+    method: "POST",
+    body: { currentPassword: "Lead-Test-Pass-9876!", newPassword: "Lead-New-Pass-9876!" },
+  });
+  assert.equal(pwChange.status, 200);
+});
+
+test("Removed Demo email mode never fakes sent status even under DEMO_MODE=true; EmailJS activates with official sender email", async () => {
+  const cleanEnv = { ...process.env };
+  for (const key of Object.keys(cleanEnv)) {
+    if (key.startsWith("SMTP_") || key.startsWith("EMAILJS_") || key === "DEMO_MODE") {
+      delete cleanEnv[key];
+    }
+  }
+
+  const startIsolatedServer = async (dir, extraEnv = {}) => {
+    const port = await freePort();
+    const url = `http://127.0.0.1:${port}`;
+    const proc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
+      cwd: process.cwd(),
+      env: {
+        ...cleanEnv,
+        DATA_DIR: dir,
+        HOST: "127.0.0.1",
+        PORT: String(port),
+        APP_URL: "http://localhost:5173",
+        NODE_ENV: "development",
+        ...extraEnv,
+      },
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      try {
+        const res = await fetch(`${url}/api/health`);
+        if (res.ok) return { proc, url };
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    proc.kill();
+    throw new Error(`Isolated test server in ${dir} did not start.`);
+  };
+
+  const stopProc = async (proc) => {
+    if (!proc || proc.exitCode !== null) return;
+    await new Promise((resolve) => {
+      proc.once("exit", resolve);
+      proc.kill();
+    });
+  };
+
+  const isolatedDir = mkdtempSync(join(tmpdir(), "meta-minds-emailjs-official-"));
+  let procRef = null;
+  try {
+    // Unconfigured server stays emailConfigured: false even with DEMO_MODE=true
+    const started = await startIsolatedServer(isolatedDir, { DEMO_MODE: "true" });
+    procRef = started.proc;
+    const health = await (await fetch(`${started.url}/api/health`)).json();
+    assert.equal(health.emailConfigured, false);
+
+    // Legacy mail_provider='demo' rows also stay emailConfigured: false
+    await stopProc(procRef);
+    procRef = null;
+    const dbCheck = new DatabaseSync(join(isolatedDir, "portal.sqlite"));
+    dbCheck.exec("PRAGMA busy_timeout = 5000;");
+    try {
+      dbCheck.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
+        .run("ceo@demo.local", hashPassword("CeoDemo@1234"));
+      dbCheck.prepare("INSERT OR REPLACE INTO company_settings(key, value) VALUES ('mail_provider', 'demo')").run();
+    } finally {
+      dbCheck.close();
+    }
+
+    const restarted = await startIsolatedServer(isolatedDir, { DEMO_MODE: "true" });
+    procRef = restarted.proc;
+    const restartedHealth = await (await fetch(`${restarted.url}/api/health`)).json();
+    assert.equal(restartedHealth.emailConfigured, false);
+
+    // Log in as CEO and save EmailJS with official sender email
+    const jar = {};
+    const meRes = await fetch(`${restarted.url}/api/auth/me`, { headers: { Origin: "http://localhost:5173" } });
+    applyCookies(jar, meRes);
+    const meJson = await meRes.json();
+    const loginRes = await fetch(`${restarted.url}/api/auth/login`, {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost:5173",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": meJson.csrfToken,
+        Cookie: Object.entries(jar).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("; "),
+      },
+      body: JSON.stringify({ identifier: "ceo@demo.local", password: "CeoDemo@1234" }),
+    });
+    assert.equal(loginRes.status, 200);
+    applyCookies(jar, loginRes);
+    const loginJson = await loginRes.json();
+
+    const saveEmailJsRes = await fetch(`${restarted.url}/api/settings/email/emailjs`, {
+      method: "POST",
+      headers: {
+        Origin: "http://localhost:5173",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": loginJson.csrfToken,
+        Cookie: Object.entries(jar).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("; "),
+      },
+      body: JSON.stringify({
+        serviceId: "service_official1",
+        templateId: "template_official1",
+        publicKey: "pub_official1234",
+        fromName: "MetaMinds Pvt. Ltd.",
+        fromEmail: "vijaykumaryenuganti1@gmail.com",
+      }),
+    });
+    assert.equal(saveEmailJsRes.status, 200);
+    const savedPayload = await saveEmailJsRes.json();
+    assert.equal(savedPayload.mailProvider, "emailjs");
+    assert.equal(savedPayload.emailConfigured, true);
+
+    const settingsRes = await fetch(`${restarted.url}/api/settings`, {
+      headers: {
+        Origin: "http://localhost:5173",
+        Cookie: Object.entries(jar).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("; "),
+      },
+    });
+    const settingsJson = await settingsRes.json();
+    assert.equal(settingsRes.status, 200);
+    assert.equal(settingsJson.emailConfigured, true);
+    assert.equal(settingsJson.mailProvider, "emailjs");
+    assert.equal(settingsJson.emailjsConfig.fromEmail, "vijaykumaryenuganti1@gmail.com");
+  } finally {
+    await stopProc(procRef);
+    rmSync(isolatedDir, { recursive: true, force: true });
+  }
+});
+
+test("Task/event fellow-member notifications, strict legal-vs-emergency check, optional salary, approved Authenticator instructions, and daily office-hours TOTP work end to end", async () => {
+  const isoDir = mkdtempSync(join(tmpdir(), "meta-minds-mfa-events-"));
+  const isoPort = await freePort();
+  const isoUrl = `http://127.0.0.1:${isoPort}`;
+  const isoProc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      DATA_DIR: isoDir,
+      HOST: "127.0.0.1",
+      PORT: String(isoPort),
+      APP_URL: "http://localhost:5173",
+      NODE_ENV: "development",
+      SMTP_ALLOW_INSECURE_LOCALHOST: "true",
+      COMPANY_TIMEZONE: "Asia/Kolkata",
+      SMTP_HOST: "127.0.0.1",
+      SMTP_PORT: String(smtpPort),
+      SMTP_FROM: "portal@example.test",
+      TEST_CURRENT_DATE: "2026-11-04",
+      TEST_CURRENT_TIME: "08:30",
+    },
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  let isoDb = null;
+  const stopIso = async () => {
+    if (isoProc.exitCode === null) {
+      await new Promise((resolve) => {
+        isoProc.once("exit", resolve);
+        isoProc.kill();
+      });
+    }
+  };
+  try {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      try {
+        const res = await fetch(`${isoUrl}/api/health`);
+        if (res.ok) break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+    isoDb = new DatabaseSync(join(isoDir, "portal.sqlite"));
+    isoDb.exec("PRAGMA busy_timeout = 5000;");
+
+    const ceoId = Number(isoDb.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
+      .run("ceo@iso.test", hashPassword("IsoCeoPass!9876")).lastInsertRowid);
+    const deptId = Number(isoDb.prepare("INSERT INTO departments(name) VALUES ('Engineering')").run().lastInsertRowid);
+    const teamId = Number(isoDb.prepare("INSERT INTO teams(name, department_id) VALUES ('QA Squad', ?)").run(deptId).lastInsertRowid);
+    const leadUserId = Number(isoDb.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'team_lead', 1)")
+      .run("lead@iso.test", hashPassword("IsoLeadPass!9876")).lastInsertRowid);
+    const leadEmpId = Number(isoDb.prepare("INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date) VALUES (?, 'MM-2026-8801', 'Lead One', 'employee', 'Tech Lead', ?, ?, '2026-10-01')")
+      .run(leadUserId, deptId, teamId).lastInsertRowid);
+    const colUserId = Number(isoDb.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'employee', 1)")
+      .run("colleague@iso.test", hashPassword("IsoColPass!9876")).lastInsertRowid);
+    const colEmpId = Number(isoDb.prepare("INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date) VALUES (?, 'MM-2026-8802', 'Colleague One', 'employee', 'Engineer', ?, ?, '2026-10-01')")
+      .run(colUserId, deptId, teamId).lastInsertRowid);
+    isoDb.prepare("INSERT INTO team_members(team_id, employee_id) VALUES (?, ?), (?, ?)").run(teamId, leadEmpId, teamId, colEmpId);
+    assert.ok(ceoId);
+
+    const ceoJar = {};
+    const ceoMe = await request("/api/auth/me", { jar: ceoJar, url: isoUrl });
+    const ceoLogin = await request("/api/auth/login", {
+      jar: ceoJar, csrf: ceoMe.payload.csrfToken, url: isoUrl, method: "POST",
+      body: { identifier: "ceo@iso.test", password: "IsoCeoPass!9876" },
+    });
+    assert.equal(ceoLogin.status, 200);
+    const ceoCsrf = ceoLogin.payload.csrfToken;
+    const adminCtx = { jar: ceoJar, csrf: ceoCsrf, url: isoUrl };
+
+    // 1. Strict rule: Legal name and phone cannot match Emergency contact details; discussedSalary is optional
+    const samJar = {};
+    const samSession = await request("/api/auth/me", { jar: samJar, url: isoUrl });
+    const sameFirstAttempt = await submitVerifiedApplication({
+      jar: samJar,
+      csrf: samSession.payload.csrfToken,
+      name: "Kiran Reddy",
+      email: "kiran.strict1@example.test",
+      employmentType: "employee",
+      position: "Backend Engineer",
+      extraFields: { firstName: "Kiran", lastName: "Reddy", emergencyName: "Kiran" },
+      adminContext: adminCtx,
+    });
+    assert.equal(sameFirstAttempt.status, 400);
+    assert.match(sameFirstAttempt.payload.error, /Emergency contact name/i);
+
+    const samPhoneJar = {};
+    const samPhoneSession = await request("/api/auth/me", { jar: samPhoneJar, url: isoUrl });
+    const samePhoneAttempt = await submitVerifiedApplication({
+      jar: samPhoneJar,
+      csrf: samPhoneSession.payload.csrfToken,
+      name: "Kiran Reddy",
+      email: "kiran.strict2@example.test",
+      employmentType: "employee",
+      position: "Backend Engineer",
+      extraFields: { firstName: "Kiran", lastName: "Reddy", phone: "+91 98765 55555", emergencyPhone: "9876555555" },
+      adminContext: adminCtx,
+    });
+    assert.equal(samePhoneAttempt.status, 400);
+    assert.match(samePhoneAttempt.payload.error, /Emergency contact phone number/i);
+
+    const cleanEmpJar = {};
+    const cleanEmpSession = await request("/api/auth/me", { jar: cleanEmpJar, url: isoUrl });
+    const cleanSubmit = await submitVerifiedApplication({
+      jar: cleanEmpJar,
+      csrf: cleanEmpSession.payload.csrfToken,
+      name: "Deepak Verma",
+      email: "deepak.mfa@example.test",
+      employmentType: "employee",
+      position: "Platform Engineer",
+      omitFields: ["discussedSalary"],
+      extraFields: { firstName: "Deepak", lastName: "Verma", emergencyName: "Mahesh Verma", emergencyPhone: "+91 98765 44321" },
+      adminContext: adminCtx,
+    });
+    assert.equal(cleanSubmit.status, 201, JSON.stringify(cleanSubmit.payload));
+
+    const approvedEmp = await request(`/api/applications/${cleanSubmit.payload.id}/approve`, {
+      jar: ceoJar, csrf: ceoCsrf, url: isoUrl, method: "POST", body: { employeeId: "MM-2026-8803" },
+    });
+    assert.equal(approvedEmp.status, 200, JSON.stringify(approvedEmp.payload));
+
+    await waitUntil(() => smtpMessages.some((m) => m.includes(approvedEmp.payload.employeeId)), "approved authenticator email");
+    const outboxApproval = isoDb.prepare("SELECT encrypted_payload FROM email_outbox WHERE recipient = ? ORDER BY id DESC LIMIT 1").get("deepak.mfa@example.test");
+    assert.ok(outboxApproval);
+    const [aIv, aTag, aCipher] = outboxApproval.encrypted_payload.split(".").map((v) => Buffer.from(v, "base64url"));
+    const aDecipher = createDecipheriv("aes-256-gcm", readFileSync(join(isoDir, ".application-key")), aIv);
+    aDecipher.setAuthTag(aTag);
+    const approvedMailObj = JSON.parse(Buffer.concat([aDecipher.update(aCipher), aDecipher.final()]).toString("utf8"));
+    assert.match(approvedMailObj.html, /Google Authenticator/i);
+    assert.match(approvedMailObj.html, /Microsoft Authenticator/i);
+    assert.match(approvedMailObj.html, /Use the exact same email given to the company/i);
+    assert.ok(approvedMailObj.html.includes("MetaMinds Pvt. Ltd. Logo"));
+    assert.ok(approvedMailObj.html.includes("deepak.mfa@example.test"));
+
+    // 2. Office-hours daily Authenticator flow (10:00–18:00)
+    const mfaJar = {};
+    const mfaMe = await request("/api/auth/me", { jar: mfaJar, url: isoUrl });
+    const mfaStep1 = await request("/api/auth/login", {
+      jar: mfaJar, csrf: mfaMe.payload.csrfToken, url: isoUrl, method: "POST",
+      headers: { "x-test-date": "2026-11-04", "x-test-time": "11:30" },
+      body: { identifier: approvedEmp.payload.employeeId, password: "Synthetic strong password 4321!" },
+    });
+    assert.equal(mfaStep1.status, 200);
+    assert.equal(mfaStep1.payload.authenticatorRequired, true);
+    assert.equal(mfaStep1.payload.setupRequired, true);
+    assert.equal(mfaStep1.payload.expectedEmail, "deepak.mfa@example.test");
+    assert.ok(mfaStep1.payload.manualKey && mfaStep1.payload.qrSvg.startsWith("<svg "));
+    assert.equal((await request("/api/auth/me", { jar: mfaJar, url: isoUrl })).payload.user, null);
+
+    const mismatchAttempt = await request("/api/auth/login/authenticator", {
+      jar: mfaJar, csrf: mfaMe.payload.csrfToken, url: isoUrl, method: "POST",
+      headers: { "x-test-date": "2026-11-04", "x-test-time": "11:30" },
+      body: {
+        challengeToken: mfaStep1.payload.challengeToken,
+        authenticatorEmail: "personal-wrong@gmail.com",
+        code: computeTotpCode(mfaStep1.payload.manualKey),
+      },
+    });
+    assert.equal(mismatchAttempt.status, 400);
+    assert.match(mismatchAttempt.payload.error, /Use the same email given to the company/i);
+
+    const verifiedLogin = await request("/api/auth/login/authenticator", {
+      jar: mfaJar, csrf: mfaMe.payload.csrfToken, url: isoUrl, method: "POST",
+      headers: { "x-test-date": "2026-11-04", "x-test-time": "11:30" },
+      body: {
+        challengeToken: mfaStep1.payload.challengeToken,
+        authenticatorEmail: "deepak.mfa@example.test",
+        code: computeTotpCode(mfaStep1.payload.manualKey),
+      },
+    });
+    assert.equal(verifiedLogin.status, 200, JSON.stringify(verifiedLogin.payload));
+    assert.equal(verifiedLogin.payload.user.email, "deepak.mfa@example.test");
+
+    // Same day later during office hours -> no Authenticator challenge needed!
+    const sameDayJar = {};
+    const sameDayMe = await request("/api/auth/me", { jar: sameDayJar, url: isoUrl });
+    const sameDayRelogin = await request("/api/auth/login", {
+      jar: sameDayJar, csrf: sameDayMe.payload.csrfToken, url: isoUrl, method: "POST",
+      headers: { "x-test-date": "2026-11-04", "x-test-time": "16:30" },
+      body: { identifier: "deepak.mfa@example.test", password: "Synthetic strong password 4321!" },
+    });
+    assert.equal(sameDayRelogin.status, 200);
+    assert.equal(sameDayRelogin.payload.authenticatorRequired, undefined);
+
+    // Next day during office hours -> Authenticator prompts again (setupRequired: false, secret hidden)
+    const nextDayJar = {};
+    const nextDayMe = await request("/api/auth/me", { jar: nextDayJar, url: isoUrl });
+    const nextDayStep1 = await request("/api/auth/login", {
+      jar: nextDayJar, csrf: nextDayMe.payload.csrfToken, url: isoUrl, method: "POST",
+      headers: { "x-test-date": "2026-11-05", "x-test-time": "10:15" },
+      body: { identifier: "deepak.mfa@example.test", password: "Synthetic strong password 4321!" },
+    });
+    assert.equal(nextDayStep1.status, 200);
+    assert.equal(nextDayStep1.payload.authenticatorRequired, true);
+    assert.equal(nextDayStep1.payload.setupRequired, false);
+    assert.equal(nextDayStep1.payload.manualKey, undefined);
+
+    // 3. Notifications for Admin Future Events & Team Lead tasks/events to fellow team members
+    const deepakEmpRow = isoDb.prepare("SELECT id, user_id FROM employees WHERE employee_id = ?").get(approvedEmp.payload.employeeId);
+    isoDb.prepare("INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)").run(teamId, deepakEmpRow.id);
+
+    const ceoEv = await request("/api/events", {
+      jar: ceoJar, csrf: ceoCsrf, url: isoUrl, method: "POST",
+      body: { title: "Townhall All Hands", description: "Q4 update", eventDate: "2026-11-20", startTime: "11:00", endTime: "12:00" },
+    });
+    assert.equal(ceoEv.status, 201);
+    const notifsAfterCeoEv = await request("/api/notifications", { jar: sameDayJar, url: isoUrl });
+    assert.ok(notifsAfterCeoEv.payload.some((n) => n.category === "event" && n.title === "New future event scheduled" && !n.readAt));
+
+    const lJar = {};
+    const lMe = await request("/api/auth/me", { jar: lJar, url: isoUrl });
+    const lLogin = await request("/api/auth/login", {
+      jar: lJar, csrf: lMe.payload.csrfToken, url: isoUrl, method: "POST",
+      body: { identifier: "lead@iso.test", password: "IsoLeadPass!9876" },
+    });
+    assert.equal(lLogin.status, 200);
+    const lCsrf = lLogin.payload.csrfToken;
+
+    const teamEv = await request("/api/events", {
+      jar: lJar, csrf: lCsrf, url: isoUrl, method: "POST",
+      body: { title: "Sprint Sync", description: "Daily standup", eventDate: "2026-11-21", startTime: "10:30", endTime: "11:00" },
+    });
+    assert.equal(teamEv.status, 201);
+
+    const teamTask = await request("/api/tasks", {
+      jar: lJar, csrf: lCsrf, url: isoUrl, method: "POST",
+      body: { title: "API Smoke Check", description: "Run checks", priority: "high", dueDate: "2026-11-25", assigneeId: colEmpId },
+    });
+    assert.equal(teamTask.status, 201, JSON.stringify(teamTask.payload));
+
+    const notifsFellow = await request("/api/notifications", { jar: sameDayJar, url: isoUrl });
+    assert.ok(notifsFellow.payload.some((n) => n.category === "event" && n.message.includes("Sprint Sync")));
+    assert.ok(notifsFellow.payload.some((n) => n.category === "task" && n.message.includes("API Smoke Check")));
+
+    // 4. Five-minute pre-meeting alarm: silent 6 minutes prior, fires once per participant inside <= 5m window
+    const beforeWindow = await request("/api/notifications", {
+      jar: sameDayJar, url: isoUrl,
+      headers: { "x-test-date": "2026-11-21", "x-test-time": "10:24" },
+    });
+    assert.equal(beforeWindow.payload.filter((n) => n.category === "meeting_alarm" && n.metadata?.eventId === teamEv.payload.id).length, 0);
+
+    const atFiveMinsMember = await request("/api/notifications", {
+      jar: sameDayJar, url: isoUrl,
+      headers: { "x-test-date": "2026-11-21", "x-test-time": "10:25" },
+    });
+    const memberAlarms = atFiveMinsMember.payload.filter((n) => n.category === "meeting_alarm" && n.metadata?.eventId === teamEv.payload.id);
+    assert.equal(memberAlarms.length, 1);
+    assert.equal(memberAlarms[0].metadata.minutesUntilStart, 5);
+    assert.match(memberAlarms[0].title, /Meeting starting in 5 min: Sprint Sync/);
+
+    // Subsequent poll inside window must not duplicate the alarm notification
+    const repeatPoll = await request("/api/notifications", {
+      jar: sameDayJar, url: isoUrl,
+      headers: { "x-test-date": "2026-11-21", "x-test-time": "10:27" },
+    });
+    assert.equal(repeatPoll.payload.filter((n) => n.category === "meeting_alarm" && n.metadata?.eventId === teamEv.payload.id).length, 1);
+
+    // Organizer (Team Lead) also receives the 5-minute alarm
+    const atFiveMinsLead = await request("/api/notifications", {
+      jar: lJar, url: isoUrl,
+      headers: { "x-test-date": "2026-11-21", "x-test-time": "10:27" },
+    });
+    assert.equal(atFiveMinsLead.payload.filter((n) => n.category === "meeting_alarm" && n.metadata?.eventId === teamEv.payload.id).length, 1);
+
+    // Company-wide CEO meeting alarm triggers at T-4 min for both staff and CEO
+    const ceoAlarmCheck = await request("/api/notifications", {
+      jar: ceoJar, url: isoUrl,
+      headers: { "x-test-date": "2026-11-20", "x-test-time": "10:56" },
+    });
+    const ceoAlarms = ceoAlarmCheck.payload.filter((n) => n.category === "meeting_alarm" && n.metadata?.eventId === ceoEv.payload.id);
+    assert.equal(ceoAlarms.length, 1);
+    assert.equal(ceoAlarms[0].metadata.minutesUntilStart, 4);
+  } finally {
+    isoDb?.close();
+    await stopIso();
+    rmSync(isoDir, { recursive: true, force: true });
+  }
 });

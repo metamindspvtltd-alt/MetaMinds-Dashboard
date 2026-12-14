@@ -1,123 +1,97 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowLeft,
-  ChevronDown,
-  ChevronUp,
+  CheckCircle2,
   Clock,
-  Coffee,
+  ClockAlert,
   Loader2,
+  MessageSquareText,
   X,
 } from "lucide-react";
 import type { CheckoutReason } from "../../types";
 
-export type CheckOutOption = "" | "workday_complete" | "take_break" | "leaving_early" | "other";
+export type CheckOutOption = "workday_complete" | "leaving_early" | "other";
 
 export interface CheckOutModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirmBreak: () => Promise<void>;
   onConfirmCheckout: (
     reason: CheckoutReason,
     note?: string,
-    reportData?: { workSummary: string; projectReference?: string; blockers?: string }
+    reportData?: { workSummary: string }
   ) => Promise<void>;
 }
 
+/**
+ * Interactive single-step check-out dialog presenting session-ending option cards and contextual validation.
+ */
 export function CheckOutModal({
   isOpen,
   onClose,
-  onConfirmBreak,
   onConfirmCheckout,
 }: CheckOutModalProps) {
-  const [step, setStep] = useState<1 | 2>(1);
-  const [selectedOption, setSelectedOption] = useState<CheckOutOption>("");
+  const [selectedOption, setSelectedOption] = useState<CheckOutOption>("workday_complete");
   const [workSummary, setWorkSummary] = useState("");
-  const [projectReference, setProjectReference] = useState("");
-  const [blockers, setBlockers] = useState("");
-  const [showAdditional, setShowAdditional] = useState(false);
   const [explanationNote, setExplanationNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   const workSummaryRef = useRef<HTMLTextAreaElement>(null);
   const explanationRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setStep(1);
-      setSelectedOption("");
+      setSelectedOption("workday_complete");
       setWorkSummary("");
-      setProjectReference("");
-      setBlockers("");
-      setShowAdditional(false);
       setExplanationNote("");
       setError(null);
       setSubmitting(false);
+      setTimeout(() => {
+        workSummaryRef.current?.focus();
+      }, 60);
     }
   }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
+
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape" && !submitting) {
         onClose();
       }
     }
+
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, submitting, onClose]);
 
   useEffect(() => {
-    if (!isOpen || step !== 2) return;
+    if (!isOpen) return;
     setError(null);
     if (selectedOption === "workday_complete") {
       setTimeout(() => workSummaryRef.current?.focus(), 50);
     } else if (selectedOption === "leaving_early" || selectedOption === "other") {
       setTimeout(() => explanationRef.current?.focus(), 50);
     }
-  }, [step, selectedOption, isOpen]);
+  }, [selectedOption, isOpen]);
 
   if (!isOpen) return null;
 
-  const isStep2Ready =
-    selectedOption === "take_break" ||
-    (selectedOption === "workday_complete" && workSummary.trim().length >= 20) ||
-    ((selectedOption === "leaving_early" || selectedOption === "other") &&
-      explanationNote.trim().length >= 3);
-
-  async function handleStep1Continue(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!selectedOption) {
-      setError("Please choose a reason before continuing.");
-      return;
-    }
-    setError(null);
-    setStep(2);
-  }
-
-  async function handleFinalSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (submitting || !isStep2Ready) return;
+    if (submitting) return;
 
     setError(null);
-
-    if (selectedOption === "take_break") {
-      setSubmitting(true);
-      try {
-        await onConfirmBreak();
-        onClose();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Unable to pause session.");
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
 
     if (selectedOption === "workday_complete") {
       const trimmed = workSummary.trim();
+      if (!trimmed) {
+        setError("Please provide a summary of what you worked on today.");
+        workSummaryRef.current?.focus();
+        return;
+      }
       if (trimmed.length < 20) {
-        setError(`Work summary must be at least 20 characters (currently ${trimmed.length}).`);
+        setError(`Work summary must be at least 20 characters (currently ${trimmed.length}). Please summarize your tasks.`);
         workSummaryRef.current?.focus();
         return;
       }
@@ -130,8 +104,6 @@ export function CheckOutModal({
       try {
         await onConfirmCheckout("workday_complete", trimmed, {
           workSummary: trimmed,
-          projectReference: projectReference.trim() || undefined,
-          blockers: blockers.trim() || undefined,
         });
         onClose();
       } catch (err) {
@@ -142,8 +114,42 @@ export function CheckOutModal({
       return;
     }
 
-    if (selectedOption === "leaving_early" || selectedOption === "other") {
+    if (selectedOption === "leaving_early") {
       const trimmed = explanationNote.trim();
+      if (!trimmed) {
+        setError("Please provide a reason for ending your shift early.");
+        explanationRef.current?.focus();
+        return;
+      }
+      if (trimmed.length < 3) {
+        setError("Reason must be at least 3 characters.");
+        explanationRef.current?.focus();
+        return;
+      }
+      if (trimmed.length > 500) {
+        setError("Reason cannot exceed 500 characters.");
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        await onConfirmCheckout("leaving_early", trimmed);
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Unable to submit departure reason.");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (selectedOption === "other") {
+      const trimmed = explanationNote.trim();
+      if (!trimmed) {
+        setError("Please provide an explanation for ending your session.");
+        explanationRef.current?.focus();
+        return;
+      }
       if (trimmed.length < 3) {
         setError("Explanation must be at least 3 characters.");
         explanationRef.current?.focus();
@@ -156,15 +162,41 @@ export function CheckOutModal({
 
       setSubmitting(true);
       try {
-        await onConfirmCheckout(selectedOption, trimmed);
+        await onConfirmCheckout("other", trimmed);
         onClose();
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Unable to complete check-out.");
+        setError(err instanceof Error ? err.message : "Unable to submit explanation.");
       } finally {
         setSubmitting(false);
       }
     }
   }
+
+  const options: Array<{
+    id: CheckOutOption;
+    title: string;
+    description: string;
+    icon: typeof CheckCircle2;
+  }> = [
+    {
+      id: "workday_complete",
+      title: "Workday Complete",
+      description: "Finish your shift and submit today's work summary.",
+      icon: CheckCircle2,
+    },
+    {
+      id: "leaving_early",
+      title: "Leaving Early",
+      description: "End your shift before your scheduled finishing time.",
+      icon: ClockAlert,
+    },
+    {
+      id: "other",
+      title: "Other Reason",
+      description: "Finish your session with an additional explanation.",
+      icon: MessageSquareText,
+    },
+  ];
 
   return (
     <div
@@ -179,7 +211,8 @@ export function CheckOutModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="checkout-modal-title"
-        style={{ maxWidth: 460 }}
+        aria-describedby="checkout-modal-desc"
+        ref={dialogRef}
       >
         <div className="checkout-modal-header">
           <div className="checkout-header-left">
@@ -188,20 +221,10 @@ export function CheckOutModal({
             </div>
             <div>
               <h2 id="checkout-modal-title" className="checkout-title">
-                {step === 1
-                  ? "Check out"
-                  : selectedOption === "take_break"
-                  ? "Take a break"
-                  : "Work update"}
+                How would you like to end your session?
               </h2>
-              <p className="checkout-subtitle">
-                {step === 1
-                  ? "Why are you checking out?"
-                  : selectedOption === "workday_complete"
-                  ? "Please describe the work you completed before checking out."
-                  : selectedOption === "take_break"
-                  ? "Pause your active workday timer temporarily."
-                  : "Provide a short note before checking out."}
+              <p id="checkout-modal-desc" className="checkout-subtitle">
+                Choose your next step and keep your attendance record accurate.
               </p>
             </div>
           </div>
@@ -216,208 +239,170 @@ export function CheckOutModal({
           </button>
         </div>
 
-        {step === 1 ? (
-          <form onSubmit={handleStep1Continue} noValidate className="checkout-modal-form">
-            <div className="checkout-form-panel">
-              <label htmlFor="checkout-reason-select" className="field-title" style={{ display: "block", marginBottom: 8 }}>
-                Reason <span className="required-star">*</span>
-              </label>
-              <select
-                id="checkout-reason-select"
-                value={selectedOption}
-                onChange={(e) => {
-                  setSelectedOption(e.target.value as CheckOutOption);
-                  setError(null);
-                }}
-                disabled={submitting}
-                className="checkout-input"
-                style={{ width: "100%", height: 42 }}
-              >
-                <option value="">Choose a reason</option>
-                <option value="workday_complete">Workday Complete</option>
-                <option value="leaving_early">Leaving Early</option>
-                <option value="take_break">Take a Break</option>
-                <option value="other">Other Reason</option>
-              </select>
-            </div>
-
-            {error && (
-              <div className="checkout-error-banner" role="alert">
-                <span>{error}</span>
-              </div>
-            )}
-
-            <div className="checkout-modal-footer">
-              <button
-                type="button"
-                className="checkout-btn-cancel"
-                onClick={onClose}
-                disabled={submitting}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="checkout-btn-primary btn-primary-orange"
-                disabled={!selectedOption}
-              >
-                Check out
-              </button>
-            </div>
-          </form>
-        ) : (
-          <form onSubmit={handleFinalSubmit} noValidate className="checkout-modal-form">
-            {selectedOption === "workday_complete" && (
-              <div className="checkout-form-panel">
-                <div className="form-field-header">
-                  <label htmlFor="daily-work-summary" className="field-title">
-                    What work have you done today? <span className="required-star">*</span>
-                  </label>
-                  <span
-                    className="field-counter"
-                    style={{ color: workSummary.trim().length >= 20 ? "#16a34a" : "#64748b" }}
-                  >
-                    {workSummary.trim().length} / 20 min
-                  </span>
-                </div>
-                <textarea
-                  id="daily-work-summary"
-                  ref={workSummaryRef}
-                  rows={4}
-                  maxLength={2000}
-                  placeholder="Describe the work completed today..."
-                  value={workSummary}
-                  onChange={(e) => {
-                    setWorkSummary(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  disabled={submitting}
-                  className="checkout-textarea"
-                  required
-                />
-
-                <div className="collapsible-details-section">
-                  <button
-                    type="button"
-                    className="collapsible-toggle"
-                    onClick={() => setShowAdditional((prev) => !prev)}
-                  >
-                    <span>Additional details (Project / Blockers)</span>
-                    {showAdditional ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                  </button>
-
-                  {showAdditional && (
-                    <div className="collapsible-content">
-                      <div className="collapsible-field">
-                        <label htmlFor="project-reference-input" className="collapsible-label">
-                          Project or Task Reference (Optional)
-                        </label>
-                        <input
-                          type="text"
-                          id="project-reference-input"
-                          placeholder="e.g. MM-PROJ-01, Sprint 4"
-                          value={projectReference}
-                          onChange={(e) => setProjectReference(e.target.value)}
-                          disabled={submitting}
-                          maxLength={255}
-                          className="checkout-input"
-                        />
-                      </div>
-                      <div className="collapsible-field">
-                        <label htmlFor="blockers-input" className="collapsible-label">
-                          Challenges or Blockers (Optional)
-                        </label>
-                        <textarea
-                          id="blockers-input"
-                          rows={2}
-                          placeholder="Describe any obstacles encountered..."
-                          value={blockers}
-                          onChange={(e) => setBlockers(e.target.value)}
-                          disabled={submitting}
-                          maxLength={1000}
-                          className="checkout-textarea"
-                        />
-                      </div>
+        <form onSubmit={handleSubmit} noValidate className="checkout-modal-form">
+          <div className="checkout-cards-group" role="radiogroup" aria-label="Ending options">
+            {options.map((opt) => {
+              const Icon = opt.icon;
+              const isSelected = selectedOption === opt.id;
+              return (
+                <label
+                  key={opt.id}
+                  className={`checkout-card ${isSelected ? "selected" : ""}`}
+                  htmlFor={`checkout-opt-${opt.id}`}
+                >
+                  <input
+                    type="radio"
+                    id={`checkout-opt-${opt.id}`}
+                    name="checkout-session-option"
+                    value={opt.id}
+                    checked={isSelected}
+                    onChange={() => {
+                      setSelectedOption(opt.id);
+                      setError(null);
+                    }}
+                    className="sr-only"
+                    disabled={submitting}
+                  />
+                  <div className={`checkout-card-icon ${isSelected ? "icon-active" : ""}`} aria-hidden="true">
+                    <Icon size={20} />
+                  </div>
+                  <div className="checkout-card-content">
+                    <div className="checkout-card-title-row">
+                      <span className="checkout-card-title">{opt.title}</span>
                     </div>
-                  )}
-                </div>
-              </div>
-            )}
+                    <span className="checkout-card-desc">{opt.description}</span>
+                  </div>
+                  <div className={`checkout-card-radio ${isSelected ? "radio-checked" : ""}`} aria-hidden="true">
+                    {isSelected && <span className="radio-inner-dot" />}
+                  </div>
+                </label>
+              );
+            })}
+          </div>
 
-            {selectedOption === "take_break" && (
-              <div className="checkout-info-banner">
-                <Coffee size={18} className="info-banner-icon" />
-                <div>
-                  <strong>Work session will be paused.</strong>
-                  <p>Your elapsed work time is preserved. Click "Resume Work" on the dashboard when you return.</p>
-                </div>
+          {selectedOption === "workday_complete" && (
+            <div className="checkout-form-panel">
+              <div className="form-field-header">
+                <label htmlFor="daily-work-summary" className="field-title">
+                  What did you work on today? <span className="required-star">*</span>
+                </label>
+                <span className="field-counter" style={{ color: workSummary.trim().length >= 20 ? "#16a34a" : "#64748b" }}>
+                  {workSummary.length} / 2,000 (min 20)
+                </span>
               </div>
-            )}
-
-            {(selectedOption === "leaving_early" || selectedOption === "other") && (
-              <div className="checkout-form-panel">
-                <div className="form-field-header">
-                  <label htmlFor="checkout-note-input" className="field-title">
-                    {selectedOption === "leaving_early" ? "Reason for leaving early" : "Please explain"}{" "}
-                    <span className="required-star">*</span>
-                  </label>
-                  <span className="field-counter">{explanationNote.trim().length} / 3 min</span>
-                </div>
-                <textarea
-                  id="checkout-note-input"
-                  ref={explanationRef}
-                  rows={3}
-                  maxLength={500}
-                  placeholder="Enter your reason before checking out..."
-                  value={explanationNote}
-                  onChange={(e) => {
-                    setExplanationNote(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  disabled={submitting}
-                  className="checkout-textarea"
-                  required
-                />
-              </div>
-            )}
-
-            {error && (
-              <div className="checkout-error-banner" role="alert">
-                <span>{error}</span>
-              </div>
-            )}
-
-            <div className="checkout-modal-footer">
-              <button
-                type="button"
-                className="checkout-btn-cancel"
-                onClick={() => {
-                  setError(null);
-                  setStep(1);
+              <p className="field-hint">
+                Summarize the tasks, progress, and accomplishments from your workday. Your report will be available to authorized company management.
+              </p>
+              <textarea
+                id="daily-work-summary"
+                ref={workSummaryRef}
+                rows={4}
+                maxLength={2000}
+                placeholder="Example: Completed the employee dashboard UI, fixed attendance chart issues, tested the login workflow, and updated project components."
+                value={workSummary}
+                onChange={(e) => {
+                  setWorkSummary(e.target.value);
+                  if (error) setError(null);
                 }}
                 disabled={submitting}
-              >
-                <ArrowLeft size={14} style={{ marginRight: 4, verticalAlign: "middle" }} /> Back
-              </button>
-              <button
-                type="submit"
-                className={`checkout-btn-primary ${selectedOption === "take_break" ? "btn-amber" : "btn-primary-orange"}`}
-                disabled={submitting || !isStep2Ready}
-                style={{ opacity: submitting || !isStep2Ready ? 0.55 : 1, cursor: submitting || !isStep2Ready ? "not-allowed" : "pointer" }}
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 size={16} className="checkout-spinner" /> Processing...
-                  </>
-                ) : selectedOption === "take_break" ? (
-                  "Start Break"
-                ) : (
-                  "Submit update & check out"
-                )}
-              </button>
+                className="checkout-textarea"
+                required
+              />
             </div>
-          </form>
-        )}
+          )}
+
+          {selectedOption === "leaving_early" && (
+            <div className="checkout-form-panel">
+              <div className="form-field-header">
+                <label htmlFor="checkout-early-reason" className="field-title">
+                  Reason for leaving early <span className="required-star">*</span>
+                </label>
+                <span className="field-counter">{explanationNote.length} / 500</span>
+              </div>
+              <textarea
+                id="checkout-early-reason"
+                ref={explanationRef}
+                rows={2}
+                maxLength={500}
+                placeholder="Briefly explain why you're ending your shift early."
+                value={explanationNote}
+                onChange={(e) => {
+                  setExplanationNote(e.target.value);
+                  if (error) setError(null);
+                }}
+                disabled={submitting}
+                className="checkout-textarea"
+                required
+              />
+              <p className="field-hint-policy">
+                Leaving early records your checkout reason. It does not automatically apply salary deductions or unapproved absences.
+              </p>
+            </div>
+          )}
+
+          {selectedOption === "other" && (
+            <div className="checkout-form-panel">
+              <div className="form-field-header">
+                <label htmlFor="checkout-other-reason" className="field-title">
+                  Please explain <span className="required-star">*</span>
+                </label>
+                <span className="field-counter">{explanationNote.length} / 500</span>
+              </div>
+              <textarea
+                id="checkout-other-reason"
+                ref={explanationRef}
+                rows={2}
+                maxLength={500}
+                placeholder="Briefly describe why you're ending this work session."
+                value={explanationNote}
+                onChange={(e) => {
+                  setExplanationNote(e.target.value);
+                  if (error) setError(null);
+                }}
+                disabled={submitting}
+                className="checkout-textarea"
+                required
+              />
+              <p className="field-hint-policy">
+                Required for company attendance records and management review.
+              </p>
+            </div>
+          )}
+
+          {error && (
+            <div className="checkout-error-banner" role="alert">
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="checkout-modal-footer">
+            <button
+              type="button"
+              className="checkout-btn-cancel"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="checkout-btn-primary btn-primary-orange"
+              disabled={submitting}
+            >
+              {submitting ? (
+                <>
+                  <Loader2 size={16} className="checkout-spinner" /> Processing...
+                </>
+              ) : selectedOption === "workday_complete" ? (
+                "Submit Report & Check Out"
+              ) : selectedOption === "leaving_early" ? (
+                "Submit Reason & Check Out"
+              ) : (
+                "Submit & Check Out"
+              )}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );
