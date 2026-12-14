@@ -164,6 +164,19 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
     });
   }, [rows, filter, searchQuery]);
 
+  const reviewDocumentLabels = selected
+    ? DOC_LABELS.filter((item) =>
+      item.key !== "experienceLetter"
+      && item.key !== "paySlip"
+      && item.key !== "offerLetter"
+        ? true
+        : selected.internProfile?.experienceLevel === "experienced"
+    )
+    : [];
+  const attachedDocumentCount = reviewDocumentLabels.filter((item) =>
+    selected?.documents?.some((document) => document.docType === item.key)
+  ).length;
+
   async function decide(decision: "approve" | "reject") {
     if (!selected) return;
     const manualEmployeeId = customEmployeeId.trim().toUpperCase();
@@ -774,17 +787,11 @@ export function ApplicationsPage({ notify, onOpenSettings }: ApplicationsPagePro
               <div className="kyc-section-header">
                 <h3>Encrypted Educational &amp; KYC Certificates</h3>
                 <span className="kyc-badge">
-                  {selected.documents?.length || 0} Attached
+                  {attachedDocumentCount} / {reviewDocumentLabels.length} Attached
                 </span>
               </div>
               <div className="kyc-docs-grid">
-                {DOC_LABELS.filter((item) =>
-                  item.key !== "experienceLetter"
-                  && item.key !== "paySlip"
-                  && item.key !== "offerLetter"
-                    ? true
-                    : selected.internProfile?.experienceLevel === "experienced"
-                ).map((item) => {
+                {reviewDocumentLabels.map((item) => {
                   const meta = selected.documents?.find((d) => d.docType === item.key);
                   return (
                     <div key={item.key} className={`kyc-doc-card ${meta ? "kyc-doc-ready" : "kyc-doc-empty"}`}>
