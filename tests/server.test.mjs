@@ -1015,26 +1015,26 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   assert.ok((await request("/api/tasks", { jar: adminJar })).payload.some((task) => task.id === ceoTaskCreate.payload.id));
   const deniedEmployeeAssignment = await request("/api/tasks", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: { title: "Unauthorized task", description: "This should be blocked.", assigneeId: employeeRow.id, dueDate: taskPolicy.payload.today, priority: "normal" } });
   assert.equal(deniedEmployeeAssignment.status, 403);
-  const demoAccountsResponse = await request("/api/auth/demo-accounts");
-  assert.equal(demoAccountsResponse.status, 404);
+  const legacyAccountsRoute = await request("/api/auth/demo-accounts");
+  assert.equal(legacyAccountsRoute.status, 404);
 
-  const demoCeoJar = {};
-  const meCeo = await request("/api/auth/me", { jar: demoCeoJar });
-  const demoCeoLogin = await request("/api/auth/demo-login", {
-    jar: demoCeoJar,
-    csrf: meCeo.payload.csrfToken,
+  const legacyLoginJar = {};
+  const anonymousSession = await request("/api/auth/me", { jar: legacyLoginJar });
+  const legacyCeoLogin = await request("/api/auth/demo-login", {
+    jar: legacyLoginJar,
+    csrf: anonymousSession.payload.csrfToken,
     method: "POST",
     body: { role: "ceo" },
   });
-  assert.equal(demoCeoLogin.status, 404);
+  assert.equal(legacyCeoLogin.status, 404);
 
-  const demoEmployeeLogin = await request("/api/auth/demo-login", {
-    jar: demoCeoJar,
-    csrf: meCeo.payload.csrfToken,
+  const legacyEmployeeLogin = await request("/api/auth/demo-login", {
+    jar: legacyLoginJar,
+    csrf: anonymousSession.payload.csrfToken,
     method: "POST",
     body: { role: "employee" },
   });
-  assert.equal(demoEmployeeLogin.status, 404);
+  assert.equal(legacyEmployeeLogin.status, 404);
 
   await waitUntil(
     () => adminDb.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status = 'sending' AND recipient != ?").get("test@example.test").count === 0,
@@ -1590,15 +1590,15 @@ test("Registration invite links, resends, email OTP verification, and CEO SMTP t
   assert.ok(notifUser);
 });
 
-test("EmailJS uses the fixed support sender, Demo Inbox is rejected, and Team Lead settings remain available", async () => {
+test("EmailJS uses the fixed support sender, placeholder inboxes are rejected, and Team Lead settings remain available", async () => {
   const missingPrivateKey = await request("/api/settings/email/emailjs", {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
     body: {
-      serviceId: "service_demo123",
-      templateId: "template_demo456",
-      publicKey: "pub_demo789",
+      serviceId: "service_test123",
+      templateId: "template_test456",
+      publicKey: "pub_test789",
     },
   });
   assert.equal(missingPrivateKey.status, 400);
@@ -1610,9 +1610,9 @@ test("EmailJS uses the fixed support sender, Demo Inbox is rejected, and Team Le
     csrf: adminCsrf,
     method: "POST",
     body: {
-      serviceId: "service_demo123",
-      templateId: "template_demo456",
-      publicKey: "pub_demo789",
+      serviceId: "service_test123",
+      templateId: "template_test456",
+      publicKey: "pub_test789",
       privateKey: "private_test_key",
       fromName: "MetaMinds Pvt. Ltd.",
       fromEmail: "attacker@example.test",
@@ -1621,13 +1621,13 @@ test("EmailJS uses the fixed support sender, Demo Inbox is rejected, and Team Le
   assert.equal(savedEmailJs.status, 200, JSON.stringify(savedEmailJs.payload));
   assert.equal(savedEmailJs.payload.mailProvider, "emailjs");
 
-  const rejectedDemo = await request("/api/settings/email/provider", {
+  const rejectedUnsupported = await request("/api/settings/email/provider", {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
-    body: { provider: "demo" },
+    body: { provider: "unsupported" },
   });
-  assert.equal(rejectedDemo.status, 400);
+  assert.equal(rejectedUnsupported.status, 400);
 
   // Legacy SMTP configuration cannot override an available EmailJS configuration.
   const switchedSmtp = await request("/api/settings/email/provider", {
@@ -1710,7 +1710,7 @@ test("EmailJS uses the fixed support sender, Demo Inbox is rejected, and Team Le
 test("Server restarts invalidate sessions; EmailJS activates with official sender email", async () => {
   const cleanEnv = { ...process.env };
   for (const key of Object.keys(cleanEnv)) {
-    if (key.startsWith("SMTP_") || key.startsWith("EMAILJS_") || key === "DEMO_MODE") {
+    if (key.startsWith("SMTP_") || key.startsWith("EMAILJS_")) {
       delete cleanEnv[key];
     }
   }
@@ -1759,26 +1759,26 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
   const isolatedDir = mkdtempSync(join(tmpdir(), "meta-minds-emailjs-official-"));
   let procRef = null;
   try {
-    // Unconfigured server stays emailConfigured: false even with DEMO_MODE=true
-    const started = await startIsolatedServer(isolatedDir, { DEMO_MODE: "true" });
+    // Unconfigured server stays emailConfigured: false.
+    const started = await startIsolatedServer(isolatedDir);
     procRef = started.proc;
     const health = await (await fetch(`${started.url}/api/health`)).json();
     assert.equal(health.emailConfigured, false);
 
-    // Legacy mail_provider='demo' rows also stay emailConfigured: false
+    // Legacy mail-provider settings stay emailConfigured: false.
     await stopProc(procRef);
     procRef = null;
     const dbCheck = new DatabaseSync(join(isolatedDir, "portal.sqlite"));
     dbCheck.exec("PRAGMA busy_timeout = 5000;");
     try {
       dbCheck.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
-        .run("ceo@demo.local", hashPassword("CeoDemo@1234"));
-      dbCheck.prepare("INSERT OR REPLACE INTO company_settings(key, value) VALUES ('mail_provider', 'demo')").run();
+        .run("ceo@test.local", hashPassword("Ceo-Test-Pass-9876!"));
+      dbCheck.prepare("INSERT OR REPLACE INTO company_settings(key, value) VALUES ('mail_provider', 'legacy-disabled')").run();
     } finally {
       dbCheck.close();
     }
 
-    const restarted = await startIsolatedServer(isolatedDir, { DEMO_MODE: "true" });
+    const restarted = await startIsolatedServer(isolatedDir);
     procRef = restarted.proc;
     const restartedHealth = await (await fetch(`${restarted.url}/api/health`)).json();
     assert.equal(restartedHealth.emailConfigured, false);
@@ -1796,7 +1796,7 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
         "X-CSRF-Token": meJson.csrfToken,
         Cookie: Object.entries(jar).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("; "),
       },
-      body: JSON.stringify({ identifier: "ceo@demo.local", password: "CeoDemo@1234" }),
+      body: JSON.stringify({ identifier: "ceo@test.local", password: "Ceo-Test-Pass-9876!" }),
     });
     assert.equal(loginRes.status, 200);
     const challenge = await loginRes.json();
@@ -1855,7 +1855,7 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
 
     await stopProc(procRef);
     procRef = null;
-    const afterRestart = await startIsolatedServer(isolatedDir, { DEMO_MODE: "true" });
+    const afterRestart = await startIsolatedServer(isolatedDir);
     procRef = afterRestart.proc;
     const oldSessionCookie = Object.entries(jar)
       .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)

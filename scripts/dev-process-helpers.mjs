@@ -16,7 +16,7 @@ export function parseDevCliArgs(argv = process.argv.slice(2), env = process.env)
 }
 
 /**
- * Resolve and validate port/host environment settings for the demo launcher.
+ * Resolve and validate port/host environment settings for the development launcher.
  */
 function localNetworkIpv4(interfaces) {
   const addresses = Object.values(interfaces)
@@ -41,7 +41,7 @@ function isPrivateLanIpv4(address) {
     || (first === 172 && second >= 16 && second <= 31);
 }
 
-export function resolveDemoLaunchConfig(env = process.env, interfaces = networkInterfaces()) {
+export function resolveDevLaunchConfig(env = process.env, interfaces = networkInterfaces()) {
   const apiHost = env.HOST || "127.0.0.1";
   const apiPort = parsePortNumber(env.PORT || "3002", "PORT");
   const vitePort = parsePortNumber(env.VITE_PORT || "4173", "VITE_PORT");
@@ -416,7 +416,7 @@ export function analyzePortConflictOwners({ listeners, processes, repoRoot, apiP
 
   const isCoordinatorCommand = (commandLine) => {
     const normalized = normalizeForMatch(commandLine);
-    return /(?:^|[\s"'/])scripts\/start-demo\.mjs(?=$|[\s"'])|(?:^|[\s"'/])dev\.mjs(?=$|[\s"'])/.test(normalized);
+    return /(?:^|[\s"'/])scripts\/start-dev\.mjs(?=$|[\s"'])|(?:^|[\s"'/])dev\.mjs(?=$|[\s"'])/.test(normalized);
   };
 
   const isServerListener = (proc, port) => {

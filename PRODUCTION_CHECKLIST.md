@@ -22,7 +22,7 @@
 - [ ] A test login for every role requires an authenticator code on each new sign-in. Test first-time enrollment and an already-enrolled account.
 - [ ] Password change revokes other sessions, rotates the current session, and allows a fresh login with the new password.
 - [ ] Invitation email delivery reaches the exact candidate address and reply-to/sender uses the company mailbox.
-- [ ] Restarting/redeploying preserves the same database and key; no demo seeder or reset command is run.
+- [ ] Restarting/redeploying preserves the same database and key; no reset command is run.
 - [ ] The database backup script creates and verifies a private backup without printing employee/user data.
 
 ## Go/no-go

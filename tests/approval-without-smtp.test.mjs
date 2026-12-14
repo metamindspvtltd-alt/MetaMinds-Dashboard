@@ -28,7 +28,6 @@ test("CEO approval assigns an ID and activates a verified application without SM
     PORT: String(port),
     APP_URL: "http://localhost:5173",
     NODE_ENV: "development",
-    DEMO_MODE: "",
     EMAILJS_SERVICE_ID: "",
     EMAILJS_TEMPLATE_ID: "",
     EMAILJS_PUBLIC_KEY: "",

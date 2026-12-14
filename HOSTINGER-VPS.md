@@ -55,7 +55,7 @@ Start the app once or run the setup command from the project directory with the 
 npm run setup:admin
 ```
 
-Enter the administrator email and a unique strong password when prompted. The password is not echoed. Do not copy the local demo database or use demo credentials in production.
+Enter the administrator email and a unique strong password when prompted. The password is not echoed. Never copy a local development database or use shared sample accounts in production.
 
 ## Run and publish
 

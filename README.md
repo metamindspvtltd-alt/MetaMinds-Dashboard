@@ -41,7 +41,7 @@ This build covers the main onboarding and basic people workflows; it does **not*
 - Permission requests/reviews for an absence exception and configurable weekly-off calendars are not yet available in the UI. Attendance correction requests now require an authorized manager review. Sunday is currently treated as the weekly off.
 - Payroll API reads, generation, and disbursement are explicitly blocked with HTTP 503 until company-approved salary structures, payable-day rules, statutory deductions, tax treatment, and effective dates are configured. Employee onboarding does not fabricate salary components from the discussed salary field.
 - The email outbox runs in the API process. Configure and test a production mail provider, reliable job processing, delivery monitoring, and backup/restore before use.
-- Dashboard KPIs and charts use database records; empty charts show a clear no-data state. No demo accounts or employee data are seeded.
+- Dashboard KPIs and charts use database records; empty charts show a clear no-data state. Application startup does not seed employee accounts or sample records.
 - A general roles/permissions editor and account deactivation workflow are not yet available. Team assignment remains CEO-controlled; Team Leads can assign work to their own active employee members.
 - Table pagination/sorting, global search, and dedicated correction/exception review screens are not implemented.
 - Full database encryption at rest, production backup and restore procedures, retention/deletion automation, external security review, and a MySQL deployment have not been completed.
@@ -60,11 +60,7 @@ npm run dev
 
 Run `npm ci` after checking out or switching branches so Vite dependencies such as `@fontsource/poppins` are installed exactly from the lockfile. If Vite reports that it cannot resolve `@fontsource/poppins/400.css`, rerun `npm ci` from the repository root.
 
-`npm run dev` automatically opens the company website at `http://localhost:4173/`. Click **Employee Login** in the website navigation to open the portal on the same origin at `http://localhost:4173/employee/`. Invitation links use a detected local network address when available; open that link on a phone connected to the same Wi-Fi while the development server is running. For candidates outside the local network, deploy the portal over HTTPS and set `APP_URL` to its public origin. It uses the isolated `.meta-minds-demo` database without automatically creating demo employee records. Stop it with **Ctrl+C**.
-
-## Isolated local demo
-
-`npm run dev` uses the separate `.meta-minds-demo` database and does not automatically create demo accounts or employee records. `npm run demo:setup` is an explicit, optional command for populating that isolated database with synthetic demo data; it clears and reseeds that demo database. Set `DEMO_ADMIN_EMAIL` and `DEMO_ADMIN_PASSWORD` in the ignored `.env` file before running it. Team Lead sample profiles remain for team relationships, but their demo accounts are disabled. The seeder does not print passwords. Do not run it if you want to preserve the current demo data, and never deploy the demo database. `npm run demo` remains an alias for the local demo launcher.
+`npm run dev` starts the API and Vite frontend using the private local data directory and does not create or seed accounts. It opens the company website at `http://localhost:4173/`; click **Employee Login** to open the portal at `/employee/`. Invitation links use a detected local network address when available; open that link on a phone connected to the same Wi-Fi while the development server is running. For candidates outside the local network, deploy the portal over HTTPS and set `APP_URL` to its public origin. Stop the development servers with **Ctrl+C**.
 
 To run the API and production frontend after building:
 
@@ -75,7 +71,7 @@ npm start
 
 Set `APP_URL` to the actual frontend origin. In production, use `NODE_ENV=production`, an HTTPS reverse proxy, and an `https://` `APP_URL`; the API sets `Secure` cookies in production mode.
 
-All roles must enroll an authenticator during first sign-in and verify a current code on every new sign-in. Production startup requires the hosting platform's `PORT` and an explicitly configured `HOST`. See [DEPLOYMENT.md](./DEPLOYMENT.md), [HOSTINGER_GITHUB_SETUP.md](./HOSTINGER_GITHUB_SETUP.md), and [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) before deploying.
+All roles must enroll an authenticator during first sign-in and verify a current code on every new sign-in. Production startup requires the hosting platform's `PORT` and an explicitly configured `HOST`. See [DEPLOYMENT.md](./DEPLOYMENT.md) and [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) before deploying.
 
 ## Environment configuration
 
@@ -116,4 +112,4 @@ npm run build
 npm audit
 ```
 
-The integration test creates an isolated temporary database and synthetic CEO, employee, and Team Lead accounts to exercise contact verification, approval, account access, and role-specific workflows using mock SMTP and Twilio endpoints. It does not use company records or contact real providers. No demo credentials or test accounts are added to the normal application database.
+The integration test creates an isolated temporary database and synthetic CEO, employee, and Team Lead accounts to exercise contact verification, approval, account access, and role-specific workflows using mock SMTP and Twilio endpoints. It does not use company records or contact real providers. Test accounts are never added to the application's normal data directory.

@@ -22,6 +22,6 @@ Configure production variables in Hostinger's app environment. Never commit `.en
 | `EMAILJS_FROM_NAME` | `MetaMinds Pvt. Ltd.` | Optional display name. Sender/reply-to is fixed in the app as `support.metaminds@gmail.com`. |
 | `COMPANY_LOGO_URL` or `EMAILJS_LOGO_URL` | Optional public HTTPS logo URL | Optional email branding override. |
 
-`DEMO_MODE`, `DEMO_ADMIN_EMAIL`, `DEMO_ADMIN_PASSWORD`, and `DEMO_EMPLOYEE_PASSWORD` are for the isolated local demo only. Never enable demo mode or run demo seeders in production. Legacy `SMTP_*` settings are not the production mail configuration; use EmailJS.
+Legacy `SMTP_*` settings are not the production mail configuration; use EmailJS.
 
 The tracked `.env.example` contains blank placeholders only. When importing it into a hosting panel, fill required production settings and remove unused optional blank entries if the panel refuses empty values. The panel-injected `PORT` must not be overridden by a fixed value.

@@ -7,15 +7,13 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "node scripts/start-demo.mjs",
+    "dev": "node scripts/start-dev.mjs",
     "reset:all": "node scripts/reset-all-local-data.mjs",
     "dev:server": "node --disable-warning=ExperimentalWarning src/server.mjs",
     "dev:client": "node node_modules/vite/bin/vite.js",
     "build": "tsc -b && vite build",
     "start": "node --disable-warning=ExperimentalWarning src/server.mjs",
     "setup:admin": "node --disable-warning=ExperimentalWarning src/setup-admin.mjs",
-    "demo:setup": "node --disable-warning=ExperimentalWarning scripts/setup-demo-accounts.mjs",
-    "demo": "node scripts/start-demo.mjs",
     "backup:production": "node --disable-warning=ExperimentalWarning scripts/backup-production-db.mjs",
     "check:smtp": "node src/check-smtp.mjs",
     "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1",

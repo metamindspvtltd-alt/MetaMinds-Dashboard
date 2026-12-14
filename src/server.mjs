@@ -41,10 +41,6 @@ import { employeeSelfService } from "./hr-self-service.mjs";
 import { generateTotpSecret, buildTotpUri, verifyTotpCode, renderQrCodeSvg } from "./authenticator.mjs";
 
 const employeePortalUrl = new URL("/employee/", appUrl).href;
-const isDemoMode = process.env.DEMO_MODE === "true" && !isProduction;
-if (isDemoMode && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(host.toLowerCase())) {
-  throw new Error("DEMO_MODE can only run on a loopback host.");
-}
 const maxBodyBytes = 5 * 1024 * 1024;
 const maxApplicationBodyBytes = 25 * 1024 * 1024;
 const MAX_APPLICATION_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -1866,7 +1862,7 @@ async function sendApplicationOtp(body, context) {
   const contact = getVerifiedEmail(body.email);
   if (contact !== invitation.email.toLowerCase()) fail(403, "Use the email address HR invited to continue registration.");
   const mailConfiguration = mailProviderConfiguration();
-  if (!mailConfiguration.configured && !isDemoMode) {
+  if (!mailConfiguration.configured) {
     fail(503, mailConfiguration.message);
   }
   const existing = db.prepare(`
@@ -1926,7 +1922,6 @@ async function sendApplicationOtp(body, context) {
     channel: "email",
     expiresInMinutes: 10,
     destination,
-    ...(isDemoMode && !mailConfiguration.configured ? { demoMode: true, demoCode: code } : {}),
   } };
 }
 
@@ -2795,7 +2790,6 @@ async function route(req, res, context, body, url) {
       emailConfigured: mailConfig.configured,
       mailProvider: mailConfig.provider,
       emailConfigurationMessage: mailConfig.message,
-      demoEmailVerification: isDemoMode && !mailConfig.configured,
     } };
   }
   if (method === "GET" && path === "/api/auth/me") {

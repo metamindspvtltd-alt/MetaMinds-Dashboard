@@ -14,10 +14,10 @@ import {
   parseDevCliArgs,
   parseLsofListeners,
   parseNetstatListeners,
-  resolveDemoLaunchConfig,
+  resolveDevLaunchConfig,
 } from "../scripts/dev-process-helpers.mjs";
 
-test("parseDevCliArgs and resolveDemoLaunchConfig resolve defaults and overrides", () => {
+test("parseDevCliArgs and resolveDevLaunchConfig resolve defaults and overrides", () => {
   assert.deepEqual(parseDevCliArgs([], {}), { replaceExisting: false });
   assert.deepEqual(parseDevCliArgs(["--replace"], {}), { replaceExisting: true });
   assert.deepEqual(parseDevCliArgs([], { METAMINDS_REPLACE_DEV: "1" }), { replaceExisting: true });
@@ -26,7 +26,7 @@ test("parseDevCliArgs and resolveDemoLaunchConfig resolve defaults and overrides
     WiFi: [{ address: "192.168.1.24", family: "IPv4", internal: false }],
     Loopback: [{ address: "127.0.0.1", family: "IPv4", internal: true }],
   };
-  const defaults = resolveDemoLaunchConfig({}, wifiInterfaces);
+  const defaults = resolveDevLaunchConfig({}, wifiInterfaces);
   assert.equal(defaults.apiHost, "127.0.0.1");
   assert.equal(defaults.apiPort, 3002);
   assert.equal(defaults.vitePort, 4173);
@@ -34,7 +34,7 @@ test("parseDevCliArgs and resolveDemoLaunchConfig resolve defaults and overrides
   assert.equal(defaults.appUrl, "http://localhost:4173");
   assert.equal(defaults.publicAppUrl, "http://192.168.1.24:4173");
 
-  const custom = resolveDemoLaunchConfig(
+  const custom = resolveDevLaunchConfig(
     { HOST: "127.0.0.1", PORT: "4100", VITE_PORT: "6100", APP_URL: "http://localhost:5173" },
     wifiInterfaces,
   );
@@ -42,19 +42,19 @@ test("parseDevCliArgs and resolveDemoLaunchConfig resolve defaults and overrides
   assert.equal(custom.appUrl, "http://localhost:6100");
   assert.equal(custom.publicAppUrl, "http://192.168.1.24:6100");
 
-  const configuredLan = resolveDemoLaunchConfig(
+  const configuredLan = resolveDevLaunchConfig(
     { APP_URL: "http://10.20.30.40:5173" },
     wifiInterfaces,
   );
   assert.equal(configuredLan.publicAppUrl, "http://10.20.30.40:4173");
-  const publicAppUrlIsNotUsedForLocalDemo = resolveDemoLaunchConfig(
+  const publicAppUrlIsNotUsedForLocalLaunch = resolveDevLaunchConfig(
     { APP_URL: "https://portal.example.test" },
     wifiInterfaces,
   );
-  assert.equal(publicAppUrlIsNotUsedForLocalDemo.publicAppUrl, "http://192.168.1.24:4173");
-  assert.equal(resolveDemoLaunchConfig({}, {}).publicAppUrl, "http://localhost:4173");
+  assert.equal(publicAppUrlIsNotUsedForLocalLaunch.publicAppUrl, "http://192.168.1.24:4173");
+  assert.equal(resolveDevLaunchConfig({}, {}).publicAppUrl, "http://localhost:4173");
 
-  assert.throws(() => resolveDemoLaunchConfig({ PORT: "not-a-port" }), /PORT must be an integer/);
+  assert.throws(() => resolveDevLaunchConfig({ PORT: "not-a-port" }), /PORT must be an integer/);
   assert.deepEqual(hostsToProbeForPort("localhost"), ["127.0.0.1", "::1"]);
   assert.deepEqual(hostsToProbeForPort("0.0.0.0"), ["0.0.0.0", "127.0.0.1", "::1"]);
   assert.deepEqual(hostsToProbeForPort("127.0.0.1"), ["127.0.0.1"]);
@@ -123,7 +123,7 @@ test("parseNetstatListeners and parseLsofListeners deduplicate LISTEN sockets", 
 test("analyzePortConflictOwners separates active, orphaned, and external listeners", () => {
   const repoRoot = "D:\\Projects\\MetaMinds-Dashboard";
   const processes = [
-    { pid: 19364, parentPid: 16604, name: "node.exe", commandLine: "node scripts/start-demo.mjs" },
+    { pid: 19364, parentPid: 16604, name: "node.exe", commandLine: "node scripts/start-dev.mjs" },
     { pid: 27592, parentPid: 19364, name: "node.exe", commandLine: "node D:\\Projects\\MetaMinds-Dashboard\\dev.mjs" },
     {
       pid: 16956,
@@ -321,7 +321,7 @@ async function reserveEphemeralPort(host = "127.0.0.1") {
   return port;
 }
 
-test("start-demo.mjs exits cleanly on busy port without starting node --watch", async () => {
+test("start-dev.mjs exits cleanly on busy port without starting the application", async () => {
   const blocker = net.createServer();
   await new Promise((resolve, reject) => {
     blocker.once("error", reject);
@@ -332,7 +332,7 @@ test("start-demo.mjs exits cleanly on busy port without starting node --watch", 
 
   try {
     const result = await new Promise((resolve, reject) => {
-      const proc = spawn(process.execPath, ["scripts/start-demo.mjs"], {
+      const proc = spawn(process.execPath, ["scripts/start-dev.mjs"], {
         env: {
           ...process.env,
           HOST: "127.0.0.1",
@@ -347,7 +347,7 @@ test("start-demo.mjs exits cleanly on busy port without starting node --watch", 
       proc.stderr.on("data", (chunk) => { stderr += chunk; });
       const timer = setTimeout(() => {
         killProcessTree(proc);
-        reject(new Error("start-demo.mjs hung instead of failing fast on busy port"));
+        reject(new Error("start-dev.mjs hung instead of failing fast on busy port"));
       }, 8000);
       proc.on("exit", (code) => {
         clearTimeout(timer);
@@ -356,7 +356,6 @@ test("start-demo.mjs exits cleanly on busy port without starting node --watch", 
     });
 
     assert.equal(result.code, 1);
-    assert.doesNotMatch(result.stdout, /Demo accounts ready/);
     assert.match(result.stderr, /already/i);
   } finally {
     await new Promise((resolve) => blocker.close(resolve));
@@ -373,7 +372,6 @@ test("dev.mjs starts API + Vite on isolated ports and releases all ports on tear
       ...process.env,
       DATA_DIR: tempDataDir,
       NODE_ENV: "development",
-      DEMO_MODE: "true",
       HOST: "127.0.0.1",
       PORT: String(apiPort),
       VITE_PORT: String(vitePort),
