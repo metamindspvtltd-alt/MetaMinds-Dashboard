@@ -13,6 +13,24 @@ const repoRoot = process.cwd();
 const { replaceExisting } = parseDevCliArgs();
 const { apiHost, apiPort, vitePort, apiProxyTarget, appUrl } = resolveDemoLaunchConfig();
 
+function openWebsite(url) {
+  const command = process.platform === "win32"
+    ? ["cmd.exe", ["/c", "start", "", url]]
+    : process.platform === "darwin"
+      ? ["open", [url]]
+      : ["xdg-open", [url]];
+  const opener = spawn(command[0], command[1], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  opener.on("error", (error) => {
+    console.warn(`Could not open the website automatically: ${error.message}`);
+    console.warn(`Open it manually at ${url}`);
+  });
+  opener.unref();
+}
+
 const portReady = await prepareDevPorts({
   apiHost,
   apiPort,
@@ -21,6 +39,9 @@ const portReady = await prepareDevPorts({
   replaceExisting,
 });
 if (!portReady.ok) {
+  if (portReady.exitCode === 0) {
+    openWebsite(`${appUrl}/`);
+  }
   process.exit(portReady.exitCode ?? 1);
 }
 
@@ -36,6 +57,7 @@ const demo = spawn(process.execPath, [resolve(repoRoot, "dev.mjs")], {
     PORT: String(apiPort),
     VITE_PORT: String(vitePort),
     VITE_API_PROXY_TARGET: apiProxyTarget,
+    METAMINDS_OPEN_SITE: "1",
     APP_URL: appUrl,
     METAMINDS_PORTS_CHECKED: "1",
   },

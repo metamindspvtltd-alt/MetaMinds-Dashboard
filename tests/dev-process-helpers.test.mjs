@@ -368,7 +368,8 @@ test("dev.mjs starts API + Vite on isolated ports and releases all ports on tear
 
   try {
     let apiReady = false;
-    let viteReady = false;
+    let websiteReady = false;
+    let portalReady = false;
     for (let attempt = 0; attempt < 50; attempt += 1) {
       if (!apiReady) {
         try {
@@ -376,18 +377,25 @@ test("dev.mjs starts API + Vite on isolated ports and releases all ports on tear
           if (res.ok) apiReady = true;
         } catch {}
       }
-      if (!viteReady) {
+      if (!websiteReady) {
         try {
           const res = await fetch(`http://localhost:${vitePort}`);
-          if (res.ok) viteReady = true;
+          websiteReady = res.ok && (await res.text()).includes("Meta Minds | Engineering Digital Experiences");
         } catch {}
       }
-      if (apiReady && viteReady) break;
+      if (!portalReady) {
+        try {
+          const res = await fetch(`http://localhost:${vitePort}/employee/`);
+          portalReady = res.ok && (await res.text()).includes("People portal");
+        } catch {}
+      }
+      if (apiReady && websiteReady && portalReady) break;
       await delay(200);
     }
 
     assert.equal(apiReady, true, `API did not start cleanly. Logs:\n${logs}`);
-    assert.equal(viteReady, true, `Vite did not start cleanly. Logs:\n${logs}`);
+    assert.equal(websiteReady, true, `Company website did not load at /. Logs:\n${logs}`);
+    assert.equal(portalReady, true, `Employee portal did not load at /employee/. Logs:\n${logs}`);
   } finally {
     killProcessTree(devProc);
     let freed = false;

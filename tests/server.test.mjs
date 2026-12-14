@@ -166,6 +166,7 @@ async function createCandidateInvitation(name, email, { jar = adminJar, csrf = a
     body: { fullName: name, email },
   });
   assert.equal(response.status, 201, JSON.stringify(response.payload));
+  assert.equal(new URL(response.payload.invitationUrl).pathname, "/employee/");
   const token = new URL(response.payload.invitationUrl).searchParams.get("invite");
   assert.ok(token, "Expected the newly created invitation URL to contain its token.");
   return { ...response.payload, token };
@@ -279,11 +280,19 @@ before(async () => {
   });
   await waitForServer();
   const homeResponse = await fetch(baseUrl);
-  assert.equal(homeResponse.status, 200, "The server should serve the SPA at /.");
+  assert.equal(homeResponse.status, 200, "The server should serve the company website at /.");
   assert.match(homeResponse.headers.get("content-type") ?? "", /text\/html/i);
-  const spaRouteResponse = await fetch(`${baseUrl}/applications`, { headers: { Accept: "text/html" } });
-  assert.equal(spaRouteResponse.status, 200, "Client-side application routes should receive the SPA entry point.");
+  assert.match(await homeResponse.text(), /Meta Minds \| Engineering Digital Experiences/);
+  const portalResponse = await fetch(`${baseUrl}/employee/`);
+  assert.equal(portalResponse.status, 200, "The employee portal should be available at /employee/.");
+  assert.match(await portalResponse.text(), /People portal/);
+  const spaRouteResponse = await fetch(`${baseUrl}/employee/applications`, { headers: { Accept: "text/html" } });
+  assert.equal(spaRouteResponse.status, 200, "Client-side portal routes should receive the SPA entry point.");
   assert.match(spaRouteResponse.headers.get("content-type") ?? "", /text\/html/i);
+  assert.match(await spaRouteResponse.text(), /People portal/);
+  const legacyInviteRouteResponse = await fetch(`${baseUrl}/?invite=legacy-token`);
+  assert.equal(legacyInviteRouteResponse.status, 200, "Existing invitation links should still open the portal.");
+  assert.match(await legacyInviteRouteResponse.text(), /People portal/);
   const marketingSiteResponse = await fetch(`${baseUrl}/MetaMinds/?page=home`, { headers: { Accept: "text/html" } });
   assert.equal(marketingSiteResponse.status, 200, "The marketing site directory should resolve to its own index page.");
   assert.match(await marketingSiteResponse.text(), /Meta Minds \| Engineering Digital Experiences/);

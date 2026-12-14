@@ -241,14 +241,33 @@ function inspectWindowsSystemListeners(targetPorts) {
   const script = [
     `$ports = @(${portList})`,
     `$conns = Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess`,
-    `$procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId,ParentProcessId,Name,CommandLine`,
+    `$allProcs = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine -ErrorAction SilentlyContinue`,
+    `$procMap = @{}`,
+    `foreach ($proc in $allProcs) { $procMap[[string]$proc.ProcessId] = $proc }`,
+    `$procs = @()`,
+    `$pending = @($conns | ForEach-Object { [int]$_.OwningProcess } | Select-Object -Unique)`,
+    `$seen = @{}`,
+    `for ($depth = 0; $depth -lt 12 -and $pending.Count -gt 0; $depth++) {`,
+    `  $next = @()`,
+    `  foreach ($processId in $pending) {`,
+    `    if ($seen.ContainsKey([string]$processId)) { continue }`,
+    `    $seen[[string]$processId] = $true`,
+    `    $proc = $procMap[[string]$processId]`,
+    `    if ($proc) {`,
+    `      $procs += [PSCustomObject]@{ ProcessId = $proc.ProcessId; ParentProcessId = $proc.ParentProcessId; Name = $proc.Name; CommandLine = $proc.CommandLine }`,
+    `      if ($proc.ParentProcessId -gt 0 -and !$seen.ContainsKey([string]$proc.ParentProcessId)) { $next += [int]$proc.ParentProcessId }`,
+    `    }`,
+    `  }`,
+    `  $pending = @($next | Select-Object -Unique)`,
+    `}`,
     `[PSCustomObject]@{ conns = @($conns); procs = @($procs) } | ConvertTo-Json -Depth 4 -Compress`,
   ].join("; ");
 
   const ps = spawnSync("powershell.exe", ["-NoProfile", "-Command", script], {
     encoding: "utf8",
     windowsHide: true,
-    timeout: 5000,
+    timeout: 12000,
+    maxBuffer: 1024 * 1024,
   });
 
   if (!ps.error && ps.status === 0 && ps.stdout.trim()) {
@@ -526,8 +545,8 @@ export async function prepareDevPorts({
   const displayApiHost = apiHost === "0.0.0.0" || apiHost === "::" ? "127.0.0.1" : apiHost;
   const pids = [...new Set(activeRepoListeners.map((item) => item.pid))].join(", ");
   console.log("MetaMinds Portal is already running; no duplicate instance was started.");
-  console.log(`  Website     : http://localhost:${vitePort}/MetaMinds/?page=home`);
-  console.log(`  Employee Login: http://localhost:${vitePort}/`);
+  console.log(`  Website       : http://localhost:${vitePort}/`);
+  console.log(`  Employee Login: http://localhost:${vitePort}/employee/`);
   console.log(`  Backend API : http://${displayApiHost}:${apiPort}`);
   console.log(`  Active PIDs : ${pids}`);
   console.log("");

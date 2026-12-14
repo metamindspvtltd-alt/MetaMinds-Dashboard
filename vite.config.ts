@@ -10,8 +10,17 @@ function marketingDirectoryIndex(): Plugin {
     if (!url) return url;
     const queryIndex = url.indexOf("?");
     const pathname = queryIndex === -1 ? url : url.slice(0, queryIndex);
+    const query = queryIndex === -1 ? "" : url.slice(queryIndex);
+    const params = new URLSearchParams(query);
+    if (pathname === "/" && ["invite", "activate", "reset"].some((key) => params.has(key))) {
+      return `/index.html${query}`;
+    }
+    if (pathname === "/") return `/MetaMinds/index.html${query}`;
+    if (pathname === "/employee" || pathname === "/employee/" || pathname.startsWith("/employee/")) {
+      return `/index.html${query}`;
+    }
     if (pathname !== "/MetaMinds" && pathname !== "/MetaMinds/") return url;
-    return `/MetaMinds/index.html${queryIndex === -1 ? "" : url.slice(queryIndex)}`;
+    return `/MetaMinds/index.html${query}`;
   };
 
   return {
@@ -36,6 +45,7 @@ export default defineConfig({
   server: {
     host: true,
     port: vitePort,
+    open: process.env.METAMINDS_OPEN_SITE === "1" ? "/" : false,
     ...(process.env.VITE_PORT ? { strictPort: true } : {}),
     proxy: {
       "/api": apiProxyTarget,

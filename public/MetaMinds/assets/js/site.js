@@ -84,13 +84,14 @@ function headerMarkup() {
         </div>
         <div class="site-header-mobile-actions flex items-center lg:hidden">
           <button class="site-theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme">${themeIcon}</button>
-          <button class="grid h-10 w-10 place-items-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/5" type="button" data-menu-toggle aria-expanded="false" aria-controls="site-mobile-menu" aria-label="Open navigation menu">
+          <button class="site-menu-toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="site-mobile-menu" aria-label="Open navigation menu">
             <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
         </div>
       </div>
+    </header>
       <div id="site-mobile-menu" class="site-mobile-menu lg:hidden" aria-hidden="true">
         <button class="site-mobile-menu-backdrop" type="button" data-menu-close aria-label="Close navigation menu"></button>
         <nav class="site-mobile-menu-panel" aria-label="Mobile navigation">
@@ -102,13 +103,13 @@ function headerMarkup() {
               </svg>
             </button>
           </div>
-          <div class="space-y-1">${mobileLinks}
-            <a class="site-mobile-link site-portal-login site-mobile-portal-login mt-3" href="${escapeAttribute(employeePortalUrl())}" data-portal-link>Employee Login</a>
-            <a class="site-mobile-link site-contact-link site-mobile-contact-link mt-2" href="${routeUrl("contact")}" data-site-route="contact">Let&apos;s Talk</a>
+          <div class="site-mobile-links">${mobileLinks}
+            <a class="site-mobile-link site-portal-login site-mobile-portal-login" href="${escapeAttribute(employeePortalUrl())}" data-portal-link>Employee Login</a>
+            <a class="site-mobile-link site-contact-link site-mobile-contact-link" href="${routeUrl("contact")}" data-site-route="contact">Let&apos;s Talk</a>
           </div>
         </nav>
       </div>
-    </header>`;
+    `;
 }
 
 function escapeAttribute(value) {

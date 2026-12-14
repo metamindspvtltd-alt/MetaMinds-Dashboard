@@ -82,11 +82,11 @@ export function applicationOtpEmail({ name, code, expiryMinutes, appUrl = "", lo
   };
 }
 
-export function applicationSubmittedEmail({ name, position, employmentType, appUrl, logoUrl = "" }) {
+export function applicationSubmittedEmail({ name, position, employmentType, appUrl, portalUrl = appUrl, logoUrl = "" }) {
   const safeName = escapeHtml(name);
   const safePosition = escapeHtml(position);
   const safeEmploymentType = escapeHtml(employmentType);
-  const safeAppUrl = escapeHtml(appUrl);
+  const safePortalUrl = escapeHtml(portalUrl);
   const html = emailLayout({
     preheader: "Your MetaMinds employee account registration has been received",
     heading: "Employee Account Created · Pending CEO Approval",
@@ -104,11 +104,11 @@ export function applicationSubmittedEmail({ name, position, employmentType, appU
           <p style="margin:0;font-size:14px;line-height:1.7;color:#334d6e;">The employee ID will be sent directly to your email address once your account is reviewed and approved by the CEO. You do not need to take any further action at this time.</p>
         </div>
         <p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#53647a;">As soon as executive approval is completed, you will receive a follow-up email containing your official Employee ID, allowing you to sign in immediately using your password.</p>
-        <p style="margin:22px 0 0;"><a href="${safeAppUrl}" style="display:inline-block;padding:12px 20px;border-radius:9px;background:#3987e8;color:#fff;text-decoration:none;font-size:14px;font-weight:700;">Visit MetaMinds Portal</a></p>`,
+        <p style="margin:22px 0 0;"><a href="${safePortalUrl}" style="display:inline-block;padding:12px 20px;border-radius:9px;background:#3987e8;color:#fff;text-decoration:none;font-size:14px;font-weight:700;">Visit MetaMinds Portal</a></p>`,
   });
   return {
     subject: "Employee Account Created · Pending CEO Approval | MetaMinds Pvt. Ltd.",
-    text: `Hello ${name}, your employee account for ${position} (${employmentType}) has been created successfully and is pending CEO approval. The official employee ID will be sent directly to your email once approved. MetaMinds Portal: ${appUrl}`,
+    text: `Hello ${name}, your employee account for ${position} (${employmentType}) has been created successfully and is pending CEO approval. The official employee ID will be sent directly to your email once approved. MetaMinds Portal: ${portalUrl}`,
     html,
   };
 }
@@ -151,11 +151,11 @@ export function applicationInviteEmail({ name, inviteUrl, expiresAt, appUrl = ""
   };
 }
 
-export function applicationApprovedEmail({ name, employeeId, email = "", appUrl, logoUrl = "" }) {
+export function applicationApprovedEmail({ name, employeeId, email = "", appUrl, portalUrl = appUrl, logoUrl = "" }) {
   const safeName = escapeHtml(name);
   const safeEmployeeId = escapeHtml(employeeId);
   const safeEmail = escapeHtml(email || "your registered company email");
-  const safeAppUrl = escapeHtml(appUrl);
+  const safePortalUrl = escapeHtml(portalUrl);
   const html = emailLayout({
     preheader: `Your MetaMinds employee account has been approved · Employee ID: ${employeeId}`,
     heading: "Employee Account Approved by CEO",
@@ -180,11 +180,11 @@ export function applicationApprovedEmail({ name, employeeId, email = "", appUrl,
           <strong style="display:block;margin-bottom:4px;font-size:13px;">&#9888;&#65039; WARNING: Use the exact same email given to the company</strong>
           <span style="font-size:13px;line-height:1.6;">The email used in your Authenticator app and verification prompt must match <strong>${safeEmail}</strong>. Using any other Gmail/email address will trigger a mismatch warning and prevent sign-in.</span>
         </div>
-        <p style="margin:22px 0 0;"><a href="${safeAppUrl}" style="display:inline-block;padding:12px 22px;border-radius:9px;background:#3987e8;color:#fff;text-decoration:none;font-size:14px;font-weight:700;">Proceed to Sign In</a></p>`,
+        <p style="margin:22px 0 0;"><a href="${safePortalUrl}" style="display:inline-block;padding:12px 22px;border-radius:9px;background:#3987e8;color:#fff;text-decoration:none;font-size:14px;font-weight:700;">Proceed to Sign In</a></p>`,
   });
   return {
     subject: `Employee Account Approved · Employee ID: ${employeeId} | MetaMinds Pvt. Ltd.`,
-    text: `Hello ${name}, your employee account has been approved by the CEO! Your official Employee ID is ${employeeId}.\n\nAUTHENTICATOR SETUP REQUIRED (DAILY OFFICE-HOURS LOGIN):\n1. Download Google Authenticator (recommended) or Microsoft Authenticator from Google Play Store or App Store.\n2. Open the app using the exact same email given to MetaMinds: ${email || "your registered email"}.\n3. On your first office-hours sign-in at ${appUrl}, scan the QR code or enter the Setup Key, confirm your email, and enter the 6-digit code.\n4. Once verified, it works for that whole day and asks again on the next day.\n\nWARNING: Use the exact same email given to the company (${email || "your registered email"}). If the Authenticator email and registered email do not match, login will be blocked.\n\nSign in here: ${appUrl}`,
+    text: `Hello ${name}, your employee account has been approved by the CEO! Your official Employee ID is ${employeeId}.\n\nAUTHENTICATOR SETUP REQUIRED (DAILY OFFICE-HOURS LOGIN):\n1. Download Google Authenticator (recommended) or Microsoft Authenticator from Google Play Store or App Store.\n2. Open the app using the exact same email given to MetaMinds: ${email || "your registered email"}.\n3. On your first office-hours sign-in at ${portalUrl}, scan the QR code or enter the Setup Key, confirm your email, and enter the 6-digit code.\n4. Once verified, it works for that whole day and asks again on the next day.\n\nWARNING: Use the exact same email given to the company (${email || "your registered email"}). If the Authenticator email and registered email do not match, login will be blocked.\n\nSign in here: ${portalUrl}`,
     html,
   };
 }
