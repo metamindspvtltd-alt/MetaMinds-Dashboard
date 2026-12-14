@@ -15,6 +15,7 @@ export type User = {
   team?: string | null;
   branch?: string | null;
   photoUrl?: string | null;
+  mustChangePassword?: boolean;
 };
 
 export type ApplicationDocumentType =

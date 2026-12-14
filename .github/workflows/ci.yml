@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "fix/**"]
+    branches: [main, Vijay, "fix/**"]
 
 permissions:
   contents: read
@@ -30,3 +30,19 @@ jobs:
         run: npm run smoke:production
       - name: Run automated tests
         run: npm test
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Hostinger deploy webhook when configured
+        env:
+          HOSTINGER_DEPLOY_HOOK_URL: ${{ secrets.HOSTINGER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -n "$HOSTINGER_DEPLOY_HOOK_URL" ]; then
+            curl --fail --silent --show-error -X POST "$HOSTINGER_DEPLOY_HOOK_URL"
+            echo "Hostinger deploy webhook triggered for main."
+          else
+            echo "CI passed on main. Hostinger auto-deploy on main will pull and start the latest commit."
+          fi

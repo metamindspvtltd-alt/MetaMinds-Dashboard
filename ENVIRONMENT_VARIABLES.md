@@ -19,6 +19,8 @@ Configure production variables in Hostinger's app environment. Never commit `.en
 | `EMAILJS_TEMPLATE_ID` | Company EmailJS template ID | Required for configured EmailJS mail delivery. |
 | `EMAILJS_PUBLIC_KEY` | Company EmailJS public key | Required for configured EmailJS mail delivery. |
 | `EMAILJS_PRIVATE_KEY` | Company EmailJS private key | Secret. Set only in Hostinger's protected environment. |
+| `ADMIN_BOOTSTRAP_EMAIL` | Optional initial CEO email (defaults to `support.metaminds@gmail.com`) | Used only when creating the very first CEO account on an empty database. |
+| `ADMIN_BOOTSTRAP_PASSWORD` | Optional initial CEO bootstrap password (`>= 12` chars) | Creates the initial CEO account once when no CEO exists yet; change the password in Settings after sign-in and remove this variable. |
 | `EMAILJS_FROM_NAME` | `MetaMinds Pvt. Ltd.` | Optional display name. Sender/reply-to is fixed in the app as `support.metaminds@gmail.com`. |
 | `COMPANY_LOGO_URL` or `EMAILJS_LOGO_URL` | Optional public HTTPS logo URL | Optional email branding override. |
 

@@ -39,6 +39,7 @@ import {
 import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_ELAPSED_MINUTES, ATTENDANCE_MAX_ELAPSED_MINUTES } from "./attendance-automation.mjs";
 import { employeeSelfService } from "./hr-self-service.mjs";
 import { generateTotpSecret, buildTotpUri, verifyTotpCode, renderQrCodeSvg } from "./authenticator.mjs";
+import { clearBootstrapPasswordPending, ensureBootstrapAdminAccount } from "./admin-bootstrap.mjs";
 
 const employeePortalUrl = new URL("/employee/", appUrl).href;
 const maxBodyBytes = 5 * 1024 * 1024;
@@ -502,6 +503,15 @@ function safeUser(user) {
     team: user.team ?? null,
     branch,
     photoUrl: user.photo_url ?? null,
+    mustChangePassword:
+      user.role === "ceo" &&
+      (() => {
+        try {
+          return getSetting("admin_bootstrap_password_pending") === "true";
+        } catch {
+          return false;
+        }
+      })(),
   };
 }
 
@@ -4547,11 +4557,14 @@ async function route(req, res, context, body, url) {
     if (currentPassword === newPassword) fail(400, "Choose a new password that differs from your current password.");
     withTransaction(() => {
       db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), user.user_id);
+      if (user.role === "ceo") {
+        clearBootstrapPasswordPending(db);
+      }
       db.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.user_id);
       audit(user.user_id, "auth.password_changed", "user", user.user_id);
     });
     const session = makeSession(res, user.user_id);
-    return { status: 200, body: { ok: true, message: "Password updated successfully.", csrfToken: session.csrf } };
+    return { status: 200, body: { ok: true, mustChangePassword: false, message: "Password updated successfully.", csrfToken: session.csrf } };
   }
   if (method === "GET" && path === "/api/settings") {
     const user = requireUser(context);
@@ -5166,17 +5179,21 @@ function serveStatic(req, res, url) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Frontend build not found. Run npm run build.");
     return;
   }
+  const portalEntry = existsSync(resolve(dist, "portal.html"))
+    ? resolve(dist, "portal.html")
+    : resolve(dist, "index.html");
+  const marketingEntry = resolve(dist, "MetaMinds", "index.html");
   const decodedPathname = decodeURIComponent(url.pathname);
   const portalActionAtRoot = decodedPathname === "/" &&
     ["invite", "activate", "reset"].some((key) => url.searchParams.has(key));
   const employeePortalPath = decodedPathname === "/employee" || decodedPathname.startsWith("/employee/");
   const adminPortalPath = decodedPathname === "/admin" || decodedPathname.startsWith("/admin/");
   let target = decodedPathname === "/" && !portalActionAtRoot
-    ? resolve(dist, "MetaMinds", "index.html")
+    ? marketingEntry
     : employeePortalPath || adminPortalPath || portalActionAtRoot
-      ? resolve(dist, "index.html")
+      ? portalEntry
       : resolve(dist, `.${decodedPathname}`);
-  if (!target.startsWith(`${dist}${sep}`) && target !== resolve(dist, "index.html")) {
+  if (!target.startsWith(`${dist}${sep}`) && target !== portalEntry && target !== marketingEntry) {
     res.writeHead(403).end("Forbidden");
     return;
   }
@@ -5189,12 +5206,12 @@ function serveStatic(req, res, url) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not found.");
       return;
     }
-    target = resolve(dist, "index.html");
+    target = portalEntry;
   }
   const contentType = mimeType(target);
   res.writeHead(200, {
     "Content-Type": contentType,
-    "Cache-Control": target.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable",
+    "Cache-Control": target.endsWith(".html") ? "no-cache" : "public, max-age=31536000, immutable",
   });
   if (req.method === "HEAD") return res.end();
   const stream = createReadStream(target);
@@ -5260,6 +5277,14 @@ const server = createServer(async (req, res) => {
 db.prepare("UPDATE email_outbox SET status = 'pending' WHERE status = 'sending'").run();
 db.prepare("DELETE FROM application_verifications WHERE created_at <= ?").run(new Date(Date.now() - 30 * 60 * 1000).toISOString());
 db.prepare("DELETE FROM sessions").run(); // Require fresh authentication after every server restart.
+try {
+  const bootstrapOutcome = ensureBootstrapAdminAccount({ db, hashPassword });
+  if (bootstrapOutcome.created) {
+    console.log(`Initial CEO account ready for ${bootstrapOutcome.email}. Change the bootstrap password in Settings after setup.`);
+  }
+} catch (error) {
+  console.error("Bootstrap CEO account setup failed:", error.message);
+}
 try {
   runAutomationTick(); // Resume missed deadlines after a server restart.
   processUpcomingMeetingAlarms();

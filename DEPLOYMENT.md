@@ -38,13 +38,15 @@ CI does not deploy to Hostinger itself. Hostinger's connected-app branch and aut
 
 ## Initial administrator
 
-After the Node app has started once, create the first CEO/admin in the Hostinger app terminal using the same `DATA_DIR` configured for the running service:
+If your Hostinger deployment panel supports environment variables on first boot, you can set `ADMIN_BOOTSTRAP_EMAIL=support.metaminds@gmail.com` and a strong initial `ADMIN_BOOTSTRAP_PASSWORD` (`>= 12` characters) before starting the Node app once. The server creates the CEO account automatically only when no CEO exists yet in `DATA_DIR` (existing accounts and rotated passwords are never overwritten). After signing in and completing your first-time authenticator setup, change your CEO password in **Settings -> Identity & Security -> Account Security & Password** and remove `ADMIN_BOOTSTRAP_PASSWORD` from Hostinger's environment variables.
+
+Alternatively, run the setup command in the Hostinger app terminal using the same `DATA_DIR` configured for the running service:
 
 ```sh
 DATA_DIR=/the/existing/private/data/path npm run setup:admin
 ```
 
-Press Enter at the email prompt to use `support.metaminds@gmail.com`, then enter a unique temporary portal password at the hidden prompt. Do not reuse the mailbox password or put a password in GitHub, source files, `.env.example`, or deployment ZIPs. First sign-in requires authenticator enrollment. Change the temporary portal password after signing in. The interactive command cannot create an account on a static-only deployment.
+Press Enter at the email prompt to use `support.metaminds@gmail.com`, then enter a unique portal password at the hidden prompt. Never commit passwords or secrets to GitHub, `.env.example`, or deployment ZIPs.
 
 ## Hostinger VPS with SSH
 

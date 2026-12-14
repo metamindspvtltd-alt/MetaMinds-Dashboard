@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "main": "src/server.mjs",
   "engines": {
     "node": ">=24"
   },

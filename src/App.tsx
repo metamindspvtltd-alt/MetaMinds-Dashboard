@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { AlarmClock, BellRing, CalendarDays, Check, ClipboardList, X } from "lucide-react";
+import { AlarmClock, BellRing, CalendarDays, Check, ClipboardList, ShieldCheck, X } from "lucide-react";
 
 import type { User, Section } from "./types";
 import { sectionTitles } from "./types";
@@ -557,6 +557,21 @@ export function App() {
           onAccount={() => setSection("profile")}
           onLogout={() => void logout()}
         />
+        {user.mustChangePassword && section !== "settings" && (
+          <div className="notice notice-warning" style={{ margin: "12px 24px 0" }}>
+            <ShieldCheck size={17} />
+            <span style={{ flex: 1 }}>
+              Signed in with initial company admin credentials. Once setup verification is complete, update your CEO password.
+            </span>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setSection("settings")}
+            >
+              Change password
+            </button>
+          </div>
+        )}
         {section === "overview" && <Overview user={user} notify={notify} onNavigate={setSection} />}
         {/* {section === "intelligence" && <PeopleIntelligencePage user={user} notify={notify} />} */}
         {section === "team_work" && <TeamTasksPage user={user} notify={notify} />}
@@ -569,7 +584,12 @@ export function App() {
         {section === "leave" && (user.role === "employee" ? <EmployeeLeavePage user={user} notify={notify} /> : <ManageLeavePage user={user} notify={notify} />)}
         {/* {section === "payroll" && user.role === "ceo" && <PayrollPage />} */}
         {section === "settings" && (user.role === "ceo" || user.role === "team_lead") && (
-          <SettingsPage user={user} notify={notify} onNavigate={setSection} />
+          <SettingsPage
+            user={user}
+            notify={notify}
+            onNavigate={setSection}
+            onPasswordRotated={() => setUser((current) => (current ? { ...current, mustChangePassword: false } : current))}
+          />
         )}
         {section === "audit" && user.role === "ceo" && <AuditPage notify={notify} />}
       </main>

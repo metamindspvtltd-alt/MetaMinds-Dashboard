@@ -1,3 +1,5 @@
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
@@ -43,8 +45,37 @@ function marketingDirectoryIndex(): Plugin {
   };
 }
 
+/**
+ * Ensures the compiled `dist/` directory exposes the marketing website at
+ * `dist/index.html` and the React people portal at `dist/portal.html`,
+ * `dist/employee/index.html`, and `dist/admin/index.html`.
+ */
+function organizeProductionDist(): Plugin {
+  return {
+    name: "metaminds-organize-production-dist",
+    apply: "build",
+    closeBundle() {
+      const distDir = resolve(process.cwd(), "dist");
+      const builtPortalHtml = resolve(distDir, "index.html");
+      const portalHtml = resolve(distDir, "portal.html");
+      const marketingHtml = resolve(distDir, "MetaMinds", "index.html");
+      if (!existsSync(builtPortalHtml)) return;
+
+      copyFileSync(builtPortalHtml, portalHtml);
+      for (const routeDir of ["employee", "admin"]) {
+        const targetDir = resolve(distDir, routeDir);
+        mkdirSync(targetDir, { recursive: true });
+        copyFileSync(portalHtml, resolve(targetDir, "index.html"));
+      }
+      if (existsSync(marketingHtml)) {
+        copyFileSync(marketingHtml, builtPortalHtml);
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), marketingDirectoryIndex()],
+  plugins: [react(), marketingDirectoryIndex(), organizeProductionDist()],
   server: {
     host: true,
     port: vitePort,

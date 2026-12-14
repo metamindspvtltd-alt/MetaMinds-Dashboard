@@ -33,6 +33,7 @@ export interface SettingsPageProps {
   user?: User;
   notify: NotifyFn;
   onNavigate?: (section: Section) => void;
+  onPasswordRotated?: () => void;
 }
 
 type CeoCategory = "all" | "general" | "holidays" | "security";
@@ -82,14 +83,14 @@ function formatHolidayTile(isoDate: string): { month: string; day: string; weekd
   };
 }
 
-export function SettingsPage({ user, notify, onNavigate }: SettingsPageProps) {
+export function SettingsPage({ user, notify, onNavigate, onPasswordRotated }: SettingsPageProps) {
   const isCeo = !user || user.role === "ceo";
 
   if (!isCeo) {
     return <TeamLeadSettingsStudio user={user} notify={notify} onNavigate={onNavigate} />;
   }
 
-  return <CeoSettingsStudio notify={notify} />;
+  return <CeoSettingsStudio notify={notify} mustChangePassword={Boolean(user?.mustChangePassword)} onPasswordRotated={onPasswordRotated} />;
 }
 
 function SummaryMetricCard({
@@ -133,7 +134,15 @@ function SummaryMetricCard({
 /**
  * Shared password rotation card available in both CEO and Team Lead settings security views.
  */
-function SecurityPasswordCard({ notify }: { notify: NotifyFn }) {
+function SecurityPasswordCard({
+  notify,
+  mustChangePassword = false,
+  onPasswordRotated,
+}: {
+  notify: NotifyFn;
+  mustChangePassword?: boolean;
+  onPasswordRotated?: () => void;
+}) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -162,6 +171,7 @@ function SecurityPasswordCard({ notify }: { notify: NotifyFn }) {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
+      onPasswordRotated?.();
       notify(res.message);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not update password.", "error");
@@ -179,6 +189,13 @@ function SecurityPasswordCard({ notify }: { notify: NotifyFn }) {
         </div>
         <span className="settings-section-icon tone-rose"><KeyRound size={18} /></span>
       </div>
+
+      {mustChangePassword && (
+        <div className="notice notice-warning" style={{ marginBottom: 14 }}>
+          <ShieldCheck size={17} />
+          <span>Initial company bootstrap password is active. Change your portal password here after verifying your setup.</span>
+        </div>
+      )}
 
       <form className="settings-password-form" onSubmit={(e) => void submitPassword(e)}>
         <div className="settings-grid">
@@ -548,7 +565,15 @@ function TeamLeadSettingsStudio({
 /**
  * Completely redesigned executive Settings Studio for the CEO Portal.
  */
-function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
+function CeoSettingsStudio({
+  notify,
+  mustChangePassword,
+  onPasswordRotated,
+}: {
+  notify: NotifyFn;
+  mustChangePassword?: boolean;
+  onPasswordRotated?: () => void;
+}) {
   const [category, setCategory] = useState<CeoCategory>("all");
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [ceoNotificationConfigured, setCeoNotificationConfigured] = useState(false);
@@ -1124,7 +1149,11 @@ function CeoSettingsStudio({ notify }: { notify: NotifyFn }) {
                   <small>Example: MM-2026-0001 (Unique per active employee or custom manual entry)</small>
                 </div>
               </section>
-              <SecurityPasswordCard notify={notify} />
+              <SecurityPasswordCard
+                notify={notify}
+                mustChangePassword={mustChangePassword}
+                onPasswordRotated={onPasswordRotated}
+              />
             </div>
           )}
         </div>
