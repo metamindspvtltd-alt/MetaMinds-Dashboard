@@ -13234,6 +13234,74 @@ pre,
 .dir-admin-hint strong {
   color: #0f172a;
 }
+.directory-position-display {
+  display: flex;
+  min-width: 150px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.directory-position-form {
+  display: flex;
+  min-width: 210px;
+  align-items: center;
+  gap: 6px;
+}
+.directory-position-form input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  font: inherit;
+  font-size: 12.5px;
+}
+.directory-position-form input:focus-visible {
+  outline: none;
+  border-color: #3987e8;
+  box-shadow: 0 0 0 3px rgba(57, 135, 232, 0.14);
+}
+.directory-position-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+}
+.directory-position-action {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+}
+.directory-position-action:hover:not(:disabled) {
+  border-color: #dbeafe;
+  background: #eff6ff;
+  color: #2563eb;
+}
+.directory-position-action.is-save {
+  color: #16835d;
+}
+.directory-position-action.is-save:hover:not(:disabled) {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #15803d;
+}
+.directory-position-action:focus-visible {
+  outline: 2px solid #3987e8;
+  outline-offset: 2px;
+}
+.directory-position-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 @media (max-width: 1100px) {
   .dir-admin-grid {
     grid-template-columns: 1fr;

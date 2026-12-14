@@ -1,5 +1,11 @@
 # Meta Minds people portal
 
+## Static company website
+
+The supplied Meta Minds marketing website is available as a plain HTML, CSS, and JavaScript site under [public/MetaMinds/](./public/MetaMinds/). The Vite build serves it at `/MetaMinds/`; its page templates, source content modules, compiled styles, logo, and videos are kept separate from the employee portal application.
+
+The desktop and mobile **Employee Login** links use `employeePortalUrl` in [portal-config.js](./public/MetaMinds/portal-config.js), which defaults to `/` for the same-origin employee portal. If the portal is hosted on another path or domain, change that value to its login URL. The contact form endpoint is configured in the same file as `contactApiUrl`; cross-origin hosting requires the API to allow the website origin.
+
 ## Repository audit
 
 The workspace was empty: there was no existing frontend, backend, registration source, database, test suite, deployment configuration, or Git metadata to preserve. The public registration URL could not be inspected because the environment's TLS connection failed. The referenced dashboard screenshot was not included in the attached files, so styling follows the written design brief. No remote implementation or company data was assumed.
@@ -28,7 +34,7 @@ PHP 8.3 and Node.js 26 were present, but Composer, MySQL, and a PHP SQLite drive
 
 This build covers the main onboarding and basic people workflows; it does **not** satisfy every acceptance criterion in the supplied brief. In particular:
 
-- Candidate invitations remain CEO-only. The portal now has a separate HR role for people-directory and attendance review; HR does not receive CEO-only application, settings, payroll, or audit permissions. The company website's Employees navigation must link to the hosted portal login URL.
+- Candidate invitations remain CEO-only. The portal now has a separate HR role for people-directory and attendance review; HR does not receive CEO-only application, settings, payroll, or audit permissions. The marketing site's Employee Login links use the configurable portal URL described above.
 - Storage is local SQLite via Node's `node:sqlite` module. It is suitable for a single-instance development setup, not a multi-instance HR production deployment. A reviewed MySQL adapter and a data migration plan are still required.
 - Invited candidates upload required 10th, Intermediate, highest education, PAN and Aadhaar documents. They are encrypted in the private local SQLite database and only the CEO can inspect them. Define a retention and deletion policy, and complete an independent privacy/security review before using real identity documents in production.
 - Paid leave requests and balances remain blocked until `ANNUAL_PAID_LEAVE_DAYS` is configured from an approved company policy. Unpaid leave requests can still use the approval workflow. The annual entitlement is never guessed or silently defaulted.
@@ -54,7 +60,7 @@ npm run dev
 
 Run `npm ci` after checking out or switching branches so Vite dependencies such as `@fontsource/poppins` are installed exactly from the lockfile. If Vite reports that it cannot resolve `@fontsource/poppins/400.css`, rerun `npm ci` from the repository root.
 
-`npm run dev` opens the local portal at `http://localhost:5174` and uses the isolated `.meta-minds-demo` database without automatically creating demo employee records. Stop it with **Ctrl+C**.
+`npm run dev` opens the integrated app at `http://localhost:4173`. The company website is at `http://localhost:4173/MetaMinds/?page=home`, and its **Employee Login** link opens the portal on the same origin. It uses the isolated `.meta-minds-demo` database without automatically creating demo employee records. Stop it with **Ctrl+C**.
 
 ## Isolated local demo
 

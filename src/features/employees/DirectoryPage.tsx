@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Search, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from "react";
+import { Check, Pencil, Search, ShieldCheck, UserPlus, Users, X } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
 import { api, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
@@ -41,6 +41,9 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const [creatingTeam, setCreatingTeam] = useState(false);
   const [assigningAccess, setAssigningAccess] = useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
+  const [editingPositionEmployeeId, setEditingPositionEmployeeId] = useState<number | null>(null);
+  const [positionDraft, setPositionDraft] = useState("");
+  const [savingPositionEmployeeId, setSavingPositionEmployeeId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -128,13 +131,53 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     }
   }
 
+  function editPosition(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
+    event.stopPropagation();
+    setEditingPositionEmployeeId(person.id);
+    setPositionDraft(person.position);
+  }
+
+  function cancelPositionEdit(event: MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    setEditingPositionEmployeeId(null);
+    setPositionDraft("");
+  }
+
+  async function savePosition(event: FormEvent, person: (typeof rows)[number]) {
+    event.preventDefault();
+    event.stopPropagation();
+    const position = positionDraft.trim().replace(/\s+/g, " ");
+    if (position.length < 2 || position.length > 120) {
+      notify("Position must be 2–120 characters.", "error");
+      return;
+    }
+
+    setSavingPositionEmployeeId(person.id);
+    try {
+      await api<{ ok: boolean; position: string }>(`/api/employees/${person.id}/position`, {
+        method: "POST",
+        body: JSON.stringify({ position }),
+      });
+      setRows((current) =>
+        current.map((row) => row.id === person.id ? { ...row, position } : row),
+      );
+      setEditingPositionEmployeeId(null);
+      setPositionDraft("");
+      notify(`${person.name}'s position was updated.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to update position.", "error");
+    } finally {
+      setSavingPositionEmployeeId(null);
+    }
+  }
+
   return (
     <div className="page-content">
       <PageHeader
         title={user.role === "ceo" || user.role === "hr" ? "People directory" : "My team"}
         subtitle={
           user.role === "ceo"
-            ? "Create teams, manage member team assignments, and configure Team Lead or HR portal access."
+            ? "Update employee positions, create teams, manage team assignments, and configure Team Lead or HR portal access."
             : user.role === "hr"
             ? "Review the employee directory and authorized attendance access for all active people."
             : "Your assigned team and its active members. Ask the CEO to change team membership or Team Lead assignments."
@@ -365,7 +408,61 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                     </td>
                     <td className="muted-cell">{person.employeeId}</td>
                     <td className="capitalize">{person.employmentType}</td>
-                    <td>{person.position}</td>
+                    <td className="directory-position-cell">
+                      {editingPositionEmployeeId === person.id ? (
+                        <form
+                          className="directory-position-form"
+                          aria-label={`Update position for ${person.name}`}
+                          onClick={(event) => event.stopPropagation()}
+                          onSubmit={(event) => { void savePosition(event, person); }}
+                        >
+                          <input
+                            autoFocus
+                            required
+                            minLength={2}
+                            maxLength={120}
+                            aria-label={`Position for ${person.name}`}
+                            value={positionDraft}
+                            onChange={(event) => setPositionDraft(event.target.value)}
+                          />
+                          <span className="directory-position-actions">
+                            <button
+                              type="submit"
+                              className="directory-position-action is-save"
+                              aria-label={`Save position for ${person.name}`}
+                              disabled={savingPositionEmployeeId === person.id}
+                            >
+                              <Check size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="directory-position-action"
+                              aria-label={`Cancel position edit for ${person.name}`}
+                              onClick={cancelPositionEdit}
+                              disabled={savingPositionEmployeeId === person.id}
+                            >
+                              <X size={15} />
+                            </button>
+                          </span>
+                        </form>
+                      ) : (
+                        <span className="directory-position-display">
+                          <span>{person.position || "—"}</span>
+                          {user.role === "ceo" && person.role !== "ceo" && (
+                            <button
+                              type="button"
+                              className="directory-position-action"
+                              aria-label={`Edit position for ${person.name}`}
+                              title="Edit position"
+                              onClick={(event) => editPosition(event, person)}
+                              disabled={savingPositionEmployeeId !== null}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          )}
+                        </span>
+                      )}
+                    </td>
                     <td>{person.department || "—"}</td>
                     <td>{person.team || "—"}</td>
                     <td>{person.role === "team_lead" ? "Team Lead" : person.role === "ceo" ? "CEO" : person.role === "hr" ? "HR" : "Employee"}</td>

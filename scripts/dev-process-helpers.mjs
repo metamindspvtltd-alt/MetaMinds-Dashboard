@@ -20,10 +20,10 @@ export function parseDevCliArgs(argv = process.argv.slice(2), env = process.env)
 export function resolveDemoLaunchConfig(env = process.env) {
   const apiHost = env.HOST || "127.0.0.1";
   const apiPort = parsePortNumber(env.PORT || "3002", "PORT");
-  const vitePort = parsePortNumber(env.VITE_PORT || "5174", "VITE_PORT");
+  const vitePort = parsePortNumber(env.VITE_PORT || "4173", "VITE_PORT");
   const connectHost = apiHost === "0.0.0.0" || apiHost === "::" ? "127.0.0.1" : apiHost;
   const apiProxyTarget = env.VITE_API_PROXY_TARGET || `http://${connectHost}:${apiPort}`;
-const appUrl = `http://localhost:${vitePort}`;
+  const appUrl = `http://localhost:${vitePort}`;
   return { apiHost, apiPort, vitePort, apiProxyTarget, appUrl };
 }
 
@@ -525,12 +525,12 @@ export async function prepareDevPorts({
 
   const displayApiHost = apiHost === "0.0.0.0" || apiHost === "::" ? "127.0.0.1" : apiHost;
   const pids = [...new Set(activeRepoListeners.map((item) => item.pid))].join(", ");
-  console.error("\x1b[33mMetaMinds Portal is already running:\x1b[0m");
-  console.error(`  Frontend App: http://localhost:${vitePort}`);
-  console.error(`  Backend API : http://${displayApiHost}:${apiPort}`);
-  console.error(`  Active PIDs : ${pids}`);
-  console.error("");
-  console.error("Keep using that running session, stop it with Ctrl+C in its terminal,");
-  console.error('or run "npm run dev -- --replace" to stop it and start a fresh instance.');
-  return { ok: false, exitCode: 1 };
+  console.log("MetaMinds Portal is already running; no duplicate instance was started.");
+  console.log(`  Website     : http://localhost:${vitePort}/MetaMinds/?page=home`);
+  console.log(`  Employee Login: http://localhost:${vitePort}/`);
+  console.log(`  Backend API : http://${displayApiHost}:${apiPort}`);
+  console.log(`  Active PIDs : ${pids}`);
+  console.log("");
+  console.log("Use the existing session, or run \"npm run dev -- --replace\" to restart it.");
+  return { ok: false, exitCode: 0 };
 }

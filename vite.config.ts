@@ -1,11 +1,38 @@
 import { defineConfig } from "vite";
+import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || "http://localhost:3001";
 const vitePort = Number(process.env.VITE_PORT || 5173);
 
+function marketingDirectoryIndex(): Plugin {
+  const rewriteDirectoryUrl = (url: string | undefined): string | undefined => {
+    if (!url) return url;
+    const queryIndex = url.indexOf("?");
+    const pathname = queryIndex === -1 ? url : url.slice(0, queryIndex);
+    if (pathname !== "/MetaMinds" && pathname !== "/MetaMinds/") return url;
+    return `/MetaMinds/index.html${queryIndex === -1 ? "" : url.slice(queryIndex)}`;
+  };
+
+  return {
+    name: "metaminds-marketing-directory-index",
+    configureServer(server) {
+      server.middlewares.use((request, _response, next) => {
+        request.url = rewriteDirectoryUrl(request.url);
+        next();
+      });
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use((request, _response, next) => {
+        request.url = rewriteDirectoryUrl(request.url);
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), marketingDirectoryIndex()],
   server: {
     host: true,
     port: vitePort,
