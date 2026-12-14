@@ -721,7 +721,9 @@ test("Scenario 13 — Calendar highlights company-local today and restores it af
 });
 
 test("Scenario 14 — 4-step registration collects 7 required encrypted documents and CEO can inspect & approve", async () => {
-  await page.locator(".sidebar-logout").click();
+  if (await page.locator(".sidebar-logout").count()) {
+    await page.locator(".sidebar-logout").click();
+  }
   await page.locator("#login-identifier").click();
   await page.locator("#login-identifier").fill("ceo@metaminds.local");
   await page.locator("#login-password").click();
@@ -743,7 +745,13 @@ test("Scenario 14 — 4-step registration collects 7 required encrypted document
   assert.equal(await page.getByLabel(/Legal First Name/i).inputValue(), "Priya");
 assert.equal(await page.getByLabel(/Legal Last Name/i).inputValue(), "Nair");
 await page.getByLabel(/Contact Phone \/ Mobile Number/i).fill("+91 98765 12345");
-await page.getByLabel(/Current Residential Address/i).fill("42 Banjara Hills, Hyderabad, Telangana 500034");
+  await page.getByLabel(/Door \/ House Number/i).fill("42");
+  await page.getByLabel(/^Street/i).fill("Road No. 12");
+  await page.getByLabel(/Area \/ Locality/i).fill("Banjara Hills");
+  await page.getByLabel(/^City/i).fill("Hyderabad");
+  await page.getByLabel(/^District/i).fill("Hyderabad");
+  await page.getByLabel(/^State/i).fill("Telangana");
+  await page.getByLabel(/^Pincode/i).fill("500034");
 await page.getByLabel(/Emergency Contact Name/i).fill("Ramesh Nair");
 await page.getByLabel(/Relationship/i).fill("Father");
 await page.getByLabel(/Emergency Contact Phone/i).fill("+91 98765 12346");
@@ -1247,7 +1255,13 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.getByLabel(/Legal First Name/i).fill("Neha");
   await page.getByLabel(/Legal Last Name/i).fill("Kulkarni");
   await page.getByLabel(/Contact Phone \/ Mobile Number/i).fill("+91 98765 11111");
-  await page.getByLabel(/Current Residential Address/i).fill("45 Jubilee Hills, Hyderabad");
+  await page.getByLabel(/Door \/ House Number/i).fill("45");
+  await page.getByLabel(/^Street/i).fill("Jubilee Hills Road");
+  await page.getByLabel(/Area \/ Locality/i).fill("Jubilee Hills");
+  await page.getByLabel(/^City/i).fill("Hyderabad");
+  await page.getByLabel(/^District/i).fill("Hyderabad");
+  await page.getByLabel(/^State/i).fill("Telangana");
+  await page.getByLabel(/^Pincode/i).fill("500033");
   await page.getByLabel(/Emergency Contact Name/i).fill("Neha");
   await page.getByLabel(/Relationship/i).fill("Self");
   await page.getByLabel(/Emergency Contact Phone/i).fill("+91 98765 22222");
@@ -1934,7 +1948,7 @@ test("Scenario 25 — Active-only topbar stack with green animation, Team Lead a
   assert.ok(leadCheck.heroH1Size >= 24, `Expected larger hero heading in Team Lead portal >= 24px, got ${leadCheck.heroH1Size}`);
 });
 
-test("Scenario 26 — Closing browser by mistake during office hours preserves session, active check-in, and break state until manual check-out", async () => {
+test("Scenario 26 — Browser restart requires sign-in while attendance and break state persist", async () => {
   const empUid = Number(
     db.prepare("INSERT INTO users(email, password_hash, role, active, totp_confirmed, totp_verified_date) VALUES (?, ?, 'employee', 1, 1, '2026-11-04')")
       .run("close.safe@metaminds.local", hashPassword("CloseSafe@123!")).lastInsertRowid
@@ -1967,14 +1981,13 @@ test("Scenario 26 — Closing browser by mistake during office hours preserves s
     const initialCheckIn = await empPage1.locator(".time-row > div:nth-child(1) strong").innerText();
     assert.notEqual(initialCheckIn, "—");
 
-    // Verify persistent session cookies (>= 15h Max-Age) are stored across full browser close
+    // Authentication cookies are browser-session-only and cannot restore login after closing the browser.
     const cookies = await empCtx1.cookies();
     const sessionCookie = cookies.find((c) => c.name === "mm_session");
-    assert.ok(sessionCookie && sessionCookie.expires > Math.floor(Date.now() / 1000) + 14 * 3600,
-      `Expected persistent mm_session cookie > 14h across browser restarts, got: ${JSON.stringify(sessionCookie)}`);
+    assert.ok(sessionCookie && sessionCookie.expires === -1,
+      `Expected a session-only mm_session cookie, got: ${JSON.stringify(sessionCookie)}`);
 
-    // Save persistent storageState and CLOSE the browser context completely
-    const savedState1 = await empCtx1.storageState();
+    // Close the browser context completely.
     await empCtx1.close();
     empCtx1 = null;
 
@@ -1984,13 +1997,16 @@ test("Scenario 26 — Closing browser by mistake during office hours preserves s
     const teamLeadHasRiya = await page.locator(".topbar-stack-ring[title*='Riya Continuity']").count();
     assert.equal(teamLeadHasRiya, 1, "Expected employee check-in to stay active on Team Lead topbar while browser is closed.");
 
-    // Reopen a brand-new browser context (simulating reopening Chrome after closing it by mistake during office hours)
+    // Reopen a brand-new browser context and sign in again; attendance data remains available.
     empCtx2 = await browser.newContext({
-      storageState: savedState1,
       extraHTTPHeaders: { "x-test-date": "2026-11-04", "x-test-time": "14:20" },
     });
     const empPage2 = await empCtx2.newPage();
     await empPage2.goto(`${baseUrl}/employee/`);
+    await empPage2.locator("#login-identifier").waitFor({ state: "visible" });
+    await empPage2.fill("#login-identifier", "close.safe@metaminds.local");
+    await empPage2.fill("#login-password", "CloseSafe@123!");
+    await empPage2.click("button[type='submit']");
     await empPage2.locator(".attendance-indicator.indicator-active").waitFor({ state: "visible" });
     assert.equal(await empPage2.locator(".time-row > div:nth-child(1) strong").innerText(), initialCheckIn);
     assert.ok((await empPage2.locator(".today-panel").innerText()).includes("Check out"));
@@ -1998,16 +2014,18 @@ test("Scenario 26 — Closing browser by mistake during office hours preserves s
     // Pause on break, close browser again, reopen and verify break state also continues
     await empPage2.locator(".attendance-actions button:has-text('Take Break')").click();
     await empPage2.locator(".attendance-indicator.indicator-break").waitFor({ state: "visible" });
-    const savedState2 = await empCtx2.storageState();
     await empCtx2.close();
     empCtx2 = null;
 
     empCtx3 = await browser.newContext({
-      storageState: savedState2,
       extraHTTPHeaders: { "x-test-date": "2026-11-04", "x-test-time": "17:45" },
     });
     const empPage3 = await empCtx3.newPage();
     await empPage3.goto(`${baseUrl}/employee/`);
+    await empPage3.locator("#login-identifier").waitFor({ state: "visible" });
+    await empPage3.fill("#login-identifier", "close.safe@metaminds.local");
+    await empPage3.fill("#login-password", "CloseSafe@123!");
+    await empPage3.click("button[type='submit']");
     await empPage3.locator(".attendance-indicator.indicator-break").waitFor({ state: "visible" });
     await empPage3.locator(".attendance-actions button:has-text('Resume Work')").click();
     await empPage3.locator(".attendance-indicator.indicator-active").waitFor({ state: "visible" });
@@ -2021,5 +2039,30 @@ test("Scenario 26 — Closing browser by mistake during office hours preserves s
     if (empCtx1) await empCtx1.close().catch(() => {});
     if (empCtx2) await empCtx2.close().catch(() => {});
     if (empCtx3) await empCtx3.close().catch(() => {});
+  }
+});
+
+test("Scenario 27 — Logout returns to sign in without reloading the page", async () => {
+  const logoutContext = await browser.newContext();
+  try {
+    const logoutPage = await logoutContext.newPage();
+    await logoutPage.goto(`${baseUrl}/employee/`);
+    await logoutPage.fill("#login-identifier", "worker@metaminds.local");
+    await logoutPage.fill("#login-password", "Employee@SecurePassword123!");
+    await logoutPage.click("button[type='submit']");
+    await logoutPage.locator(".today-panel").waitFor({ state: "visible" });
+    await logoutPage.evaluate(() => {
+      window.__metaMindsLogoutMarker = "same-document";
+    });
+
+    await logoutPage.locator(".sidebar-logout").click();
+    await logoutPage.locator("#login-identifier").waitFor({ state: "visible" });
+    assert.equal(
+      await logoutPage.evaluate(() => window.__metaMindsLogoutMarker),
+      "same-document",
+      "Expected logout to return to sign in without reloading the document.",
+    );
+  } finally {
+    await logoutContext.close();
   }
 });

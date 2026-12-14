@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 export const COMPANY_LOGO_CID = "metaminds-logo";
-export const COMPANY_LOGO_BUFFER = readFileSync(new URL("../public/Company_Logo.png", import.meta.url));
+export const COMPANY_LOGO_BUFFER = readFileSync(new URL("../public/MetaMinds/METAMINDS.png", import.meta.url));
 export const COMPANY_LOGO_DATA_URI = `data:image/png;base64,${COMPANY_LOGO_BUFFER.toString("base64")}`;
 
 function escapeHtml(value) {
@@ -19,7 +19,7 @@ export function resolveEmailLogoSrc(appUrl = "", logoUrl = "", useCidLogo = fals
   const explicit = typeof logoUrl === "string" ? logoUrl.trim() : "";
   if (/^https:\/\//i.test(explicit)) return explicit;
   const cleanOrigin = typeof appUrl === "string" ? appUrl.trim().replace(/\/$/, "") : "";
-  if (/^https:\/\//i.test(cleanOrigin)) return `${cleanOrigin}/Company_Logo.png`;
+  if (/^https:\/\//i.test(cleanOrigin)) return `${cleanOrigin}/MetaMinds/METAMINDS.png`;
   return COMPANY_LOGO_DATA_URI;
 }
 

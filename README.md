@@ -64,7 +64,7 @@ Run `npm ci` after checking out or switching branches so Vite dependencies such 
 
 ## Isolated local demo
 
-`npm run dev` uses the separate `.meta-minds-demo` database and does not automatically create demo accounts or employee records. `npm run demo:setup` is an explicit, optional command for populating that isolated database with synthetic demo data. Do not run it if you want to start fresh, and never deploy the demo database. `npm run demo` remains an alias for the local demo launcher.
+`npm run dev` uses the separate `.meta-minds-demo` database and does not automatically create demo accounts or employee records. `npm run demo:setup` is an explicit, optional command for populating that isolated database with synthetic demo data; it clears and reseeds that demo database. Set `DEMO_ADMIN_EMAIL` and `DEMO_ADMIN_PASSWORD` in the ignored `.env` file before running it. Team Lead sample profiles remain for team relationships, but their demo accounts are disabled. The seeder does not print passwords. Do not run it if you want to preserve the current demo data, and never deploy the demo database. `npm run demo` remains an alias for the local demo launcher.
 
 To run the API and production frontend after building:
 
@@ -81,11 +81,12 @@ See [.env.example](./.env.example). Important variables:
 
 - `DATA_DIR`: path to the private SQLite database and application encryption key. By default this is `.meta-minds-portal` under the current OS user's home directory. Keep it outside any public static-file root, restrict OS access, and back up the database and `.application-key` together.
 - `APP_URL`, `PORT`, `NODE_ENV`: public origin, API port, and production cookie/security mode.
+- Login cookies are browser-session-only, and server restarts invalidate active sign-in sessions. Employees must sign in again after closing the browser or restarting the server.
 - `COMPANY_TIMEZONE`, `SCHEDULED_START`, `SCHEDULED_END`, `EXPECTED_WORKING_HOURS`, `ABSENCE_WARNING_HOURS`: initial attendance policy. Defaults are Asia/Kolkata, 10:00–18:00, eight expected hours, and a three-hour manager-review threshold. The scheduler sends an in-app reminder each hour from shift start until check-in or approved leave; the weekly off is Sunday.
 - `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY`: EmailJS credentials required for all automated company email. Configure them in the server environment; never commit private credentials.
 - All company mail uses the fixed sender and reply-to address `support.metaminds@gmail.com`. System alerts are sent to that mailbox; invitation and verification messages still go to their intended candidate or employee recipient. The sender is fixed in the application.
 - Email delivery is managed by the server, not the Admin portal. Configure EmailJS credentials through server environment variables.
-- The EmailJS template receives the candidate or employee address in `to_email`; inline base64 logos are omitted and template variables are capped at 48 KiB to stay below EmailJS's 50 KB limit.
+- The EmailJS template receives the candidate or employee address in `to_email`; it loads the company logo from `/MetaMinds/METAMINDS.png` over HTTPS without embedding base64, and template variables are capped at 48 KiB to stay below EmailJS's 50 KB limit. Set `COMPANY_LOGO_URL` if the asset is hosted elsewhere.
 - SMTP settings UI and provider switching are disabled. The legacy SMTP transport remains only for local test runs/future reactivation; production email delivery requires EmailJS.
 
 Application email OTPs are six characters, contain letters and digits, expire after 10 minutes, and are limited to five verification attempts. A private EmailJS key is required so invitations, OTPs, approvals, and password resets can be sent automatically in the background. The application password is activated only after CEO approval.

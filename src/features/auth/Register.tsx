@@ -492,7 +492,13 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     firstName: "",
     lastName: "",
     phone: "",
-    address: "",
+    houseNumber: "",
+    street: "",
+    locality: "",
+    city: "",
+    district: "",
+    state: "",
+    pincode: "",
     emergencyName: "",
     emergencyRelationship: "",
     emergencyPhone: "",
@@ -749,8 +755,20 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         if (!form.phone.trim()) {
           throw new Error("Please enter your mobile phone number.");
         }
-        if (form.address.trim().length < 5) {
-          throw new Error("Please enter your current residential address.");
+        const addressParts = [
+          form.houseNumber,
+          form.street,
+          form.locality,
+          form.city,
+          form.district,
+          form.state,
+          form.pincode,
+        ];
+        if (addressParts.some((part) => !part.trim())) {
+          throw new Error("Please complete all required residential address fields.");
+        }
+        if (!/^\d{6}$/.test(form.pincode.trim())) {
+          throw new Error("Enter a valid 6-digit pincode.");
         }
         if (!form.emergencyName.trim() || !form.emergencyRelationship.trim() || !form.emergencyPhone.trim()) {
           throw new Error("Please complete all emergency contact details.");
@@ -843,7 +861,15 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           firstName: form.firstName,
           lastName: form.lastName,
           phone: form.phone,
-          address: form.address,
+          address: [
+            form.houseNumber,
+            form.street,
+            form.locality,
+            form.city,
+            form.district,
+            form.state,
+            form.pincode,
+          ].map((part) => part.trim()).join(", "),
           emergencyName: form.emergencyName,
           emergencyRelationship: form.emergencyRelationship,
           emergencyPhone: form.emergencyPhone,
@@ -997,19 +1023,89 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 <input required type="tel" minLength={10} maxLength={20} autoComplete="tel" value={form.phone} onChange={(event) => update("phone", event.target.value)} placeholder="e.g. +91 98765 43210" />
                 <small className="field-help">Your primary mobile number for employment communications and WhatsApp notices.</small>
               </label>
-              <label className="full-width">
-                <span>Current Residential Address <b>*</b></span>
-                <textarea
-                  required
-                  rows={2}
-                  minLength={5}
-                  maxLength={600}
-                  autoComplete="street-address"
-                  value={form.address}
-                  onChange={(event) => update("address", event.target.value)}
-                  placeholder="House/Flat no., Street, Area, City, State, PIN code"
-                />
-              </label>
+              <section className="full-width address-details-section" aria-labelledby="registration-address-heading">
+                <h3 id="registration-address-heading" className="doc-section-heading">Address Details</h3>
+                <div className="address-details-grid">
+                  <label>
+                    <span>Door / House Number <b>*</b></span>
+                    <input
+                      required
+                      maxLength={60}
+                      autoComplete="address-line1"
+                      value={form.houseNumber}
+                      onChange={(event) => update("houseNumber", event.target.value)}
+                      placeholder="Door / house number"
+                    />
+                  </label>
+                  <label>
+                    <span>Street <b>*</b></span>
+                    <input
+                      required
+                      maxLength={100}
+                      autoComplete="address-line2"
+                      value={form.street}
+                      onChange={(event) => update("street", event.target.value)}
+                      placeholder="Street"
+                    />
+                  </label>
+                  <label>
+                    <span>Area / Locality <b>*</b></span>
+                    <input
+                      required
+                      maxLength={100}
+                      autoComplete="address-level3"
+                      value={form.locality}
+                      onChange={(event) => update("locality", event.target.value)}
+                      placeholder="Area / locality"
+                    />
+                  </label>
+                  <label>
+                    <span>City <b>*</b></span>
+                    <input
+                      required
+                      maxLength={60}
+                      autoComplete="address-level2"
+                      value={form.city}
+                      onChange={(event) => update("city", event.target.value)}
+                      placeholder="City"
+                    />
+                  </label>
+                  <label>
+                    <span>District <b>*</b></span>
+                    <input
+                      required
+                      maxLength={60}
+                      value={form.district}
+                      onChange={(event) => update("district", event.target.value)}
+                      placeholder="District"
+                    />
+                  </label>
+                  <label>
+                    <span>State <b>*</b></span>
+                    <input
+                      required
+                      maxLength={60}
+                      autoComplete="address-level1"
+                      value={form.state}
+                      onChange={(event) => update("state", event.target.value)}
+                      placeholder="State"
+                    />
+                  </label>
+                  <label className="address-pincode">
+                    <span>Pincode <b>*</b></span>
+                    <input
+                      required
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                      autoComplete="postal-code"
+                      value={form.pincode}
+                      onChange={(event) => update("pincode", event.target.value.replace(/\D/g, "").slice(0, 6))}
+                      placeholder="Pincode"
+                    />
+                  </label>
+                </div>
+              </section>
 
               <div className="full-width" style={{ marginTop: 4 }}>
                 <h3 className="doc-section-heading">Emergency Contact Details</h3>

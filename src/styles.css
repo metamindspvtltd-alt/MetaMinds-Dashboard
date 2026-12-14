@@ -3971,6 +3971,64 @@ textarea {
   gap: 20px;
 }
 
+.logout-transition {
+  position: fixed;
+  z-index: 9999;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(15 23 42 / 38%);
+  backdrop-filter: blur(8px);
+  animation: logout-fade-in 180ms ease-out both;
+}
+.logout-transition-card {
+  display: grid;
+  width: min(100%, 360px);
+  justify-items: center;
+  gap: 18px;
+  padding: 32px 28px;
+  border: 1px solid rgb(226 232 240 / 90%);
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgb(15 23 42 / 22%);
+  color: #172033;
+  text-align: center;
+}
+.logout-transition-card > div:last-child {
+  display: grid;
+  gap: 5px;
+}
+.logout-transition-card strong {
+  font-size: 16px;
+}
+.logout-transition-card p {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+}
+.logout-transition-spinner {
+  width: 34px;
+  height: 34px;
+  border: 3px solid #dbeafe;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: logout-spin 720ms linear infinite;
+}
+@keyframes logout-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes logout-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .logout-transition,
+  .logout-transition-spinner {
+    animation: none;
+  }
+}
+
 .auth-shell {
   display: grid;
   min-height: 100vh;
@@ -5698,6 +5756,36 @@ textarea {
   color: #728198;
   font-size: 12px;
   font-weight: 400;
+}
+.address-details-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.address-details-section .doc-section-heading {
+  margin: 0;
+}
+.address-details-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 22px;
+  min-width: 0;
+}
+.address-details-grid .address-pincode {
+  grid-column: 1 / -1;
+}
+@media (max-width: 760px) {
+  .address-details-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .address-details-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .address-details-grid .address-pincode {
+    grid-column: auto;
+  }
 }
 .verification-grid {
   display: grid;
