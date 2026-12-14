@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+
+async function getFreePort() {
+  const listener = createServer();
+  await new Promise((resolve, reject) => {
+    listener.once("error", reject);
+    listener.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = listener.address();
+  await new Promise((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
+  return port;
+}
+
+const port = await getFreePort();
+const dataDir = await mkdtemp(join(tmpdir(), "metaminds-production-smoke-"));
+const server = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
+  cwd: process.cwd(),
+  env: {
+    ...process.env,
+    NODE_ENV: "production",
+    HOST: "127.0.0.1",
+    PORT: String(port),
+    APP_URL: "https://metamindspvtltd.in",
+    DATA_DIR: dataDir,
+    EMAILJS_SERVICE_ID: "",
+    EMAILJS_TEMPLATE_ID: "",
+    EMAILJS_PUBLIC_KEY: "",
+    EMAILJS_PRIVATE_KEY: "",
+    SMTP_HOST: "",
+    SMTP_USER: "",
+    SMTP_PASSWORD: "",
+  },
+  stdio: ["ignore", "ignore", "pipe"],
+});
+
+let serverErrors = "";
+server.stderr.setEncoding("utf8");
+server.stderr.on("data", (chunk) => { serverErrors += chunk; });
+
+try {
+  const baseUrl = `http://127.0.0.1:${port}`;
+  let ready = false;
+  for (let attempt = 0; attempt < 80 && !ready; attempt += 1) {
+    if (server.exitCode !== null) throw new Error(`Production server exited early:\n${serverErrors}`);
+    try {
+      const response = await fetch(`${baseUrl}/api/health`);
+      ready = response.ok;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  assert.equal(ready, true, `Production server did not start:\n${serverErrors}`);
+
+  const healthResponse = await fetch(`${baseUrl}/api/health`);
+  assert.match(healthResponse.headers.get("content-type") || "", /application\/json/);
+  assert.equal(healthResponse.status, 200);
+  assert.equal((await healthResponse.json()).ok, true);
+
+  const homeResponse = await fetch(`${baseUrl}/`);
+  assert.equal(homeResponse.status, 200);
+  const homeHtml = await homeResponse.text();
+  assert.match(homeHtml, /<title>Meta Minds \| Engineering Digital Experiences<\/title>/);
+  assert.doesNotMatch(homeHtml, /\/src\/main\.tsx/);
+
+  const employeeResponse = await fetch(`${baseUrl}/employee/`);
+  assert.equal(employeeResponse.status, 200);
+  assert.match(await employeeResponse.text(), /<title>MetaMinds Pvt\. Ltd\. \| People portal<\/title>/);
+
+  console.log("Production route smoke test passed: marketing home, employee portal, and JSON API health.");
+} finally {
+  if (server.exitCode === null) {
+    await new Promise((resolve) => {
+      server.once("exit", resolve);
+      server.kill();
+    });
+  }
+  await rm(dataDir, { recursive: true, force: true });
+}

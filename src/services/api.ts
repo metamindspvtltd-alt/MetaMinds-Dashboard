@@ -21,7 +21,13 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     });
 
   let response = await send();
-  let payload = await response.json().catch(() => ({}));
+  let payload: Record<string, unknown> = {};
+  const readPayload = async (result: Response) => {
+    if (!result.headers.get("content-type")?.includes("application/json")) return {};
+    const body: unknown = await result.json().catch(() => ({}));
+    return body && typeof body === "object" ? body as Record<string, unknown> : {};
+  };
+  payload = await readPayload(response);
 
   if (
     response.status === 403 &&
@@ -33,12 +39,19 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     if (sessionResponse.ok && session.csrfToken) {
       csrfToken = session.csrfToken;
       response = await send();
-      payload = await response.json().catch(() => ({}));
+      payload = await readPayload(response);
     }
   }
 
-  if (!response.ok) throw new Error(payload.error || "The request could not be completed.");
-  if (payload.csrfToken) csrfToken = payload.csrfToken;
+  if (!response.ok) {
+    const error = typeof payload.error === "string"
+      ? payload.error
+      : response.headers.get("content-type")?.includes("application/json")
+        ? `The portal request failed (HTTP ${response.status}).`
+        : `The portal server returned a non-API response (HTTP ${response.status}). Configure Hostinger to run the Node.js app with npm start; static-only publishing does not provide the login API.`;
+    throw new Error(error);
+  }
+  if (typeof payload.csrfToken === "string") csrfToken = payload.csrfToken;
   return payload as T;
 }
 

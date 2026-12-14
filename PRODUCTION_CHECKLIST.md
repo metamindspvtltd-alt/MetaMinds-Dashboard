@@ -3,6 +3,8 @@
 ## Before connecting/deploying
 
 - [ ] Select Hostinger's managed Node.js Web App for this full-stack project, not static Git publishing.
+- [ ] Connect the app to the repository's `main` branch and enable Hostinger auto-deploy.
+- [ ] Protect GitHub `main` with PR review and the required `CI / validate` check; prevent force pushes.
 - [ ] Use Node.js 24 or newer and the repository root as the app root.
 - [ ] Configure `npm run build`, `npm start`, and `src/server.mjs` as build, start, and entry settings.
 - [ ] Set `NODE_ENV=production`, the platform-provided `PORT`, `HOST=0.0.0.0`, and `APP_URL=https://metamindspvtltd.in`.
@@ -14,12 +16,14 @@
 ## After each deployment
 
 - [ ] Build/deploy logs show dependency installation, Vite build, and custom Node process startup succeeded.
+- [ ] `/` shows the company marketing page; `/employee/` shows the portal login; `/api/health` returns JSON 200.
 - [ ] `GET /api/health` returns HTTP 200 JSON with `ok: true` and `database: "connected"`.
 - [ ] `GET /` serves the production marketing site and built asset paths; it does not load `/src/main.tsx`.
 - [ ] `GET /MetaMinds/` serves the marketing site and `GET /employee/` serves the React portal.
 - [ ] Unknown static assets return 404 rather than the SPA entry point.
 - [ ] HTTPS certificate and redirect are valid; production cookies are secure.
 - [ ] A test login for every role requires an authenticator code on each new sign-in. Test first-time enrollment and an already-enrolled account.
+- [ ] For a new installation, create the first CEO account in the Hostinger app terminal using the same `DATA_DIR`; do not commit bootstrap credentials.
 - [ ] Password change revokes other sessions, rotates the current session, and allows a fresh login with the new password.
 - [ ] Invitation email delivery reaches the exact candidate address and reply-to/sender uses the company mailbox.
 - [ ] Restarting/redeploying preserves the same database and key; no reset command is run.

@@ -13,7 +13,8 @@ try {
   if (db.prepare("SELECT 1 FROM users WHERE role = 'ceo' LIMIT 1").get()) {
     throw new Error("A CEO account already exists. Use the authenticated portal to manage access.");
   }
-  const email = (await rl.question("CEO/MD email: ")).trim().toLowerCase();
+  const enteredEmail = (await rl.question("CEO/MD email [support.metaminds@gmail.com]: ")).trim();
+  const email = (enteredEmail || "support.metaminds@gmail.com").toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid email address.");
   rl.close();
   const password = await new Promise((resolve, reject) => {
@@ -48,9 +49,10 @@ try {
     };
     stdin.on("data", onData);
   });
+  if (password.length < 12) throw new Error("Initial password must be at least 12 characters.");
   const passwordHash = hashPassword(password);
   db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)").run(email, passwordHash);
-  console.log("CEO account created. Configure SMTP before expecting email notifications.");
+  console.log("CEO account created. Enroll an authenticator at first sign-in and use a unique portal password.");
 } finally {
   rl.close();
 }
