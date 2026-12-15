@@ -325,7 +325,11 @@ before(async () => {
     .run("ceo@example.test", hashPassword("Test-only CEO password 9876!"));
 assert.deepEqual(
   adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version),
-  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32, 33, 34, 35, 36, 37],
+  [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+    14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+  ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("test@example.test").status, "sending");
