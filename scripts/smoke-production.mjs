@@ -70,10 +70,15 @@ try {
   const homeHtml = await homeResponse.text();
   assert.match(homeHtml, /<title>Meta Minds \| Engineering Digital Experiences<\/title>/);
   assert.doesNotMatch(homeHtml, /\/src\/main\.tsx/);
+  assert.doesNotMatch(homeHtml, /<script(?![^>]*\bsrc=)[^>]*>/i, "Marketing HTML must not embed inline scripts rejected by CSP.");
 
   const employeeResponse = await fetch(`${baseUrl}/employee/`);
   assert.equal(employeeResponse.status, 200);
-  assert.match(await employeeResponse.text(), /<title>MetaMinds Pvt\. Ltd\. \| People portal<\/title>/);
+  const employeeHtml = await employeeResponse.text();
+  assert.match(employeeHtml, /<title>MetaMinds Pvt\. Ltd\. \| People portal<\/title>/);
+  assert.doesNotMatch(employeeHtml, /<script(?![^>]*\bsrc=)[^>]*>/i, "Portal HTML must not embed inline scripts rejected by CSP.");
+  assert.match(employeeResponse.headers.get("permissions-policy") || "", /camera=\(self\)/);
+  assert.match(employeeResponse.headers.get("content-security-policy") || "", /https:\/\/www\.google\.com/);
 
   const adminResponse = await fetch(`${baseUrl}/admin/`);
   assert.equal(adminResponse.status, 200);

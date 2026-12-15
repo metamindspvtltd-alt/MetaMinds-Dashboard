@@ -2932,6 +2932,40 @@ async function route(req, res, context, body, url) {
   if (method === "GET" && path === "/api/auth/me") {
     return { status: 200, body: { user: safeUser(context.user), csrfToken: context.csrf } };
   }
+  if (method === "POST" && path === "/api/contact") {
+    rateLimit(req, "public-contact", 10, 15 * 60 * 1000);
+    const fullName = requiredString(body.name, "Full name", 120, 2);
+    const senderEmail = requiredString(body.email, "Email", 254, 5).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail)) fail(400, "Please enter a valid email address.");
+    const phone = requiredString(body.phone, "Phone", 25, 7);
+    if (!/^[+\d\s()-]{7,25}$/.test(phone)) fail(400, "Please enter a valid phone number.");
+    const company = typeof body.company === "string" ? body.company.trim().slice(0, 120) : "";
+    const service = typeof body.service === "string" ? body.service.trim().slice(0, 80) : "";
+    const inquiry = requiredString(body.message, "Message", 4000, 5);
+
+    const summary = `${fullName} (${senderEmail}, ${phone})${service ? ` · ${service}` : ""}${company ? ` · ${company}` : ""}: ${inquiry.slice(0, 180)}`;
+    const leaders = db.prepare("SELECT id FROM users WHERE role IN ('ceo', 'hr') AND active = 1").all();
+    for (const leader of leaders) {
+      notifyUser(leader.id, "system", `Website inquiry from ${fullName}`, summary, null, {
+        kind: "website_contact",
+        senderEmail,
+        phone,
+        service,
+      });
+    }
+    audit(null, "WEBSITE_CONTACT_INQUIRY", "contact_inquiry", senderEmail);
+    const messageId = queueEmailMessage(
+      COMPANY_SUPPORT_EMAIL,
+      `Website inquiry from ${fullName}${service ? ` (${service})` : ""}`,
+      `Name: ${fullName}\nEmail: ${senderEmail}\nPhone: ${phone}\nCompany: ${company || "Not provided"}\nService: ${service || "Not specified"}\n\nMessage:\n${inquiry}`,
+      null,
+      { kind: "website_contact" },
+    );
+    if (messageId && mailProviderConfiguration().configured) {
+      await deliverOutboxMessageDetailed(messageId).catch(() => {});
+    }
+    return { status: 200, body: { success: true, message: "Thank you! Your message has been received." } };
+  }
   if (method === "POST" && path === "/api/application-invitations/validate") {
     rateLimit(req, "application-invitation-validation", 30, 15 * 60 * 1000);
     const invitation = getValidInvitationByToken(body.invitationToken);
@@ -5376,10 +5410,10 @@ const server = createServer(async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
   res.setHeader("Cache-Control", "no-store");
   if (isProduction) {
-    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://images.unsplash.com https://plus.unsplash.com; frame-src 'self' blob: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://images.unsplash.com https://plus.unsplash.com; frame-src 'self' blob: data: https://www.google.com https://maps.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
   try {
@@ -5398,13 +5432,6 @@ const server = createServer(async (req, res) => {
       res.writeHead(result.status, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify(result.body));
       return;
-    }
-    if (isProduction && req.headers.origin) {
-      try {
-        if (!isAllowedRequestOrigin(new URL(req.headers.origin), req)) fail(403, "Request origin is not allowed.");
-      } catch {
-        fail(403, "Request origin is not allowed.");
-      }
     }
     serveStatic(req, res, url);
   } catch (error) {

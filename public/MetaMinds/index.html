@@ -18,17 +18,7 @@
     <link rel="stylesheet" href="assets/css/site.css" />
     <link rel="stylesheet" href="assets/css/site-motion.css" />
     <title>Meta Minds | Engineering Digital Experiences</title>
-    <script>
-      try {
-        if (localStorage.getItem("meta-minds-theme") !== "light") {
-          document.documentElement.classList.add("dark");
-        } else {
-          document.documentElement.classList.remove("dark");
-        }
-      } catch {
-        document.documentElement.classList.add("dark");
-      }
-    </script>
+    <script src="assets/js/theme-init.js"></script>
     <script src="portal-config.js"></script>
     <script type="module" src="assets/js/site.js"></script>
   </head>
