@@ -629,6 +629,11 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         email: result.email,
       }));
     }).catch((caught) => {
+      try {
+        window.sessionStorage.removeItem("metaminds-candidate-invite");
+      } catch {
+        // Ignore storage restrictions.
+      }
       if (!cancelled) setError(caught instanceof Error ? caught.message : "This invitation could not be verified.");
     });
     return () => { cancelled = true; };

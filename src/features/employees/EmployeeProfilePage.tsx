@@ -527,11 +527,14 @@ export function EmployeeProfilePage({
   user,
   notify,
   onPhotoChange,
+  onProfileChange,
 }: {
   user: User;
   notify: NotifyFn;
   onPhotoChange?: (photoUrl: string | null) => void;
+  onProfileChange?: (updates: Partial<User>) => void;
 }) {
+  const isAdminUser = user.role === "ceo";
   const [form, setForm] = useState<Profile>(empty);
   const [original, setOriginal] = useState<Profile>(empty);
   const [photoUrl, setPhotoUrl] = useState<string | null>(user.photoUrl ?? null);
@@ -703,14 +706,29 @@ export function EmployeeProfilePage({
     setSaving(true);
     setError("");
     try {
-      await api("/api/me/profile", {
+      await api<{ ok: boolean; name?: string; position?: string }>("/api/me/profile", {
         method: "POST",
         body: JSON.stringify({
+          ...(isAdminUser
+            ? {
+                fullName: form.fullName,
+                position: form.position,
+                emergencyName: form.emergencyName ?? "",
+                emergencyRelationship: form.emergencyRelationship ?? "",
+                emergencyPhone: form.emergencyPhone ?? "",
+              }
+            : {}),
           phone: form.phone,
           address: form.address,
         }),
       });
-      notify("Your address and mobile number were saved.");
+      if (isAdminUser) {
+        onProfileChange?.({
+          name: form.fullName.trim() || user.name,
+          position: form.position.trim() || user.position,
+        });
+      }
+      notify(isAdminUser ? "Your admin profile details were saved." : "Your address and mobile number were saved.");
       setIsEditing(false);
       await load();
     } catch (cause) {
@@ -744,7 +762,7 @@ const displayStatus = "APPROVED";
         <div>
           <h1>My Profile</h1>
           <nav className="profile-breadcrumb" aria-label="Breadcrumb">
-            <span>Employee</span>
+            <span>{isAdminUser ? "Executive Admin" : "Employee"}</span>
             <span aria-hidden="true">/</span>
             <span className="is-current">My Profile</span>
           </nav>
@@ -772,7 +790,7 @@ const displayStatus = "APPROVED";
         }}
       >
         <div className="profile-card-topbar">
-          <h2>Employee Information</h2>
+          <h2>{isAdminUser ? "Administrator Information" : "Employee Information"}</h2>
           {!isEditing ? (
             <button
               type="button"
@@ -892,7 +910,7 @@ const displayStatus = "APPROVED";
         {/* Inner Information Box matching template */}
         <div className="profile-info-subcard">
           <div className="profile-subcard-header">
-            <h3>All Employee Information</h3>
+            <h3>{isAdminUser ? "Executive Profile & Contact Details" : "All Employee Information"}</h3>
           </div>
 
           {!isEditing ? (
@@ -970,9 +988,18 @@ const displayStatus = "APPROVED";
                 <span>Employee Code</span>
                 <input value={form.employeeId} readOnly aria-readonly="true" />
               </label>
-              <label className="profile-edit-field">
-                <span>Full Name</span>
-                <input value={form.fullName} readOnly aria-readonly="true" />
+              <label className={`profile-edit-field ${isAdminUser ? "is-editable" : ""}`}>
+                <span>{isAdminUser ? "Display Name (Editable)" : "Full Name"}</span>
+                <input
+                  value={form.fullName}
+                  readOnly={!isAdminUser}
+                  aria-readonly={!isAdminUser}
+                  required={isAdminUser}
+                  minLength={isAdminUser ? 2 : undefined}
+                  maxLength={120}
+                  onChange={isAdminUser ? (event) => update("fullName", event.target.value) : undefined}
+                  placeholder={isAdminUser ? "Enter executive display name" : undefined}
+                />
               </label>
 
               <label className="profile-edit-field">
@@ -994,9 +1021,18 @@ const displayStatus = "APPROVED";
                 <span>Department</span>
                 <input value={form.department} readOnly aria-readonly="true" />
               </label>
-              <label className="profile-edit-field">
-                <span>Designation</span>
-                <input value={form.position} readOnly aria-readonly="true" />
+              <label className={`profile-edit-field ${isAdminUser ? "is-editable" : ""}`}>
+                <span>{isAdminUser ? "Executive Title (Editable)" : "Designation"}</span>
+                <input
+                  value={form.position}
+                  readOnly={!isAdminUser}
+                  aria-readonly={!isAdminUser}
+                  required={isAdminUser}
+                  minLength={isAdminUser ? 2 : undefined}
+                  maxLength={120}
+                  onChange={isAdminUser ? (event) => update("position", event.target.value) : undefined}
+                  placeholder={isAdminUser ? "e.g. Chief Executive Officer" : undefined}
+                />
               </label>
 
               <label className="profile-edit-field is-wide is-editable">
@@ -1012,7 +1048,9 @@ const displayStatus = "APPROVED";
 
               <p className="profile-edit-note is-wide">
                 <ShieldCheck size={15} aria-hidden="true" />
-                Only your phone number, address, and profile photo can be updated here. Contact HR/Management to update verified employment records.
+                {isAdminUser
+                  ? "Update your display name, executive title, profile picture, phone number, and office/contact address above."
+                  : "Only your phone number, address, and profile photo can be updated here. Contact HR/Management to update verified employment records."}
               </p>
             </form>
           )}

@@ -215,7 +215,7 @@ export function PasswordReset({ token, onDone, onBack }: PasswordResetProps) {
                     setEmail(e.target.value);
                     setError("");
                   }}
-                  placeholder="you@metaminds.local"
+                  placeholder="name@metamindspvtltd.in"
                 />
               </div>
             )}

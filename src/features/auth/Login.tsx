@@ -62,7 +62,7 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
             <input
               id="login-identifier"
               name="employee_portal_signin_id"
-              autoComplete="username"
+              autoComplete="off"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -71,7 +71,7 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
               enterKeyHint="next"
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="e.g. you@metaminds.local or MM-2026-0001"
+              placeholder="e.g. name@metamindspvtltd.in or MM-2026-0001"
             />
           </div>
 
@@ -86,7 +86,7 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
               <input
                 id="login-password"
                 name="employee_portal_signin_pw"
-                autoComplete="current-password"
+                autoComplete="new-password"
                 type={showPassword ? "text" : "password"}
                 required
                 enterKeyHint="done"

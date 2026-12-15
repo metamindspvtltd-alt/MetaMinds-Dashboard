@@ -1,15 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarPlus,
   ChevronLeft,
   ChevronRight,
+  FileText,
   MoreHorizontal,
   Search,
+  ShieldCheck,
   X,
 } from "lucide-react";
+import type { ApplicationDocumentMeta, ApplicationDocumentType } from "../../types";
 import { api, durationLabel, formatDate, formatTime } from "../../services/api";
 import { CustomMonthPicker } from "../../components/ui/CustomMonthPicker";
 import { CustomSelect } from "../../components/ui/CustomSelect";
+import {
+  APPLICATION_DOC_LABELS,
+  applicationDocumentTitle,
+  buildDecryptedPreviewDoc,
+  ReadOnlyDocumentViewer,
+  type DecryptedPreviewDoc,
+} from "../../components/ui/DocumentPreview";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
@@ -25,6 +35,8 @@ type DetailEmployee = {
   team: string | null;
   photoUrl: string | null;
   phone: string | null;
+  active?: number;
+  restrictedAt?: string | null;
 };
 
 type DetailStats = {
@@ -55,6 +67,7 @@ type DetailDay = {
 
 type DetailResponse = {
   employee: DetailEmployee;
+  canViewDocuments?: boolean;
   timezone: string;
   scheduledStart: string;
   scheduledEnd: string;
@@ -334,9 +347,79 @@ export function EmployeeAttendanceDetail({
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [showDetails, setShowDetails] = useState(false);
+  const [showDocuments, setShowDocuments] = useState(false);
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [docsError, setDocsError] = useState("");
+  const [docsList, setDocsList] = useState<ApplicationDocumentMeta[] | null>(null);
+  const [loadingDocKey, setLoadingDocKey] = useState<ApplicationDocumentType | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<DecryptedPreviewDoc | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const clearPreviewDoc = useCallback(() => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreviewDoc(null);
+  }, []);
+
+  useEffect(() => {
+    setShowDocuments(false);
+    setDocsList(null);
+    setDocsError("");
+    setLoadingDocKey(null);
+    clearPreviewDoc();
+  }, [employeeId, clearPreviewDoc]);
+
+  useEffect(() => () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+  }, []);
+
+  const openDocumentsDrawer = useCallback(async () => {
+    if (showDocuments) {
+      setShowDocuments(false);
+      return;
+    }
+    setShowDocuments(true);
+    if (docsList !== null) return;
+    setDocsLoading(true);
+    setDocsError("");
+    try {
+      const response = await api<{ documents: ApplicationDocumentMeta[] }>(`/api/employees/${employeeId}/documents`);
+      setDocsList(response.documents ?? []);
+    } catch (cause) {
+      setDocsError(cause instanceof Error ? cause.message : "Could not load employee documents.");
+    } finally {
+      setDocsLoading(false);
+    }
+  }, [showDocuments, docsList, employeeId]);
+
+  const inspectEmployeeDocument = useCallback(async (docType: ApplicationDocumentType) => {
+    setLoadingDocKey(docType);
+    setDocsError("");
+    try {
+      const result = await api<{
+        docType: ApplicationDocumentType;
+        originalName: string;
+        mimeType: string;
+        dataUrl: string;
+      }>(`/api/employees/${employeeId}/documents/${docType}`);
+      const next = buildDecryptedPreviewDoc(result, applicationDocumentTitle(docType));
+      clearPreviewDoc();
+      if (next.isBlob) previewUrlRef.current = next.previewUrl;
+      setPreviewDoc(next);
+    } catch (cause) {
+      setDocsError(cause instanceof Error ? cause.message : "Unable to view this encrypted document.");
+    } finally {
+      setLoadingDocKey(null);
+    }
+  }, [employeeId, clearPreviewDoc]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -430,7 +513,10 @@ export function EmployeeAttendanceDetail({
               className="img4-avatar"
             />
             <div className="img4-identity-copy">
-              <h2 id="employee-attendance-title">{detail?.employee.name ?? "Loading employee…"}</h2>
+              <div className="img4-identity-title-row">
+                <h2 id="employee-attendance-title">{detail?.employee.name ?? "Loading employee…"}</h2>
+                {detail?.employee.restrictedAt && <StatusPill status="restricted" />}
+              </div>
               <div className="img4-meta-grid">
                 <div>
                   <small>Role</small>
@@ -448,6 +534,15 @@ export function EmployeeAttendanceDetail({
             </div>
           </div>
           <div className="img4-header-actions">
+            {detail?.canViewDocuments && (
+              <button
+                type="button"
+                className={`img4-btn-outline ${showDocuments ? "is-active" : ""}`}
+                onClick={() => void openDocumentsDrawer()}
+              >
+                <FileText size={15} /> {showDocuments ? "Hide Documents" : "Documents"}
+              </button>
+            )}
             <button
               type="button"
               className="img4-btn-outline"
@@ -483,6 +578,17 @@ export function EmployeeAttendanceDetail({
                   >
                     {showDetails ? "Hide employee details" : "Show employee details"}
                   </button>
+                  {detail?.canViewDocuments && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void openDocumentsDrawer();
+                        setMoreOpen(false);
+                      }}
+                    >
+                      {showDocuments ? "Hide employee documents" : "View employee documents"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -514,6 +620,80 @@ export function EmployeeAttendanceDetail({
             <div><small>Employment Type</small><strong style={{ textTransform: "capitalize" }}>{detail.employee.employmentType}</strong></div>
             <div><small>Scheduled Shift</small><strong>{detail.scheduledStart} – {detail.scheduledEnd} ({detail.timezone})</strong></div>
           </div>
+        )}
+
+        {showDocuments && detail?.canViewDocuments && (
+          <section className="emp-docs-drawer" aria-label="Encrypted employee documents">
+            <div className="emp-docs-drawer-head">
+              <div>
+                <strong>
+                  <ShieldCheck size={15} aria-hidden="true" /> Encrypted Employee Documents
+                </strong>
+                <span>Admin view-only verification · Downloads and full-screen expansion disabled</span>
+              </div>
+              <button
+                type="button"
+                className="img4-btn-outline"
+                onClick={() => setShowDocuments(false)}
+              >
+                Close
+              </button>
+            </div>
+            {docsLoading ? (
+              <LoadingState />
+            ) : docsError ? (
+              <div className="form-error-banner" role="alert">{docsError}</div>
+            ) : docsList && docsList.length > 0 ? (
+              <>
+                <div className="emp-docs-grid">
+                  {docsList.map((item) => {
+                    const metaDef = APPLICATION_DOC_LABELS.find((label) => label.key === item.docType);
+                    const isActive = previewDoc?.docType === item.docType;
+                    return (
+                      <div key={item.id} className={`emp-doc-item ${isActive ? "is-active" : ""}`}>
+                        <span className="emp-doc-icon" aria-hidden="true">
+                          {metaDef?.icon ?? <FileText size={15} />}
+                        </span>
+                        <div className="emp-doc-copy">
+                          <strong>{metaDef?.title ?? item.docType}</strong>
+                          <small>{Math.max(1, Math.ceil(item.sizeBytes / 1024))} KB · Encrypted</small>
+                        </div>
+                        <button
+                          type="button"
+                          className="emp-doc-view-btn"
+                          disabled={loadingDocKey === item.docType}
+                          onClick={() => void inspectEmployeeDocument(item.docType)}
+                        >
+                          {loadingDocKey === item.docType ? "Opening…" : isActive ? "Viewing" : "View"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+                {previewDoc && (
+                  <div className="emp-doc-inline-preview">
+                    <div className="emp-doc-inline-head">
+                      <div>
+                        <strong>{previewDoc.title}</strong>
+                        <small>{previewDoc.originalName}</small>
+                      </div>
+                      <button
+                        type="button"
+                        className="emp-doc-close-btn"
+                        onClick={clearPreviewDoc}
+                        aria-label="Close document preview"
+                      >
+                        <X size={15} /> Close preview
+                      </button>
+                    </div>
+                    <ReadOnlyDocumentViewer doc={previewDoc} compact />
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="emp-docs-empty">No onboarding documents are attached to this employee record.</p>
+            )}
+          </section>
         )}
 
         {loading ? <LoadingState /> : error ? (

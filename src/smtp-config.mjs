@@ -1,4 +1,5 @@
 export const COMPANY_SUPPORT_EMAIL = "support.metaminds@gmail.com";
+export const WEBSITE_SUPPORT_EMAIL = "support@metamindspvtltd.in";
 
 /**
  * Parses and normalizes SMTP transport configuration from environment or database settings.

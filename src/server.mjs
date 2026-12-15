@@ -1,11 +1,11 @@
 import { appUrl, host, isProduction, port } from "./runtime-config.mjs";
 import { createServer } from "node:http";
-import { createReadStream, existsSync, statSync } from "node:fs";
-import { extname, resolve, sep } from "node:path";
-import { createHash, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, join, resolve, sep } from "node:path";
+import { createHash, randomBytes, randomInt, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import nodemailer from "nodemailer";
-import { COMPANY_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "./smtp-config.mjs";
+import { COMPANY_SUPPORT_EMAIL, WEBSITE_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "./smtp-config.mjs";
 import {
   buildEmailJsTemplateParams,
   emailJsTemplateParamsByteLength,
@@ -33,6 +33,8 @@ import {
   COMPANY_LOGO_BUFFER,
   COMPANY_LOGO_CID,
   COMPANY_LOGO_DATA_URI,
+  loginRestrictedEmail,
+  passwordChangeCodeEmail,
   portalNoticeEmail,
   resolveEmailLogoSrc,
 } from "./email-templates.mjs";
@@ -677,8 +679,20 @@ function checkCsrf(req, context) {
     fail(403, "Your session expired. Refresh the page and try again.");
   }
 }
+function clientAddress(req) {
+  const remote = req.socket?.remoteAddress ?? "unknown";
+  const isLoopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+  if (isLoopback) {
+    const forwarded = String(req.headers?.["x-real-ip"] || req.headers?.["x-forwarded-for"] || "")
+      .split(",")[0]
+      ?.trim();
+    if (forwarded && /^[0-9a-fA-F:.]{3,45}$/.test(forwarded)) return forwarded;
+  }
+  return remote;
+}
+
 function rateLimit(req, key, limit, windowMs) {
-  const address = req.socket.remoteAddress ?? "unknown";
+  const address = clientAddress(req);
   const now = Date.now();
   if (attempts.size > 10_000) {
     for (const [entryId, entryValue] of attempts) {
@@ -879,33 +893,42 @@ function classifySmtpFailure(error) {
   };
 }
 
-function prepareSmtpMailOptions({ from, to, subject, text, html }) {
+function prepareSmtpMailOptions({ from, to, subject, text, html, extraAttachments = [] }) {
+  const safeExtras = Array.isArray(extraAttachments) ? extraAttachments : [];
   if (!html) {
-    return { from, to, subject, text };
+    return {
+      from,
+      to,
+      subject,
+      text,
+      ...(safeExtras.length ? { attachments: safeExtras } : {}),
+    };
   }
   const normalizedHtml = html.includes(COMPANY_LOGO_DATA_URI)
     ? html.replaceAll(COMPANY_LOGO_DATA_URI, `cid:${COMPANY_LOGO_CID}`)
     : html;
   const needsCidLogo = normalizedHtml.includes(`cid:${COMPANY_LOGO_CID}`);
+  const attachments = [
+    ...(needsCidLogo
+      ? [
+          {
+            filename: "Company_Logo.png",
+            content: COMPANY_LOGO_BUFFER,
+            cid: COMPANY_LOGO_CID,
+            contentType: "image/png",
+            contentDisposition: "inline",
+          },
+        ]
+      : []),
+    ...safeExtras,
+  ];
   return {
     from,
     to,
     subject,
     text,
     html: normalizedHtml,
-    ...(needsCidLogo
-      ? {
-          attachments: [
-            {
-              filename: "Company_Logo.png",
-              content: COMPANY_LOGO_BUFFER,
-              cid: COMPANY_LOGO_CID,
-              contentType: "image/png",
-              contentDisposition: "inline",
-            },
-          ],
-        }
-      : {}),
+    ...(attachments.length ? { attachments } : {}),
   };
 }
 
@@ -973,11 +996,16 @@ async function sendViaEmailJs(emailjsConfig, { to, toName, subject, text, html, 
 /**
  * Dispatches full HTML & plain-text transactional email via Resend HTTPS API.
  */
-async function sendViaResend(resendConfig, { to, subject, text, html }) {
+async function sendViaResend(resendConfig, { to, subject, text, html, extraAttachments = [] }) {
   const logoSrc = resolveEmailLogoSrc(appUrl.origin, resolvedCompanyLogoUrl());
   const normalizedHtml = html && html.includes(COMPANY_LOGO_DATA_URI)
     ? html.replaceAll(COMPANY_LOGO_DATA_URI, logoSrc)
     : html;
+  const resendAttachments = Array.isArray(extraAttachments)
+    ? extraAttachments
+      .filter((att) => att?.filename && Buffer.isBuffer(att.content))
+      .map((att) => ({ filename: att.filename, content: att.content.toString("base64") }))
+    : [];
   try {
     const response = await fetch(`${resendConfig.apiBaseUrl}/emails`, {
       method: "POST",
@@ -992,6 +1020,7 @@ async function sendViaResend(resendConfig, { to, subject, text, html }) {
         subject,
         ...(normalizedHtml ? { html: normalizedHtml } : {}),
         ...(text ? { text } : {}),
+        ...(resendAttachments.length ? { attachments: resendAttachments } : {}),
       }),
       signal: AbortSignal.timeout(15000),
     });
@@ -1070,12 +1099,23 @@ async function deliverOutboxMessage(message, transport, mailConfig) {
     return { sent: false, browserRequired: false };
   }
 
+  const extraAttachments = payload.meta?.resumeAttachment?.contentBase64
+    ? [
+        {
+          filename: String(payload.meta.resumeAttachment.filename || "resume.pdf"),
+          content: Buffer.from(payload.meta.resumeAttachment.contentBase64, "base64"),
+          contentType: String(payload.meta.resumeAttachment.contentType || "application/pdf"),
+        },
+      ]
+    : [];
+
   if (mailConfig.provider === "resend") {
     const res = await sendViaResend(mailConfig.resend, {
       to: message.recipient,
       subject: message.subject,
       text: payload.text,
       html: payload.html,
+      extraAttachments,
     });
     if (res.ok) {
       db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
@@ -1087,13 +1127,15 @@ async function deliverOutboxMessage(message, transport, mailConfig) {
   }
 
   if (mailConfig.provider === "emailjs") {
+    const safeMeta = payload.meta ? { ...payload.meta } : undefined;
+    if (safeMeta) delete safeMeta.resumeAttachment;
     const res = await sendViaEmailJs(mailConfig.emailjs, {
       to: message.recipient,
       toName: payload.meta?.fullName,
       subject: message.subject,
       text: payload.text,
       html: payload.html,
-      meta: payload.meta,
+      meta: safeMeta,
     });
     if (res.ok) {
       db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
@@ -1116,6 +1158,7 @@ async function deliverOutboxMessage(message, transport, mailConfig) {
       subject: message.subject,
       text: payload.text,
       html: payload.html,
+      extraAttachments,
     });
     if (transport) {
       await transport.sendMail(mailOptions);
@@ -1212,7 +1255,8 @@ function canAccessEmployee(user, employeeId) {
 function listVisibleEmployees(user) {
   const select = `
     SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, u.role, e.employment_type AS employmentType,
-           e.position, d.name AS department, t.name AS team, u.active, e.photo_url AS photoUrl
+           e.position, d.name AS department, t.name AS team, u.active, u.restricted_at AS restrictedAt,
+           e.photo_url AS photoUrl
     FROM employees e
     JOIN users u ON u.id = e.user_id
     LEFT JOIN departments d ON d.id = e.department_id
@@ -1823,7 +1867,7 @@ function getValidInvitationByToken(value) {
     FROM application_invitations
     WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
   `).get(hash(token), timestamp());
-  if (!invitation) fail(403, "This registration invitation is invalid, expired, or already used. Contact HR for a new link.");
+  if (!invitation) fail(403, "This registration invitation is invalid, expired, revoked, or removed. Contact HR for a new link.");
   return invitation;
 }
 
@@ -2862,7 +2906,7 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
   const employee = db.prepare(`
     SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, u.role,
            e.employment_type AS employmentType, e.position, d.name AS department,
-           t.name AS team, e.photo_url AS photoUrl, p.phone
+           t.name AS team, u.active, u.restricted_at AS restrictedAt, e.photo_url AS photoUrl, p.phone
     FROM employees e JOIN users u ON u.id = e.user_id
     LEFT JOIN departments d ON d.id = e.department_id
     LEFT JOIN teams t ON t.id = e.team_id
@@ -2895,6 +2939,7 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
 
   return {
     employee,
+    canViewDocuments: user.role === "ceo",
     timezone: zone,
     scheduledStart,
     scheduledEnd,
@@ -2951,7 +2996,7 @@ async function route(req, res, context, body, url) {
     }
     audit(null, "WEBSITE_CONTACT_INQUIRY", "contact_inquiry", senderEmail);
     const messageId = queueEmailMessage(
-      COMPANY_SUPPORT_EMAIL,
+      WEBSITE_SUPPORT_EMAIL,
       `Website inquiry from ${fullName}${service ? ` (${service})` : ""}`,
       `Name: ${fullName}\nEmail: ${senderEmail}\nPhone: ${phone}\nCompany: ${company || "Not provided"}\nService: ${service || "Not specified"}\n\nMessage:\n${inquiry}`,
       null,
@@ -2961,6 +3006,73 @@ async function route(req, res, context, body, url) {
       await deliverOutboxMessageDetailed(messageId).catch(() => {});
     }
     return { status: 200, body: { success: true, message: "Thank you! Your message has been received." } };
+  }
+  if (method === "POST" && path === "/api/careers/apply") {
+    rateLimit(req, "public-careers-apply", 10, 15 * 60 * 1000);
+    const fullName = requiredString(body.name, "Full name", 120, 2);
+    const applicantEmail = requiredString(body.email, "Email", 254, 5).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(applicantEmail)) fail(400, "Please enter a valid email address.");
+    const phone = requiredString(body.phone, "Phone", 25, 7);
+    if (!/^[+\d\s()-]{7,25}$/.test(phone)) fail(400, "Please enter a valid phone number.");
+    const roleApplied = requiredString(body.role, "Preferred role", 120, 2);
+    const experience = requiredString(body.experience, "Experience", 60, 1);
+    const workMode = typeof body.workMode === "string" ? body.workMode.trim().slice(0, 60) : "";
+    const availability = typeof body.availability === "string" ? body.availability.trim().slice(0, 60) : "";
+    const skills = typeof body.skills === "string" ? body.skills.trim().slice(0, 300) : "";
+    const location = typeof body.location === "string" ? body.location.trim().slice(0, 120) : "";
+    const portfolioUrl = typeof body.portfolioUrl === "string" ? body.portfolioUrl.trim().slice(0, 300) : "";
+    if (portfolioUrl && !/^https?:\/\/\S+$/i.test(portfolioUrl)) {
+      fail(400, "Portfolio or LinkedIn URL must start with http:// or https://.");
+    }
+    const coverLetter = requiredString(body.message, "Cover note", 4000, 10);
+    let resumeAttachment = null;
+    if (typeof body.resumeDataUrl === "string" && body.resumeDataUrl.trim()) {
+      const match = /^data:(application\/(?:pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document));base64,([A-Za-z0-9+/=]+)$/i.exec(body.resumeDataUrl.trim());
+      if (!match) fail(400, "Resume must be a PDF, DOC, or DOCX file.");
+      const resumeBuffer = Buffer.from(match[2], "base64");
+      if (!resumeBuffer.length || resumeBuffer.length > 3 * 1024 * 1024) {
+        fail(400, "Resume file must be 3 MB or smaller.");
+      }
+      const rawName = typeof body.resumeFileName === "string" ? basename(body.resumeFileName.trim()) : "resume.pdf";
+      const safeFileName = (rawName.replace(/[^A-Za-z0-9._-]/g, "_") || "resume.pdf").slice(0, 120);
+      const resumesDir = join(dataDir, "career-resumes");
+      mkdirSync(resumesDir, { recursive: true, mode: 0o700 });
+      const storedName = `${Date.now()}_${randomBytes(4).toString("hex")}_${safeFileName}`;
+      writeFileSync(join(resumesDir, storedName), resumeBuffer, { mode: 0o600 });
+      resumeAttachment = {
+        filename: safeFileName,
+        contentType: match[1].toLowerCase(),
+        contentBase64: resumeBuffer.toString("base64"),
+        sizeKb: Math.max(1, Math.round(resumeBuffer.length / 1024)),
+      };
+    }
+
+    const summary = `${fullName} (${applicantEmail}, ${phone}) · Role: ${roleApplied} · Exp: ${experience}${workMode ? ` · ${workMode}` : ""}${location ? ` · ${location}` : ""}${resumeAttachment ? ` · Resume: ${resumeAttachment.filename}` : ""}`;
+    const leaders = db.prepare("SELECT id FROM users WHERE role IN ('ceo', 'hr') AND active = 1").all();
+    for (const leader of leaders) {
+      notifyUser(leader.id, "system", `Job application: ${roleApplied}`, summary, null, {
+        kind: "website_job_application",
+        applicantEmail,
+        phone,
+        roleApplied,
+        ...(resumeAttachment ? { resumeFileName: resumeAttachment.filename } : {}),
+      });
+    }
+    audit(null, "WEBSITE_JOB_APPLICATION", "career_application", `${applicantEmail} (${roleApplied})`);
+    const messageId = queueEmailMessage(
+      WEBSITE_SUPPORT_EMAIL,
+      `Job Application: ${roleApplied} — ${fullName}`,
+      `Candidate Name: ${fullName}\nEmail: ${applicantEmail}\nPhone: ${phone}\nRole / Area of Interest: ${roleApplied}\nExperience: ${experience}\nPreferred Work Mode: ${workMode || "Not specified"}\nAvailability / Notice: ${availability || "Not specified"}\nCurrent Location: ${location || "Not provided"}\nKey Skills: ${skills || "Not provided"}\nPortfolio / LinkedIn: ${portfolioUrl || "Not provided"}\nResume: ${resumeAttachment ? `${resumeAttachment.filename} (${resumeAttachment.sizeKb} KB)` : "Not attached"}\n\nCover Note:\n${coverLetter}`,
+      null,
+      {
+        kind: "website_job_application",
+        ...(resumeAttachment ? { resumeAttachment } : {}),
+      },
+    );
+    if (messageId && mailProviderConfiguration().configured) {
+      await deliverOutboxMessageDetailed(messageId).catch(() => {});
+    }
+    return { status: 200, body: { success: true, message: "Application received! Our hiring team will reach out shortly." } };
   }
   if (method === "POST" && path === "/api/application-invitations/validate") {
     rateLimit(req, "application-invitation-validation", 30, 15 * 60 * 1000);
@@ -3003,10 +3115,38 @@ async function route(req, res, context, body, url) {
     audit(user.user_id, "application.invitation_revoked", "application_invitation", invitationId);
     return { status: 200, body: { ok: true } };
   }
+  const invitationDeleteMatch = path.match(/^\/api\/application-invitations\/(\d+)$/);
+  if (method === "DELETE" && invitationDeleteMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const invitationId = requiredPositiveInteger(invitationDeleteMatch[1], "Invitation ID");
+    const now = timestamp();
+    const existing = db.prepare(`
+      SELECT id, email, used_at AS usedAt, revoked_at AS revokedAt, expires_at AS expiresAt
+      FROM application_invitations
+      WHERE id = ?
+    `).get(invitationId);
+    if (!existing) fail(404, "Invitation not found.");
+    if (!existing.revokedAt && !existing.usedAt && existing.expiresAt > now) {
+      fail(409, "Revoke an active invitation before deleting it.");
+    }
+    withTransaction(() => {
+      db.prepare("UPDATE employee_applications SET invitation_id = NULL WHERE invitation_id = ?").run(invitationId);
+      db.prepare("DELETE FROM application_verifications WHERE invitation_id = ?").run(invitationId);
+      db.prepare("DELETE FROM application_invitations WHERE id = ?").run(invitationId);
+      audit(user.user_id, "application.invitation_deleted", "application_invitation", invitationId);
+    });
+    return { status: 200, body: { ok: true, id: invitationId } };
+  }
   if (method === "POST" && path === "/api/auth/login") {
     const identifier = requiredString(body.identifier, "Email or employee ID", 254).toLowerCase();
     const password = requiredString(body.password, "Password", 256, 1);
-    rateLimit(req, `login:${hash(identifier)}`, 8, 15 * 60 * 1000);
+    rateLimit(req, "login-ip", 60, 15 * 60 * 1000);
+    const loginFailKey = `${clientAddress(req)}:login-fail:${hash(identifier)}`;
+    const priorFails = attempts.get(loginFailKey);
+    if (priorFails && priorFails.until > Date.now() && priorFails.count >= 8) {
+      fail(429, "Too many attempts. Please wait before trying again.");
+    }
     const user = db.prepare(`
       SELECT u.* FROM users u
       LEFT JOIN employees e ON e.user_id = u.id
@@ -3015,10 +3155,18 @@ async function route(req, res, context, body, url) {
         OR e.employee_id = ? COLLATE NOCASE
       ) LIMIT 1
     `).get(identifier, identifier);
-    if (!user) fail(401, "Email/employee ID or password is incorrect.");
-    if (!user.active || !user.password_hash || !verifyPassword(password, user.password_hash)) {
+    if (!user || !user.password_hash || !verifyPassword(password, user.password_hash)) {
+      rateLimit(req, `login-fail:${hash(identifier)}`, 8, 15 * 60 * 1000);
       fail(401, "Email/employee ID or password is incorrect.");
     }
+    if (!user.active) {
+      if (user.restricted_at) {
+        fail(403, "Your portal login access has been restricted by administration. Please contact HR or management.");
+      }
+      rateLimit(req, `login-fail:${hash(identifier)}`, 8, 15 * 60 * 1000);
+      fail(401, "Email/employee ID or password is incorrect.");
+    }
+    attempts.delete(loginFailKey);
 
     if (context.jar.mm_session) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(context.jar.mm_session));
     const session = makeSession(res, user.id);
@@ -3026,9 +3174,10 @@ async function route(req, res, context, body, url) {
     return { status: 200, body: { user: safeUser(sessions.get(hash(session.rawSession), timestamp())), csrfToken: session.csrf } };
   }
   if (method === "POST" && path === "/api/auth/logout") {
-    const user = requireUser(context);
-    db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(context.user.token_hash);
-    audit(user.user_id, "auth.logout", "user", user.user_id);
+    if (context.user) {
+      db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(context.user.token_hash);
+      audit(context.user.user_id, "auth.logout", "user", context.user.user_id);
+    }
     setCookies(res, [cookieHeader("mm_session", "", 0, true), cookieHeader("mm_csrf", "", 0, false)]);
     return { status: 200, body: { ok: true } };
   }
@@ -3041,8 +3190,9 @@ async function route(req, res, context, body, url) {
     const tokenRow = db.prepare("SELECT * FROM activation_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").get(hash(token), timestamp());
     if (!tokenRow) fail(400, "This activation link is invalid, expired, or already used.");
     withTransaction(() => {
-      db.prepare("UPDATE users SET password_hash = ?, active = 1 WHERE id = ? AND active = 0")
+      const activated = db.prepare("UPDATE users SET password_hash = ?, active = 1 WHERE id = ? AND active = 0 AND restricted_at IS NULL")
         .run(hashPassword(password), tokenRow.user_id);
+      if (activated.changes !== 1) fail(403, "This account cannot be activated. Contact HR or management.");
       db.prepare("UPDATE activation_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL").run(timestamp(), tokenRow.id);
       audit(tokenRow.user_id, "account.activated", "user", tokenRow.user_id);
     });
@@ -3145,64 +3295,56 @@ async function route(req, res, context, body, url) {
       },
     };
   }
-  if (path === "/api/me/profile") {
-    const user = requireUser(context);
-    const employee = getEmployeeForUser(user);
-    if (method === "GET") {
-      const profile = db.prepare(`
-        SELECT e.employee_id AS employeeId, e.full_name AS fullName,
-               COALESCE(e.first_name, '') AS firstName, COALESCE(e.last_name, '') AS lastName,
-               u.email AS email, e.position AS position, e.photo_url AS photoUrl,
-               COALESCE(NULLIF(p.phone, ''), e.phone, '') AS phone, COALESCE(e.discussed_salary, '') AS discussedSalary,
-               COALESCE(p.address, '') AS address, COALESCE(p.emergency_name, '') AS emergencyName,
-               COALESCE(p.emergency_relationship, '') AS emergencyRelationship,
-               COALESCE(p.emergency_phone, '') AS emergencyPhone,
-               e.employment_type AS employmentType, COALESCE(d.name, '') AS department,
-               e.proposed_joining_date AS proposedJoiningDate, COALESCE(e.work_mode, 'hybrid') AS workMode,
-               COALESCE(e.education, '') AS education, e.created_at AS createdAt,
-               p.updated_at AS updatedAt
-        FROM employees e JOIN users u ON u.id = e.user_id
-        LEFT JOIN departments d ON d.id = e.department_id
-        LEFT JOIN employee_self_profiles p ON p.employee_id = e.id
-        WHERE e.id = ?
-      `).get(employee.id);
-      return { status: 200, body: profile };
-    }
-    if (method === "POST") {
-      // Employee self-service is intentionally limited to mobile number and address.
-      // Reject attempts to submit other profile fields instead of silently accepting them.
-      const allowedProfileFields = new Set(["phone", "address"]);
-      const submittedFields = Object.keys(body ?? {});
-      const restrictedFields = submittedFields.filter((field) => !allowedProfileFields.has(field));
-      if (restrictedFields.length) fail(403, "Employees can update only their mobile number and address. Contact HR for other profile changes.");
-
-      const phone = typeof body.phone === "string" ? body.phone.trim().slice(0, 20) : "";
-      const address = typeof body.address === "string" ? body.address.trim().slice(0, 600) : "";
-      db.prepare(`INSERT INTO employee_self_profiles(employee_id, phone, address)
-        VALUES (?, ?, ?) ON CONFLICT(employee_id) DO UPDATE SET phone=excluded.phone, address=excluded.address,
-        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`)
-        .run(employee.id, phone, address);
-      audit(user.user_id, "employee.profile_updated", "employee", employee.id);
-      return { status: 200, body: { ok: true } };
-    }
-  }
-  if (method === "POST" && path === "/api/me/profile/photo") {
-    const user = requireUser(context);
-    const employee = getEmployeeForUser(user);
-    let photoUrl = null;
-    if (typeof body.photoUrl === "string" && body.photoUrl.trim()) {
-      try {
-        photoUrl = validateUploadedDataUrl(body.photoUrl, { allowPdf: false, maxBytes: 2 * 1024 * 1024, fieldLabel: "Profile photo" }).dataUrl;
-      } catch (error) { fail(400, error instanceof Error ? error.message : "Invalid profile photo."); }
-    }
-    db.prepare("UPDATE employees SET photo_url = ? WHERE id = ?").run(photoUrl, employee.id);
-    audit(user.user_id, "employee.profile_photo_updated", "employee", employee.id);
-    return { status: 200, body: { ok: true, photoUrl } };
-  }
   if (method === "GET" && path === "/api/dashboard") {
     const user = requireUser(context);
     return { status: 200, body: buildDashboard(user, context) };
   }
+  const listApplicationDocuments = (applicationId) => db.prepare(`
+    SELECT id, doc_type AS docType, original_name AS originalName, mime_type AS mimeType,
+           size_bytes AS sizeBytes, created_at AS createdAt
+    FROM application_documents
+    WHERE application_id = ? AND doc_type IS NOT NULL
+    ORDER BY id ASC
+  `).all(applicationId);
+
+  const decryptApplicationDocument = (applicationId, docType, viewerUserId, auditAction, auditEntityId) => {
+    if (!ALL_APPLICATION_DOCUMENTS.some((item) => item.key === docType)) {
+      fail(404, "Document type not found.");
+    }
+    const doc = db.prepare(`
+      SELECT id, doc_type AS docType, original_name AS originalName, mime_type AS mimeType,
+             size_bytes AS sizeBytes, encrypted_content AS encryptedContent
+      FROM application_documents
+      WHERE application_id = ? AND doc_type = ?
+    `).get(applicationId, docType);
+    if (!doc || !doc.encryptedContent) fail(404, "Encrypted document not found.");
+    const decrypted = decryptPayload(doc.encryptedContent);
+    audit(viewerUserId, auditAction, "application_document", auditEntityId ?? doc.id);
+    return {
+      id: doc.id,
+      applicationId,
+      docType: doc.docType,
+      originalName: doc.originalName,
+      mimeType: doc.mimeType,
+      sizeBytes: doc.sizeBytes,
+      dataUrl: decrypted.dataUrl,
+    };
+  };
+
+  const resolveEmployeeApplication = (employeeRowId) => {
+    const row = db.prepare(`
+      SELECT e.id AS employeeId, u.email, a.id AS applicationId, a.employment_type AS employmentType
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      LEFT JOIN employee_applications a ON a.email = u.email COLLATE NOCASE
+      WHERE e.id = ?
+      ORDER BY CASE WHEN LOWER(a.status) = 'approved' THEN 0 ELSE 1 END, a.id DESC
+      LIMIT 1
+    `).get(employeeRowId);
+    if (!row) fail(404, "Employee not found.");
+    return row;
+  };
+
   if (method === "GET" && path === "/api/applications") {
     const user = requireUser(context);
     requireRole(user, "ceo");
@@ -3224,13 +3366,6 @@ async function route(req, res, context, body, url) {
     const rows = validStatuses.includes(statusParam)
       ? db.prepare(`SELECT ${selectCols} FROM employee_applications a LEFT JOIN employees e ON e.user_id = (SELECT u.id FROM users u WHERE u.email = a.email COLLATE NOCASE) WHERE LOWER(a.status) = ? ORDER BY a.id DESC`).all(statusParam)
       : db.prepare(`SELECT ${selectCols} FROM employee_applications a LEFT JOIN employees e ON e.user_id = (SELECT u.id FROM users u WHERE u.email = a.email COLLATE NOCASE) WHERE LOWER(a.status) = 'pending' ORDER BY a.id DESC`).all();
-    const listDocs = db.prepare(`
-      SELECT id, doc_type AS docType, original_name AS originalName, mime_type AS mimeType,
-             size_bytes AS sizeBytes, created_at AS createdAt
-      FROM application_documents
-      WHERE application_id = ? AND doc_type IS NOT NULL
-      ORDER BY id ASC
-    `);
     return {
       status: 200,
       body: rows.map((row) => {
@@ -3253,7 +3388,7 @@ async function route(req, res, context, body, url) {
           ...application,
           internProfile,
           internSignatureDataUrl,
-          documents: listDocs.all(row.id),
+          documents: listApplicationDocuments(row.id),
         };
       }),
     };
@@ -3264,29 +3399,9 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo");
     const applicationId = requiredPositiveInteger(applicationDocumentMatch[1], "Application ID");
     const docType = applicationDocumentMatch[2];
-    if (!ALL_APPLICATION_DOCUMENTS.some((item) => item.key === docType)) {
-      fail(404, "Document type not found.");
-    }
-    const doc = db.prepare(`
-      SELECT id, doc_type AS docType, original_name AS originalName, mime_type AS mimeType,
-             size_bytes AS sizeBytes, encrypted_content AS encryptedContent
-      FROM application_documents
-      WHERE application_id = ? AND doc_type = ?
-    `).get(applicationId, docType);
-    if (!doc || !doc.encryptedContent) fail(404, "Encrypted document not found.");
-    const decrypted = decryptPayload(doc.encryptedContent);
-    audit(user.user_id, "application.document_viewed", "application_document", doc.id);
     return {
       status: 200,
-      body: {
-        id: doc.id,
-        applicationId,
-        docType: doc.docType,
-        originalName: doc.originalName,
-        mimeType: doc.mimeType,
-        sizeBytes: doc.sizeBytes,
-        dataUrl: decrypted.dataUrl,
-      },
+      body: decryptApplicationDocument(applicationId, docType, user.user_id, "application.document_viewed"),
     };
   }
   const applicationAction = path.match(/^\/api\/applications\/(\d+)\/(approve|reject)$/);
@@ -3326,6 +3441,90 @@ async function route(req, res, context, body, url) {
     audit(user.user_id, "employee.position_updated", "employee", employeeId);
     return { status: 200, body: { ok: true, employeeId, position } };
   }
+  const employeeRestrictMatch = path.match(/^\/api\/employees\/(\d+)\/restrict$/);
+  if (method === "POST" && employeeRestrictMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(employeeRestrictMatch[1], "Employee ID");
+    const employee = db.prepare(`
+      SELECT e.id, e.employee_id AS employeeCode, e.full_name AS fullName,
+             u.id AS userId, u.email, u.role, u.active, u.restricted_at AS restrictedAt
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE e.id = ?
+    `).get(employeeId);
+    if (!employee) fail(404, "Employee not found.");
+    if (employee.role === "ceo") fail(403, "The admin account cannot be restricted here.");
+    if (employee.restrictedAt && !employee.active) {
+      fail(409, "This employee's portal login access is already restricted.");
+    }
+    const restrictedAt = timestamp();
+    const emailContent = loginRestrictedEmail({
+      name: employee.fullName,
+      employeeId: employee.employeeCode,
+      appUrl: appUrl.origin,
+      logoUrl: resolvedCompanyLogoUrl(),
+    });
+    const emailMessageId = withTransaction(() => {
+      db.prepare("UPDATE users SET active = 0, restricted_at = ? WHERE id = ?").run(restrictedAt, employee.userId);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(employee.userId);
+      audit(user.user_id, "employee.login_restricted", "employee", employeeId, {
+        employeeCode: employee.employeeCode,
+      });
+      return queueEmailMessage(employee.email, emailContent.subject, emailContent.text, emailContent.html, {
+        fullName: employee.fullName,
+        kind: "restriction",
+      });
+    });
+    let emailQueued = false;
+    let emailError = "";
+    let browserRelay = null;
+    const activeMail = mailProviderConfiguration();
+    if (emailMessageId) {
+      const delivered = await deliverOutboxMessageDetailed(emailMessageId);
+      const message = db.prepare("SELECT status, last_error FROM email_outbox WHERE id = ?").get(emailMessageId);
+      emailQueued = delivered.sent || message?.status === "sent";
+      browserRelay = delivered.browserRelay;
+      if (!emailQueued && !browserRelay) {
+        emailError = message?.last_error || "Email delivery failed.";
+      }
+    } else {
+      emailError = activeMail.message;
+    }
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        id: employeeId,
+        employeeId: employee.employeeCode,
+        active: 0,
+        restrictedAt,
+        emailQueued,
+        emailError,
+        ...(browserRelay ? { browserRelay } : {}),
+      },
+    };
+  }
+  const employeeRestoreMatch = path.match(/^\/api\/employees\/(\d+)\/restore$/);
+  if (method === "POST" && employeeRestoreMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(employeeRestoreMatch[1], "Employee ID");
+    const employee = db.prepare(`
+      SELECT e.id, e.employee_id AS employeeCode, u.id AS userId, u.role, u.password_hash AS passwordHash,
+             u.restricted_at AS restrictedAt
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE e.id = ?
+    `).get(employeeId);
+    if (!employee) fail(404, "Employee not found.");
+    if (employee.role === "ceo") fail(403, "Admin access is managed separately.");
+    if (!employee.restrictedAt) fail(409, "This employee's portal login is not restricted.");
+    const nextActive = employee.passwordHash ? 1 : 0;
+    db.prepare("UPDATE users SET active = ?, restricted_at = NULL WHERE id = ?").run(nextActive, employee.userId);
+    audit(user.user_id, "employee.login_restored", "employee", employeeId, { employeeCode: employee.employeeCode });
+    return { status: 200, body: { ok: true, id: employeeId, active: nextActive, restrictedAt: null } };
+  }
   if (method === "GET" && path === "/api/attendance/analytics") {
     const user = requireUser(context);
     const selected = url.searchParams.get("employeeId");
@@ -3339,6 +3538,38 @@ async function route(req, res, context, body, url) {
         selectedTeam ? selectedTeam : null,
         context,
       ),
+    };
+  }
+  const employeeDocumentsMatch = path.match(/^\/api\/employees\/(\d+)\/documents$/);
+  if (method === "GET" && employeeDocumentsMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeRowId = requiredPositiveInteger(employeeDocumentsMatch[1], "Employee ID");
+    const record = resolveEmployeeApplication(employeeRowId);
+    return {
+      status: 200,
+      body: {
+        employeeId: record.employeeId,
+        applicationId: record.applicationId ?? null,
+        employmentType: record.employmentType ?? null,
+        documents: record.applicationId ? listApplicationDocuments(record.applicationId) : [],
+      },
+    };
+  }
+  const employeeDocumentFileMatch = path.match(/^\/api\/employees\/(\d+)\/documents\/([A-Za-z0-9_]+)$/);
+  if (method === "GET" && employeeDocumentFileMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeRowId = requiredPositiveInteger(employeeDocumentFileMatch[1], "Employee ID");
+    const docType = employeeDocumentFileMatch[2];
+    const record = resolveEmployeeApplication(employeeRowId);
+    if (!record.applicationId) fail(404, "No application documents are linked to this employee.");
+    return {
+      status: 200,
+      body: {
+        employeeId: record.employeeId,
+        ...decryptApplicationDocument(record.applicationId, docType, user.user_id, "employee.document_viewed"),
+      },
     };
   }
   const employeeAttendanceMatch = path.match(/^\/api\/employees\/(\d+)\/attendance$/);
@@ -4613,18 +4844,112 @@ async function route(req, res, context, body, url) {
   }
   if (method === "POST" && path === "/api/auth/change-password") {
     const user = requireUser(context);
+    rateLimit(req, `change-password:${user.user_id}`, 10, 15 * 60 * 1000);
     const currentPassword = requiredString(body.currentPassword, "Current password", 256, 1);
     const newPassword = requiredString(body.newPassword, "New password", 256, 12);
     if (!/[A-Z]/.test(newPassword)) fail(400, "New password must include at least one capital letter (A-Z).");
     if (!/[0-9]/.test(newPassword)) fail(400, "New password must include at least one number (0-9).");
     if (!/[^A-Za-z0-9]/.test(newPassword)) fail(400, "New password must include at least one special character (!@#$%^&*...).");
-    const row = db.prepare("SELECT id, password_hash FROM users WHERE id = ? AND active = 1").get(user.user_id);
+    const row = db.prepare(`
+      SELECT u.id, u.email, u.password_hash, e.full_name AS fullName
+      FROM users u
+      LEFT JOIN employees e ON e.user_id = u.id
+      WHERE u.id = ? AND u.active = 1
+    `).get(user.user_id);
     if (!row || !row.password_hash || !verifyPassword(currentPassword, row.password_hash)) {
       fail(401, "Current password is incorrect.");
     }
     if (currentPassword === newPassword) fail(400, "Choose a new password that differs from your current password.");
+
+    const rawCode = typeof body.verificationCode === "string" ? body.verificationCode.trim() : "";
+    if (!rawCode) {
+      const mailConfig = mailProviderConfiguration();
+      if (!mailConfig.configured) {
+        fail(400, "Email delivery is not configured on the server yet, so the 4-digit verification code cannot be sent.");
+      }
+      const code = String(randomInt(0, 10000)).padStart(4, "0");
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      const newPasswordHash = hashPassword(newPassword);
+      withTransaction(() => {
+        db.prepare(`
+          INSERT INTO password_change_challenges(user_id, code_hash, new_password_hash, attempts, expires_at)
+          VALUES (?, ?, ?, 0, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            code_hash = excluded.code_hash,
+            new_password_hash = excluded.new_password_hash,
+            attempts = 0,
+            expires_at = excluded.expires_at,
+            created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        `).run(user.user_id, hash(code), newPasswordHash, expiresAt);
+      });
+      const mail = passwordChangeCodeEmail({
+        name: row.fullName || row.email.split("@")[0],
+        code,
+        expiryMinutes: 10,
+        appUrl: appUrl.origin,
+        logoUrl: resolvedCompanyLogoUrl(),
+      });
+      const outboxId = queueEmailMessage(row.email, mail.subject, mail.text, mail.html, {
+        kind: "password_change_code",
+        fullName: row.fullName || user.role.toUpperCase(),
+      });
+      let sent = false;
+      let browserRelay = null;
+      if (outboxId) {
+        const delivered = await deliverOutboxMessageDetailed(outboxId);
+        const outboxRow = db.prepare("SELECT status, last_error FROM email_outbox WHERE id = ?").get(outboxId);
+        sent = delivered.sent || outboxRow?.status === "sent";
+        browserRelay = delivered.browserRelay;
+        if (!sent && !browserRelay) {
+          fail(502, outboxRow?.last_error || "Could not send the 4-digit verification email.");
+        }
+      }
+      const [localPart = "", domainPart = ""] = row.email.split("@");
+      const maskedLocal = localPart.length <= 2 ? `${localPart[0] || "*"}*` : `${localPart.slice(0, 2)}***${localPart.slice(-1)}`;
+      const maskedEmail = domainPart ? `${maskedLocal}@${domainPart}` : row.email;
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          verificationRequired: true,
+          maskedEmail,
+          expiresInMinutes: 10,
+          emailSent: sent,
+          browserRelay,
+          message: sent
+            ? `A 4-digit verification code was sent to ${maskedEmail}. Enter it below to finish updating your password.`
+            : `Complete sending the 4-digit verification code to ${maskedEmail}, then enter it below.`,
+        },
+      };
+    }
+
+    if (!/^\d{4}$/.test(rawCode)) {
+      fail(400, "Enter the 4-digit verification code from your email.");
+    }
+    const challenge = db.prepare(`
+      SELECT user_id, code_hash, new_password_hash, attempts, expires_at
+      FROM password_change_challenges
+      WHERE user_id = ?
+    `).get(user.user_id);
+    if (!challenge || challenge.expires_at <= timestamp()) {
+      db.prepare("DELETE FROM password_change_challenges WHERE user_id = ?").run(user.user_id);
+      fail(400, "Verification code expired or was not requested. Submit your password again to get a new 4-digit code.");
+    }
+    if (challenge.attempts >= 5) {
+      db.prepare("DELETE FROM password_change_challenges WHERE user_id = ?").run(user.user_id);
+      fail(429, "Too many incorrect codes. Request a new 4-digit verification code.");
+    }
+    if (!timingSafeHashEqual(challenge.code_hash, hash(rawCode))) {
+      db.prepare("UPDATE password_change_challenges SET attempts = attempts + 1 WHERE user_id = ?").run(user.user_id);
+      fail(401, "Incorrect 4-digit verification code.");
+    }
+    if (!verifyPassword(newPassword, challenge.new_password_hash)) {
+      fail(400, "New password changed after requesting the code. Request a new 4-digit verification code.");
+    }
+
     withTransaction(() => {
-      db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(newPassword), user.user_id);
+      db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(challenge.new_password_hash, user.user_id);
+      db.prepare("DELETE FROM password_change_challenges WHERE user_id = ?").run(user.user_id);
       if (user.role === "ceo") {
         clearBootstrapPasswordPending(db);
       }
@@ -5279,11 +5604,13 @@ function serveStatic(req, res, url) {
     ["invite", "activate", "reset"].some((key) => url.searchParams.has(key));
   const employeePortalPath = decodedPathname === "/employee" || decodedPathname.startsWith("/employee/");
   const adminPortalPath = decodedPathname === "/admin" || decodedPathname.startsWith("/admin/");
-  let target = decodedPathname === "/" && !portalActionAtRoot
-    ? marketingEntry
-    : employeePortalPath || adminPortalPath || portalActionAtRoot
-      ? portalEntry
-      : resolve(dist, `.${decodedPathname}`);
+  let target = decodedPathname === "/favicon.ico" || decodedPathname === "/MetaMinds/favicon.ico"
+    ? resolve(dist, "MetaMinds", "METAMINDS.png")
+    : decodedPathname === "/" && !portalActionAtRoot
+      ? marketingEntry
+      : employeePortalPath || adminPortalPath || portalActionAtRoot
+        ? portalEntry
+        : resolve(dist, `.${decodedPathname}`);
   if (!target.startsWith(`${dist}${sep}`) && target !== portalEntry && target !== marketingEntry) {
     res.writeHead(403).end("Forbidden");
     return;
@@ -5302,7 +5629,7 @@ function serveStatic(req, res, url) {
   const contentType = mimeType(target);
   res.writeHead(200, {
     "Content-Type": contentType,
-    "Cache-Control": target.endsWith(".html") ? "no-cache" : "public, max-age=31536000, immutable",
+    "Cache-Control": target.endsWith(".html") ? "no-store" : "public, max-age=31536000, immutable",
   });
   if (req.method === "HEAD") return res.end();
   const stream = createReadStream(target);
@@ -5326,8 +5653,8 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", appUrl);
     if (url.pathname.startsWith("/api/")) {
-      if (!["GET", "POST", "HEAD"].includes(req.method ?? "")) fail(405, "Method not allowed.");
-      if (req.method !== "GET" && req.method !== "HEAD" && req.headers["content-type"]?.split(";")[0] !== "application/json") {
+      if (!["GET", "POST", "DELETE", "HEAD"].includes(req.method ?? "")) fail(405, "Method not allowed.");
+      if (req.method === "POST" && req.headers["content-type"]?.split(";")[0] !== "application/json") {
         fail(415, "Requests must use application/json.");
       }
       const context = { ...getSession(req, res), req };

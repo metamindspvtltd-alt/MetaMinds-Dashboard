@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from "react";
-import { Check, Pencil, Search, ShieldCheck, UserPlus, Users, X } from "lucide-react";
+import { Check, Pencil, RotateCcw, Search, ShieldAlert, ShieldCheck, UserPlus, Users, X } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
 import { api, shortEmployeeId } from "../../services/api";
+import { sendEmailJsFromBrowser, type EmailJsBrowserRelay } from "../../services/emailjsRelay";
 import { Button } from "../../components/ui/Button";
 import { CustomSelect } from "../../components/ui/CustomSelect";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -28,6 +29,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       department: string | null;
       team: string | null;
       active: number;
+      restrictedAt?: string | null;
       photoUrl?: string | null;
     }>
   >([]);
@@ -44,6 +46,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const [editingPositionEmployeeId, setEditingPositionEmployeeId] = useState<number | null>(null);
   const [positionDraft, setPositionDraft] = useState("");
   const [savingPositionEmployeeId, setSavingPositionEmployeeId] = useState<number | null>(null);
+  const [confirmRestrictEmployeeId, setConfirmRestrictEmployeeId] = useState<number | null>(null);
+  const [restrictBusyEmployeeId, setRestrictBusyEmployeeId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -168,6 +172,75 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       notify(error instanceof Error ? error.message : "Unable to update position.", "error");
     } finally {
       setSavingPositionEmployeeId(null);
+    }
+  }
+
+  async function restrictEmployee(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
+    event.stopPropagation();
+    setRestrictBusyEmployeeId(person.id);
+    try {
+      const result = await api<{
+        ok: boolean;
+        active: number;
+        restrictedAt: string;
+        emailQueued: boolean;
+        emailError?: string;
+        browserRelay?: EmailJsBrowserRelay | null;
+      }>(`/api/employees/${person.id}/restrict`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      let sent = result.emailQueued;
+      if (!sent && result.browserRelay) {
+        try {
+          await sendEmailJsFromBrowser(result.browserRelay);
+          sent = true;
+        } catch {
+          // Restriction succeeded even if client email relay failed.
+        }
+      }
+      setRows((current) =>
+        current.map((row) =>
+          row.id === person.id
+            ? { ...row, active: result.active, restrictedAt: result.restrictedAt }
+            : row,
+        ),
+      );
+      setConfirmRestrictEmployeeId(null);
+      window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
+      notify(
+        sent
+          ? `${person.name}'s login access was restricted and a polite email notification was sent.`
+          : `${person.name}'s login access was restricted (email delivery unavailable).`,
+      );
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to restrict this employee's access.", "error");
+    } finally {
+      setRestrictBusyEmployeeId(null);
+    }
+  }
+
+  async function restoreEmployee(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
+    event.stopPropagation();
+    setRestrictBusyEmployeeId(person.id);
+    try {
+      const result = await api<{ ok: boolean; active: number; restrictedAt: null }>(
+        `/api/employees/${person.id}/restore`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setRows((current) =>
+        current.map((row) =>
+          row.id === person.id
+            ? { ...row, active: result.active, restrictedAt: null }
+            : row,
+        ),
+      );
+      window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
+      notify(`${person.name}'s portal login access has been restored.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to restore portal access.", "error");
+    } finally {
+      setRestrictBusyEmployeeId(null);
     }
   }
 
@@ -467,7 +540,68 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                     <td>{person.team || "—"}</td>
                     <td>{person.role === "team_lead" ? "Team Lead" : person.role === "ceo" ? "CEO" : person.role === "hr" ? "HR" : "Employee"}</td>
                     <td>
-                      <StatusPill status={person.active ? "active" : "activation pending"} />
+                      <div className="directory-account-cell">
+                        <StatusPill
+                          status={
+                            person.restrictedAt
+                              ? "restricted"
+                              : person.active
+                              ? "active"
+                              : "activation pending"
+                          }
+                        />
+                        {user.role === "ceo" && person.role !== "ceo" && (
+                          person.restrictedAt ? (
+                            <button
+                              type="button"
+                              className="inline-link"
+                              disabled={restrictBusyEmployeeId === person.id}
+                              aria-label={`Restore login access for ${person.name}`}
+                              onClick={(event) => { void restoreEmployee(event, person); }}
+                            >
+                              <RotateCcw size={13} />
+                              {restrictBusyEmployeeId === person.id ? "Restoring…" : "Restore"}
+                            </button>
+                          ) : confirmRestrictEmployeeId === person.id ? (
+                            <span className="directory-restrict-confirm">
+                              <button
+                                type="button"
+                                className="inline-link is-danger-link directory-restrict-confirm-btn"
+                                disabled={restrictBusyEmployeeId === person.id}
+                                aria-label={`Confirm restrict login for ${person.name}`}
+                                onClick={(event) => { void restrictEmployee(event, person); }}
+                              >
+                                {restrictBusyEmployeeId === person.id ? "Restricting…" : "Confirm"}
+                              </button>
+                              <button
+                                type="button"
+                                className="inline-link"
+                                disabled={restrictBusyEmployeeId === person.id}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setConfirmRestrictEmployeeId(null);
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="inline-link is-danger-link"
+                              disabled={restrictBusyEmployeeId !== null}
+                              aria-label={`Restrict login for ${person.name}`}
+                              title="Restrict employee portal login"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setConfirmRestrictEmployeeId(person.id);
+                              }}
+                            >
+                              <ShieldAlert size={13} /> Restrict
+                            </button>
+                          )
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

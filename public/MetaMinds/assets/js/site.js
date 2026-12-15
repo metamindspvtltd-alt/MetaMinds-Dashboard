@@ -1,5 +1,4 @@
 import { stats } from "./site-data/content.js";
-import { jobs } from "./site-data/jobs.js";
 import { services } from "./site-data/services.js";
 import { testimonials } from "./site-data/testimonials.js";
 
@@ -24,7 +23,6 @@ const routeLabels = [
   ["about", "About"],
   ["services", "Services"],
   ["careers", "Careers"],
-  ["contact", "Contact"],
 ];
 let revealObserver;
 let counterObserver;
@@ -34,14 +32,6 @@ let testimonialTimer;
 let toastTimeout;
 let renderNumber = 0;
 let aboutScrollCleanup;
-
-const themeIcon = `
-  <svg class="site-theme-icon site-theme-icon-sun" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-    <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1.5m0 15V21m9-9h-1.5M4.5 12H3m15.364-6.364-1.06 1.06M6.696 17.304l-1.06 1.06m12.728 0-1.06-1.06M6.696 6.696l-1.06-1.06M16.5 12a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0z" />
-  </svg>
-  <svg class="site-theme-icon site-theme-icon-moon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-    <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75a9.75 9.75 0 01-9.75-9.75c0-1.33.266-2.598.748-3.752A9.753 9.753 0 002.25 11.25 9.75 9.75 0 0012 21a9.753 9.753 0 009.752-5.998z" />
-  </svg>`;
 
 function routeUrl(route) {
   const url = new URL("index.html", siteRoot);
@@ -72,19 +62,17 @@ function headerMarkup() {
     <header id="site-header-inner" class="site-header-enter fixed left-0 right-0 top-0 z-50 px-4 py-5 transition-all duration-300 sm:px-6 lg:px-8">
       <div class="mx-auto flex max-w-7xl items-center justify-between">
         <a class="flex items-center gap-3" href="${routeUrl("home")}" data-site-route="home" data-logo-link title="Meta Minds home. Double-click for admin.">
-          <span class="grid h-10 w-10 place-items-center overflow-hidden rounded-lg bg-white">
+          <span class="flex h-11 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-gray-200/80 bg-white px-1.5 py-1 shadow-sm dark:border-white/15">
             <img class="h-full w-full object-contain" src="METAMINDS.png" alt="Meta Minds Pvt Ltd" />
           </span>
           <span class="font-display text-lg font-bold tracking-tight text-gray-900 dark:text-white sm:text-xl">META MINDS</span>
         </a>
         <nav class="site-primary-nav hidden items-center lg:flex" aria-label="Primary navigation">${links}</nav>
         <div class="site-header-actions hidden items-center lg:flex">
-          <button class="site-theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme">${themeIcon}</button>
           <a class="site-portal-login" href="${escapeAttribute(employeePortalUrl())}" data-portal-link>Employee Login</a>
           <a class="site-contact-link" href="${routeUrl("contact")}" data-site-route="contact">Let&apos;s Talk</a>
         </div>
         <div class="site-header-mobile-actions flex items-center lg:hidden">
-          <button class="site-theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme">${themeIcon}</button>
           <button class="site-menu-toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="site-mobile-menu" aria-label="Open navigation menu">
             <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -194,26 +182,6 @@ function setActiveNavigation(route) {
   });
 }
 
-function setTheme(theme) {
-  const isLight = theme === "light";
-  document.documentElement.classList.toggle("dark", !isLight);
-  updateThemeToggleLabels();
-  try {
-    localStorage.setItem("meta-minds-theme", isLight ? "light" : "dark");
-  } catch (error) {
-    console.error("Unable to save the selected color theme:", error);
-  }
-}
-
-function updateThemeToggleLabels() {
-  const nextTheme = document.documentElement.classList.contains("dark") ? "light" : "dark";
-  const label = `Switch to ${nextTheme} mode`;
-  document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
-    button.setAttribute("aria-label", label);
-    button.setAttribute("title", label);
-  });
-}
-
 function toggleMenu(open) {
   const menu = document.querySelector("#site-mobile-menu");
   const toggle = document.querySelector("[data-menu-toggle]");
@@ -227,13 +195,9 @@ function toggleMenu(open) {
 
 function initializeHeader() {
   headerRoot.innerHTML = headerMarkup();
-  updateThemeToggleLabels();
   headerRoot.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
-    if (target.closest("[data-theme-toggle]")) {
-      setTheme(document.documentElement.classList.contains("dark") ? "light" : "dark");
-    }
     if (target.closest("[data-menu-toggle]")) toggleMenu(true);
     if (target.closest("[data-menu-close]")) toggleMenu(false);
   });
@@ -355,6 +319,8 @@ function initializePage(page) {
   if (page === "home") {
     initializeHomeEnhancements();
     initializeHeroMotion();
+  } else {
+    initializePageHeroMotion();
   }
   initializeTiltCards();
   initializeMagneticLinks();
@@ -370,6 +336,20 @@ function initializePage(page) {
   if (page === "contact") initializeContactForm();
   if (page === "employees") initializeEmployeesPage();
   updateScrollControls();
+}
+
+function initializePageHeroMotion() {
+  const hero = main.querySelector("section");
+  if (!hero) return;
+  const heroGlow = [...hero.querySelectorAll("div")].find((el) => el.className.includes("blur-"));
+  heroGlow?.classList.add("site-about-glow");
+  const heroInner = hero.querySelector(".relative.max-w-7xl, .relative.text-center");
+  if (heroInner) {
+    [...heroInner.children].forEach((child, index) => {
+      child.classList.add("site-reveal");
+      child.style.setProperty("--site-reveal-delay", `${index * 95}ms`);
+    });
+  }
 }
 
 function initializeAboutMotion() {
@@ -520,12 +500,18 @@ function initializeReveals() {
     revealTargets.delete(aboutStoryWrapper);
   }
   revealTargets.forEach((element, index) => {
-    if (element.classList.contains("site-timeline-row")) return;
+    if (
+      element.classList.contains("site-timeline-row") ||
+      element.classList.contains("site-purpose-left") ||
+      element.classList.contains("site-purpose-right")
+    ) {
+      return;
+    }
     if (element.classList.contains("absolute") && !element.classList.contains("site-about-line")) return;
     if (!element.classList.contains("site-about-line")) {
       element.classList.add("site-reveal");
       if (!element.style.getPropertyValue("--site-reveal-delay")) {
-        element.style.setProperty("--site-reveal-delay", `${Math.min(index % 5, 3) * 90}ms`);
+        element.style.setProperty("--site-reveal-delay", `${Math.min(index % 5, 3) * 85}ms`);
       }
       element.dataset.delay = "";
     }
@@ -557,7 +543,44 @@ function initializeReveals() {
 
 function initializeHeroMotion() {
   const hero = main.querySelector("section");
-  if (!hero || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!hero) return;
+
+  const heroVideo = hero.querySelector("video");
+  if (heroVideo instanceof HTMLVideoElement) {
+    heroVideo.muted = true;
+    heroVideo.defaultMuted = true;
+    heroVideo.loop = true;
+    heroVideo.playsInline = true;
+    heroVideo.setAttribute("muted", "");
+    heroVideo.setAttribute("playsinline", "");
+    const startVideo = () => {
+      if (!heroVideo.isConnected) return;
+      heroVideo.muted = true;
+      const playPromise = heroVideo.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {});
+      }
+    };
+    if (heroVideo.readyState === 0) {
+      heroVideo.load();
+    }
+    startVideo();
+    heroVideo.addEventListener("loadeddata", startVideo, { once: true });
+    heroVideo.addEventListener("canplay", startVideo, { once: true });
+    window.requestAnimationFrame(startVideo);
+  }
+
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  hero.classList.add("site-hero-animate");
+  const heroContent = hero.querySelector(".relative.z-10");
+  if (heroContent) {
+    [...heroContent.children].forEach((child, index) => {
+      if (child.className.includes("bottom-10")) return;
+      child.classList.add("site-hero-stagger");
+      child.style.setProperty("--hero-delay", `${index * 95}ms`);
+    });
+  }
 
   hero.querySelectorAll(".absolute.w-1.h-1").forEach((particle, index) => {
     particle.classList.add("site-particle");
@@ -651,7 +674,7 @@ function initializeHomeEnhancements() {
     gridCols[0]?.classList.add("site-purpose-left");
     gridCols[1]?.classList.add("site-purpose-right");
     purposeSection.querySelectorAll(".site-purpose-item").forEach((item, index) => {
-      item.style.setProperty("--purpose-delay", `${index * 110}ms`);
+      item.style.setProperty("--purpose-delay", `${index * 130}ms`);
     });
   }
 
@@ -676,7 +699,7 @@ function initializeHomeEnhancements() {
       const openArticle = () =>
         openDialog(
           title,
-          `<div class="mb-4 flex items-center gap-3 text-xs font-semibold uppercase text-brand-500"><span>${escapeHTML(category)}</span><span class="text-gray-400">· ${escapeHTML(dateText)}</span></div><p class="leading-relaxed text-gray-600 dark:text-gray-300">${escapeHTML(summary)}</p><div class="mt-8"><a class="site-cta-btn site-cta-primary inline-flex rounded-lg bg-brand-600 px-5 py-3 font-semibold text-white transition-all hover:bg-brand-500" href="${routeUrl("contact")}" data-site-route="contact">Discuss This Topic With Our Team <span>→</span></a></div>`,
+          `<div class="mb-4 flex items-center gap-3 text-xs font-semibold uppercase text-brand-500"><span>${escapeHTML(category)}</span><span class="text-gray-400">· ${escapeHTML(dateText)}</span></div><p class="leading-relaxed text-gray-600 dark:text-gray-300">${escapeHTML(summary)}</p><div class="mt-8"><a class="site-cta-btn site-cta-primary inline-flex items-center gap-2 rounded-lg bg-brand-600 px-5 py-3 font-semibold text-white" href="${routeUrl("contact")}" data-site-route="contact">Discuss This Topic With Our Team <svg class="site-btn-arrow w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8-8-8z"></path></svg></a></div>`,
         );
       card.addEventListener("click", openArticle);
       card.addEventListener("keydown", (event) => {
@@ -691,8 +714,6 @@ function initializeHomeEnhancements() {
 
 function initializeMagneticLinks() {
   main.querySelectorAll('[data-magnetic="true"]').forEach((element) => {
-    let bounds;
-    element.classList.add("site-magnetic");
     const ctaLink = element.querySelector("a, button");
     if (ctaLink) {
       ctaLink.classList.add(
@@ -700,23 +721,6 @@ function initializeMagneticLinks() {
         ctaLink.className.includes("bg-brand-600") ? "site-cta-primary" : "site-cta-secondary",
       );
     }
-    element.addEventListener("pointerenter", (event) => {
-      if (event.pointerType === "touch" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      bounds = element.getBoundingClientRect();
-      element.classList.add("is-magnetic-active");
-    });
-    element.addEventListener("pointermove", (event) => {
-      if (event.pointerType === "touch" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      bounds ||= element.getBoundingClientRect();
-      const x = Math.max(-7, Math.min(7, (event.clientX - bounds.left - bounds.width / 2) * 0.06));
-      const y = Math.max(-5, Math.min(5, (event.clientY - bounds.top - bounds.height / 2) * 0.06));
-      element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-    });
-    element.addEventListener("pointerleave", () => {
-      bounds = undefined;
-      element.classList.remove("is-magnetic-active");
-      element.style.transform = "";
-    });
   });
 }
 
@@ -779,15 +783,15 @@ function initializeCounters(page) {
     return;
   }
   counterObserver = new IntersectionObserver(
-    (entries, counterObserver) => {
+    (entries, observer) => {
       entries.forEach((entry) => {
         if (entry.isIntersecting) {
           animateCounter(entry.target);
-          counterObserver.unobserve(entry.target);
+          observer.unobserve(entry.target);
         }
       });
     },
-    { threshold: 0.5 },
+    { threshold: 0.1 },
   );
   counters.forEach((counter) => counterObserver.observe(counter));
 }
@@ -935,46 +939,234 @@ function closeDialog() {
   if (!document.querySelector("#site-mobile-menu.is-open")) document.body.classList.remove("overflow-hidden");
 }
 
+function openSuccessPopup({ dialogTitle, badgeText, headline, messageHTML }) {
+  openDialog(
+    dialogTitle,
+    `<div class="site-success-modal">
+      <div class="site-success-icon" aria-hidden="true">
+        <svg class="w-9 h-9" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"></path>
+        </svg>
+      </div>
+      <span class="site-career-pill mb-3">${escapeHTML(badgeText)}</span>
+      <h3 class="text-2xl font-bold text-white mb-3">${escapeHTML(headline)}</h3>
+      <p class="text-sm sm:text-base text-gray-300 leading-relaxed mb-7">${messageHTML}</p>
+      <button type="button" class="site-cta-btn site-cta-primary inline-flex items-center justify-center gap-2 rounded-xl px-7 py-3 text-sm font-semibold text-white" data-dialog-close>Done</button>
+    </div>`,
+  );
+}
+
+function validateCareers(values) {
+  const errors = {};
+  if (!values.name.trim()) errors.name = "Full name is required";
+  else if (values.name.trim().length < 2) errors.name = "Please enter at least 2 characters";
+  if (!values.email.trim()) errors.email = "Email is required";
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())) errors.email = "Please enter a valid email";
+  if (!values.phone.trim()) errors.phone = "Phone number is required";
+  else if (!/^[+\d\s()-]{7,25}$/.test(values.phone.trim())) errors.phone = "Please enter a valid phone number";
+  if (!values.role.trim()) errors.role = "Please select a role or area of interest";
+  if (!values.experience.trim()) errors.experience = "Please select your experience level";
+  if (!values.workMode.trim()) errors.workMode = "Please select preferred work mode";
+  if (!values.availability.trim()) errors.availability = "Please select availability or notice period";
+  if (!values.location.trim()) errors.location = "Current city or location is required";
+  if (values.portfolioUrl.trim() && !/^https?:\/\/\S+$/i.test(values.portfolioUrl.trim())) {
+    errors.portfolioUrl = "URL must start with https:// or http://";
+  }
+  if (!values.message.trim()) errors.message = "Please share a short introduction";
+  else if (values.message.trim().length < 10) errors.message = "Please enter at least 10 characters";
+  return errors;
+}
+
+const MAX_RESUME_BYTES = 3 * 1024 * 1024;
+const ALLOWED_RESUME_EXTENSIONS = /\.(pdf|doc|docx)$/i;
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+    reader.onerror = () => reject(new Error("Could not read selected resume file."));
+    reader.readAsDataURL(file);
+  });
+}
+
 function initializeCareers() {
   main.querySelectorAll(".lg\\:grid-cols-5 > div").forEach((perkCard) => {
     perkCard.classList.add("site-perk-card");
   });
-  main.querySelectorAll(".group.p-6.cursor-pointer").forEach((card) => {
-    card.classList.add("site-job-card");
-    card.style.transition = "";
-    const title = card.querySelector("h3")?.textContent?.trim();
-    const job = jobs.find((item) => item.title === title);
-    if (!job) return;
-    card.setAttribute("role", "button");
-    card.setAttribute("tabindex", "0");
-    card.setAttribute("aria-label", `View ${job.title} position`);
-    const show = () => showJob(job);
-    card.addEventListener("click", show);
-    card.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        show();
-      }
-    });
-  });
-}
 
-function showJob(job) {
-  const list = (items) =>
-    `<ul class="mt-3 list-disc space-y-2 pl-5 text-sm text-gray-600 dark:text-gray-300">${items.map((item) => `<li>${escapeHTML(item)}</li>`).join("")}</ul>`;
-  const body = `
-    <div class="mb-6 flex flex-wrap gap-2">
-      <span class="rounded-full bg-brand-500/10 px-3 py-1 text-sm font-semibold text-brand-500">${escapeHTML(job.department)}</span>
-      <span class="rounded-full bg-brand-500/10 px-3 py-1 text-sm font-semibold text-brand-500">${escapeHTML(job.type)}</span>
-      <span class="rounded-full bg-gray-100 px-3 py-1 text-sm text-gray-700 dark:bg-white/10 dark:text-gray-200">${escapeHTML(job.location)} · ${escapeHTML(job.experience)}</span>
-    </div>
-    <p class="mb-6 leading-relaxed text-gray-600 dark:text-gray-300">${escapeHTML(job.description)}</p>
-    ${job.responsibilities.length ? `<h3 class="font-bold">Responsibilities</h3>${list(job.responsibilities)}` : ""}
-    ${job.requirements.length ? `<h3 class="mt-6 font-bold">Requirements</h3>${list(job.requirements)}` : ""}
-    <div class="mt-8">
-      <a class="inline-flex rounded-lg bg-brand-600 px-5 py-3 font-semibold text-white transition-colors hover:bg-brand-500" href="${routeUrl("contact")}" data-site-route="contact">Apply for this role</a>
-    </div>`;
-  openDialog(job.title, body);
+  const form = main.querySelector("#careers-application-form");
+  if (!(form instanceof HTMLFormElement)) return;
+
+  const resumeInput = form.querySelector("#career-resume");
+  const resumeLabel = form.querySelector("[data-resume-label]");
+  const resumeClearBtn = form.querySelector("[data-clear-resume]");
+  const resumeDropzone = form.querySelector(".site-resume-dropzone");
+  let selectedResume = null;
+
+  const validatedFields = ["name", "email", "phone", "role", "experience", "workMode", "availability", "location", "portfolioUrl", "resume", "message"];
+  validatedFields.forEach((name) => {
+    const input = form.elements.namedItem(name);
+    if (!(input instanceof HTMLElement)) return;
+    if (name !== "portfolioUrl" && name !== "resume") input.setAttribute("aria-required", "true");
+    const error = document.createElement("p");
+    error.className = "site-field-error";
+    error.id = `career-error-${name}`;
+    error.setAttribute("aria-live", "polite");
+    input.setAttribute("aria-describedby", error.id);
+    if (name === "resume") {
+      resumeDropzone?.parentElement?.append(error);
+    } else {
+      input.parentElement?.append(error);
+    }
+  });
+
+  const resetResumeSelection = () => {
+    selectedResume = null;
+    if (resumeInput instanceof HTMLInputElement) resumeInput.value = "";
+    if (resumeLabel) resumeLabel.textContent = "Choose Resume file or drag & drop here";
+    resumeDropzone?.classList.remove("has-file");
+    resumeClearBtn?.classList.add("hidden");
+  };
+
+  if (resumeClearBtn) {
+    resumeClearBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      resetResumeSelection();
+      const err = form.querySelector("#career-error-resume");
+      if (err) err.textContent = "";
+    });
+  }
+
+  if (resumeInput instanceof HTMLInputElement) {
+    resumeInput.addEventListener("change", () => {
+      const file = resumeInput.files?.[0];
+      const err = form.querySelector("#career-error-resume");
+      if (err) err.textContent = "";
+      if (!file) {
+        resetResumeSelection();
+        return;
+      }
+      if (!ALLOWED_RESUME_EXTENSIONS.test(file.name)) {
+        resetResumeSelection();
+        if (err) err.textContent = "Please upload a PDF, DOC, or DOCX resume file";
+        return;
+      }
+      if (file.size > MAX_RESUME_BYTES) {
+        resetResumeSelection();
+        if (err) err.textContent = "Resume size must be 3 MB or smaller";
+        return;
+      }
+      selectedResume = file;
+      const sizeKb = Math.max(1, Math.round(file.size / 1024));
+      if (resumeLabel) resumeLabel.textContent = `${file.name} (${sizeKb} KB)`;
+      resumeDropzone?.classList.add("has-file");
+      resumeClearBtn?.classList.remove("hidden");
+    });
+  }
+
+  const clearFieldError = (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement)) return;
+    if (input.name === "resume") return;
+    const error = input.parentElement?.querySelector(".site-field-error");
+    if (error) error.textContent = "";
+    input.removeAttribute("aria-invalid");
+  };
+  form.addEventListener("input", clearFieldError);
+  form.addEventListener("change", clearFieldError);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form).entries());
+    const payload = {
+      name: String(values.name || ""),
+      email: String(values.email || ""),
+      phone: String(values.phone || ""),
+      role: String(values.role || ""),
+      experience: String(values.experience || ""),
+      workMode: String(values.workMode || ""),
+      availability: String(values.availability || ""),
+      location: String(values.location || ""),
+      skills: String(values.skills || ""),
+      portfolioUrl: String(values.portfolioUrl || ""),
+      message: String(values.message || ""),
+    };
+    const errors = validateCareers(payload);
+    Object.entries(errors).forEach(([name, message]) => {
+      const input = form.elements.namedItem(name);
+      const error = form.querySelector(`#career-error-${name}`);
+      if (error) error.textContent = message;
+      input?.setAttribute("aria-invalid", "true");
+    });
+    if (Object.keys(errors).length > 0) {
+      form.querySelector('[aria-invalid="true"]')?.focus();
+      return;
+    }
+
+    const submitButton = form.querySelector('button[type="submit"]');
+    const originalButtonHTML = submitButton?.innerHTML || "Submit Application";
+    if (submitButton instanceof HTMLButtonElement) {
+      submitButton.disabled = true;
+      submitButton.textContent = "Submitting Application...";
+    }
+
+    try {
+      if (selectedResume) {
+        payload.resumeFileName = selectedResume.name;
+        payload.resumeMimeType = selectedResume.type || "application/pdf";
+        payload.resumeDataUrl = await readFileAsDataUrl(selectedResume);
+      }
+      const apiUrl = config.careersApplyApiUrl || "/api/careers/apply";
+      const headers = { "Content-Type": "application/json" };
+      if (apiUrl.startsWith("/")) {
+        const sessionRes = await fetch("/api/auth/me", { credentials: "same-origin" });
+        const sessionJson = sessionRes.ok ? await sessionRes.json().catch(() => null) : null;
+        if (sessionJson?.csrfToken) headers["X-CSRF-Token"] = sessionJson.csrfToken;
+      }
+      const response = await fetch(apiUrl, {
+        method: "POST",
+        credentials: apiUrl.startsWith("/") ? "same-origin" : "omit",
+        headers,
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || `Application failed with HTTP ${response.status}`);
+      }
+      const resumeNote = selectedResume
+        ? ` along with your resume (<span class="text-white">${escapeHTML(selectedResume.name)}</span>)`
+        : "";
+      const success = document.createElement("div");
+      success.className = "rounded-2xl border border-white/10 bg-surface-card p-12 text-center shadow-xl";
+      success.innerHTML = `
+        <div class="mx-auto mb-6 grid h-16 w-16 place-items-center rounded-full bg-green-500/10 text-green-400">
+          <svg class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+        </div>
+        <h3 class="mb-3 text-2xl font-bold text-white">Application Submitted!</h3>
+        <p class="mb-6 text-gray-300">Thank you, <span class="font-semibold text-white">${escapeHTML(payload.name)}</span>! Your application for <span class="text-brand-400 font-semibold">${escapeHTML(payload.role)}</span>${resumeNote} has been sent to our hiring team at <span class="text-white">support@metamindspvtltd.in</span>.</p>
+        <button class="site-cta-btn site-cta-secondary rounded-lg border border-white/20 px-6 py-3 text-sm font-semibold text-white" type="button" data-apply-another>Submit Another Application</button>`;
+      form.replaceWith(success);
+      success.querySelector("[data-apply-another]")?.addEventListener("click", () => renderPage("careers"));
+      showToast("Application submitted! Our hiring team will reach out shortly.");
+      openSuccessPopup({
+        dialogTitle: "Job Application",
+        badgeText: "Application Received",
+        headline: "Application Submitted Successfully!",
+        messageHTML: `Thank you, <span class="font-semibold text-white">${escapeHTML(payload.name)}</span>. Your application for <span class="font-semibold text-brand-400">${escapeHTML(payload.role)}</span>${resumeNote} has been delivered to our hiring team at <span class="font-semibold text-white">support@metamindspvtltd.in</span>.`,
+      });
+    } catch (error) {
+      console.error("Career application submission failed:", error);
+      showToast(error instanceof Error ? error.message : "Unable to submit your application. Please try again.", true);
+    } finally {
+      if (submitButton instanceof HTMLButtonElement && submitButton.isConnected) {
+        submitButton.disabled = false;
+        submitButton.innerHTML = originalButtonHTML;
+      }
+    }
+  });
 }
 
 function initializeHomeServices() {
@@ -1077,7 +1269,7 @@ function initializeContactForm() {
     }
 
     const submitButton = form.querySelector('button[type="submit"]');
-    const originalButtonText = submitButton?.textContent || "Send Message";
+    const originalButtonHTML = submitButton?.innerHTML || "Send Message";
     if (submitButton instanceof HTMLButtonElement) {
       submitButton.disabled = true;
       submitButton.textContent = "Sending...";
@@ -1111,17 +1303,23 @@ function initializeContactForm() {
         </div>
         <h3 class="mb-3 text-2xl font-bold text-gray-900 dark:text-white">Message Sent!</h3>
         <p class="mb-6 text-gray-600 dark:text-gray-400">Thank you! Your message has been received. Our team will get back to you shortly.</p>
-        <button class="rounded-lg border border-gray-300 px-5 py-3 font-semibold text-gray-900 transition-colors hover:border-brand-500 hover:text-brand-600 dark:border-white/20 dark:text-white" type="button" data-send-another>Send Another Message</button>`;
+        <button class="site-cta-btn site-cta-secondary rounded-lg border border-white/20 px-6 py-3 text-sm font-semibold text-white" type="button" data-send-another>Send Another Message</button>`;
       form.replaceWith(success);
       success.querySelector("[data-send-another]")?.addEventListener("click", () => renderPage("contact"));
       showToast("Thank you! Your message has been received.");
+      openSuccessPopup({
+        dialogTitle: "Contact Confirmation",
+        badgeText: "Inquiry Delivered",
+        headline: "Message Sent Successfully!",
+        messageHTML: `Thank you, <span class="font-semibold text-white">${escapeHTML(String(values.name || ""))}</span>. Your inquiry has been delivered to our team at <span class="font-semibold text-white">support@metamindspvtltd.in</span> and we will respond within 24 hours.`,
+      });
     } catch (error) {
       console.error("Contact form submission failed:", error);
       showToast(error instanceof Error ? error.message : "Unable to submit your message. Please try again.", true);
     } finally {
       if (submitButton instanceof HTMLButtonElement && submitButton.isConnected) {
         submitButton.disabled = false;
-        submitButton.textContent = originalButtonText;
+        submitButton.innerHTML = originalButtonHTML;
       }
     }
   });
@@ -1140,6 +1338,7 @@ window.addEventListener(
 window.setTimeout(hidePreloader, 2500);
 
 async function startSite() {
+  document.documentElement.classList.add("dark");
   initializeHeader();
   installGlobalListeners();
   const footerTask = loadFooter();

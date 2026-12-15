@@ -1,3 +1,4 @@
+
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createTcpServer } from "node:net";
@@ -843,8 +844,17 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   // View decrypted PAN Front image
   const panCard = page.locator(".kyc-doc-card", { hasText: "PAN Card (Front)" });
   await panCard.getByRole("button", { name: "View" }).click();
-  await page.locator(".doc-inspector-img").waitFor({ state: "visible" });
-  assert.match((await page.locator(".doc-inspector-img").getAttribute("src")) || "", /^data:image\/png;base64,/);
+  const inspectorImg = page.locator(".doc-inspector-img");
+  await inspectorImg.waitFor({ state: "visible" });
+  await page.waitForFunction(() => {
+    const img = document.querySelector(".doc-inspector-img");
+    return img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0;
+  });
+  assert.match((await inspectorImg.getAttribute("src")) || "", /^data:image\/png;base64,/);
+  assert.equal(await inspectorImg.getAttribute("draggable"), "false");
+  assert.equal(await page.locator(".doc-inspector-card a[download], .doc-inspector-card button:has-text('Download')").count(), 0);
+  const inspectorBox = await inspectorImg.boundingBox();
+  assert.ok(inspectorBox && inspectorBox.width <= 460 && inspectorBox.height <= 290, `Expected compact view-only image box, got ${JSON.stringify(inspectorBox)}`);
   await page.getByRole("button", { name: "Close Viewer" }).click();
   await page.locator(".doc-inspector-card").waitFor({ state: "hidden" });
 
@@ -886,18 +896,53 @@ test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, 
 
   // Open an employee attendance detail panel by clicking ANY cell in the directory row (not only Name)
   await page.locator("tbody tr.table-row-interactive td").nth(1).click();
-  const topbar = page.locator(".img4-topbar");
-  await topbar.waitFor({ state: "visible" });
-  const statusSelectBtn = page.locator(".att-status-select .mm-select-trigger");
-  await statusSelectBtn.waitFor({ state: "visible" });
-  const statusBox = await statusSelectBtn.boundingBox();
-  assert.ok(statusBox && statusBox.height <= 40, `Expected single-pill compact All Status select height <= 40, got ${statusBox?.height}`);
-  assert.equal(await page.locator(".att-filter-pill select").count(), 0);
-  const scrollBody = page.locator(".img4-scroll-body");
-  await scrollBody.evaluate((el) => { el.scrollTop = 450; });
-  const topbarBox = await topbar.boundingBox();
-  assert.ok(topbarBox && Math.abs(topbarBox.y) <= 1, `Expected img4-topbar to sit flush at y=0, got y=${topbarBox?.y}`);
-  await page.getByRole("button", { name: "Close attendance detail" }).click();
+  try {
+    const topbar = page.locator(".img4-topbar");
+    await topbar.waitFor({ state: "visible" });
+    const statusSelectBtn = page.locator(".att-status-select .mm-select-trigger");
+    await statusSelectBtn.waitFor({ state: "visible" });
+    const statusBox = await statusSelectBtn.boundingBox();
+    assert.ok(statusBox && statusBox.height <= 40, `Expected single-pill compact All Status select height <= 40, got ${statusBox?.height}`);
+    assert.equal(await page.locator(".att-filter-pill select").count(), 0);
+    const scrollBody = page.locator(".img4-scroll-body");
+    await scrollBody.evaluate((el) => { el.scrollTop = 450; });
+    const topbarBox = await topbar.boundingBox();
+    assert.ok(topbarBox && Math.abs(topbarBox.y) <= 1, `Expected img4-topbar to sit flush at y=0, got y=${topbarBox?.y}`);
+  } finally {
+    const closeBtn = page.getByRole("button", { name: "Close attendance detail" });
+    if (await closeBtn.isVisible().catch(() => false)) {
+      await closeBtn.click();
+      await page.locator(".employee-attendance-backdrop").waitFor({ state: "hidden" });
+    }
+  }
+
+  // Admin can view every approved employee's encrypted documents from People Directory without download or giant image lightbox
+  await page.locator("tbody tr.table-row-interactive", { hasText: "Priya Nair" }).click();
+  try {
+    await page.locator(".img4-topbar").waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Documents", exact: true }).click();
+    await page.locator(".emp-docs-drawer").waitFor({ state: "visible" });
+    await page.locator(".emp-doc-item").first().waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await page.locator(".emp-doc-item").count(), 7);
+    await page.locator(".emp-doc-item", { hasText: "PAN Card (Front)" }).getByRole("button", { name: "View" }).click();
+    const inlineImg = page.locator(".emp-doc-inline-preview .doc-inspector-img");
+    await inlineImg.waitFor({ state: "visible" });
+    await page.waitForFunction(() => {
+      const img = document.querySelector(".emp-doc-inline-preview .doc-inspector-img");
+      return img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0;
+    });
+    assert.match((await inlineImg.getAttribute("src")) || "", /^data:image\/png;base64,/);
+    assert.equal(await inlineImg.getAttribute("draggable"), "false");
+    assert.equal(await page.locator(".emp-docs-drawer a[download], .emp-docs-drawer button:has-text('Download')").count(), 0);
+    const inlineBox = await inlineImg.boundingBox();
+    assert.ok(inlineBox && inlineBox.width <= 460 && inlineBox.height <= 290, `Expected compact inline document preview, got ${JSON.stringify(inlineBox)}`);
+  } finally {
+    const closeBtn = page.getByRole("button", { name: "Close attendance detail" });
+    if (await closeBtn.isVisible().catch(() => false)) {
+      await closeBtn.click();
+      await page.locator(".employee-attendance-backdrop").waitFor({ state: "hidden" });
+    }
+  }
 });
 test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance, leave hub, date lookup, and manual Employee ID", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -1033,6 +1078,27 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, C
   await page.locator(".topbar-pill-action:has-text('Add Employee')").waitFor({ state: "visible" });
   await page.locator(".topbar-avatar-btn").waitFor({ state: "visible" });
 
+  // Verify clicking Add Employee in Topbar opens the invite popup cleanly near top-center, clears inputs after submit for easy next invite, and closes on backdrop click
+  await page.locator(".topbar-pill-action:has-text('Add Employee')").click();
+  await page.locator(".topbar-invite-modal").waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Invite an interviewed candidate" }).waitFor({ state: "visible" });
+  const modalBox = await page.locator(".topbar-invite-modal").boundingBox();
+  const eyebrowBox = await page.locator(".topbar-invite-modal .eyebrow").boundingBox();
+  assert.ok(modalBox && eyebrowBox, "Expected invite modal and eyebrow to have visible bounding boxes.");
+  assert.ok(eyebrowBox.y >= 16, `Expected topbar invite modal eyebrow fully visible below top viewport edge, got y=${eyebrowBox.y}`);
+  await page.locator(".topbar-invite-modal input[placeholder=\"Candidate's legal name\"]").fill("Sequential One");
+  await page.locator(".topbar-invite-modal input[type='email']").fill("sequential.one@example.test");
+  await page.locator(".topbar-invite-modal button[type='submit']").click();
+  await page.locator(".topbar-invite-modal .invite-link-result").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".topbar-invite-modal input[placeholder=\"Candidate's legal name\"]").inputValue(), "");
+  assert.equal(await page.locator(".topbar-invite-modal input[type='email']").inputValue(), "");
+  await page.locator(".topbar-invite-modal button[aria-label='Invite another candidate'], .topbar-invite-modal button:has-text('Invite another')").click();
+  await page.locator(".topbar-invite-modal .invite-link-result").waitFor({ state: "hidden" });
+  // Click anywhere outside the modal card on the overlay backdrop to close
+  await page.mouse.click(20, 400);
+  await page.locator(".topbar-invite-modal").waitFor({ state: "hidden" });
+  await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
+
   // Seed an unread CEO notification and verify bell counter renders & Mark All Read clears it
   db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (1, 'application', 'Review pending item', 'New update waiting in Applications.')").run();
   await page.reload();
@@ -1060,6 +1126,21 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, C
   assert.equal(await page.locator(".mail-config-surface, .settings-test-bar").count(), 0);
   assert.equal(await page.getByText("Mail Delivery", { exact: true }).count(), 0);
   assert.equal(await page.getByText("EmailJS Cloud Delivery Setup").count(), 0);
+  const consentRow = page.locator(".settings-grid label.consent-row");
+  const consentInputBox = await consentRow.locator("input[type='checkbox']").boundingBox();
+  const consentTextBox = await consentRow.locator("span").boundingBox();
+  assert.ok(consentInputBox && consentTextBox);
+  assert.ok(
+    consentInputBox.x < consentTextBox.x
+      && Math.abs((consentInputBox.y + consentInputBox.height / 2) - (consentTextBox.y + consentTextBox.height / 2)) <= 8,
+    `Expected settings consent checkbox inline with text, got input=${JSON.stringify(consentInputBox)}, text=${JSON.stringify(consentTextBox)}`,
+  );
+  const sidebarLogoStyle = await page.locator(".sidebar .brand-logo-img").evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { objectFit: cs.objectFit, transform: cs.transform };
+  });
+  assert.equal(sidebarLogoStyle.objectFit, "contain");
+  assert.equal(sidebarLogoStyle.transform, "none");
   await capture("20_settings_without_mail_controls.png");
 });
 
@@ -1658,6 +1739,7 @@ test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reje
     const personStrong = document.querySelector(".people-status-copy strong");
     return {
       logoSrc: logoImg?.getAttribute("src") || "",
+      logoObjectFit: logoImg ? getComputedStyle(logoImg).objectFit : "",
       logoTransform: logoImg ? getComputedStyle(logoImg).transform : "",
       compactOverflowY: compactGroup ? getComputedStyle(compactGroup).overflowY : "",
       compactMaxHeight: compactGroup ? parseFloat(getComputedStyle(compactGroup).maxHeight || "0") : 0,
@@ -1665,7 +1747,8 @@ test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reje
     };
   });
   assert.equal(uiChecks.logoSrc, "/Company_Logo.png");
-  assert.notEqual(uiChecks.logoTransform, "none", "Expected Company_Logo.png to be zoomed cleanly in its frame.");
+  assert.equal(uiChecks.logoObjectFit, "contain");
+  assert.equal(uiChecks.logoTransform, "none", "Expected Company_Logo.png to fit cleanly uncropped in its frame.");
   assert.equal(uiChecks.compactOverflowY, "auto");
   assert.ok(uiChecks.compactMaxHeight > 0 && uiChecks.compactMaxHeight <= 300);
   assert.ok(uiChecks.personFontSize >= 13.5, `Expected legible >= 13.5px name font, got ${uiChecks.personFontSize}`);
@@ -2040,6 +2123,7 @@ test("Scenario 26 — Browser restart requires sign-in while attendance and brea
     // While employee's browser is completely closed, confirm Team Lead still sees Riya active
     await page.reload();
     await page.locator(".topbar-avatar-stack").waitFor({ state: "visible" });
+    await page.locator(".topbar-stack-ring[title*='Riya Continuity']").waitFor({ state: "visible", timeout: 10000 });
     const teamLeadHasRiya = await page.locator(".topbar-stack-ring[title*='Riya Continuity']").count();
     assert.equal(teamLeadHasRiya, 1, "Expected employee check-in to stay active on Team Lead topbar while browser is closed.");
 
@@ -2116,11 +2200,11 @@ test("Scenario 27 — Logout returns to sign in without reloading the page", asy
   }
 });
 
-test("Scenario 28 — Marketing About timeline scroll animation & Home Testimonials light-mode contrast", async () => {
+test("Scenario 28 — Marketing dark-mode enforcement, About 2024-2027 timeline scroll animation & Testimonials contrast", async () => {
   const siteContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   try {
     const sitePage = await siteContext.newPage();
-    // 1. Check Testimonials text, white arrow SVGs & footer contact/social tooltips in Light Mode
+    // 1. Dark Mode stays enforced even if localStorage had legacy "light", no theme toggle, Contact nav removed
     await sitePage.addInitScript(() => {
       window.localStorage.setItem("meta-minds-theme", "light");
     });
@@ -2138,19 +2222,25 @@ test("Scenario 28 — Marketing About timeline scroll animation & Home Testimoni
       const arrowSvg = arrow?.querySelector("svg");
       return {
         isDarkClass: document.documentElement.classList.contains("dark"),
+        themeToggleCount: document.querySelectorAll("[data-theme-toggle]").length,
+        primaryContactNavCount: document.querySelectorAll(".site-primary-nav a[data-site-route='contact']").length,
+        footerCompanyContactCount: document.querySelectorAll("#site-footer ul a[href='/contact'], #site-footer ul a[href*='page=contact']").length,
         quoteColor: quote ? getComputedStyle(quote).color : "",
         nameColor: name ? getComputedStyle(name).color : "",
         arrowColor: arrow ? getComputedStyle(arrow).color : "",
         arrowSvgColor: arrowSvg ? getComputedStyle(arrowSvg).color : "",
       };
     });
-    assert.equal(contrast.isDarkClass, false, "Expected Light Mode enabled for contrast verification.");
-    assert.equal(contrast.quoteColor, "rgb(226, 232, 240)", `Expected light quote color in light mode, got ${contrast.quoteColor}`);
-    assert.equal(contrast.nameColor, "rgb(249, 250, 251)", `Expected light author name in light mode, got ${contrast.nameColor}`);
-    assert.equal(contrast.arrowColor, "rgb(255, 255, 255)", `Expected white arrow button in light mode, got ${contrast.arrowColor}`);
-    assert.equal(contrast.arrowSvgColor, "rgb(255, 255, 255)", `Expected white arrow SVG in light mode, got ${contrast.arrowSvgColor}`);
+    assert.equal(contrast.isDarkClass, true, "Expected Dark Mode permanently active.");
+    assert.equal(contrast.themeToggleCount, 0, "Expected light/dark theme toggle button removed.");
+    assert.equal(contrast.primaryContactNavCount, 0, "Expected Contact link removed from primary navigation.");
+    assert.equal(contrast.footerCompanyContactCount, 0, "Expected Contact link removed from Footer Company column.");
+    assert.equal(contrast.quoteColor, "rgb(226, 232, 240)", `Expected dark-mode quote text contrast, got ${contrast.quoteColor}`);
+    assert.equal(contrast.nameColor, "rgb(249, 250, 251)", `Expected light author name, got ${contrast.nameColor}`);
+    assert.equal(contrast.arrowColor, "rgb(255, 255, 255)", `Expected white arrow button, got ${contrast.arrowColor}`);
+    assert.equal(contrast.arrowSvgColor, "rgb(255, 255, 255)", `Expected white arrow SVG, got ${contrast.arrowSvgColor}`);
     mkdirSync(SCREENSHOTS_DIR, { recursive: true });
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "41_home_testimonials_light_mode.png") });
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "41_home_testimonials_dark_mode.png") });
 
     // Verify testimonial carousel controls & active indicator dot update smoothly
     assert.equal(
@@ -2182,10 +2272,10 @@ test("Scenario 28 — Marketing About timeline scroll animation & Home Testimoni
       "Expected Previous arrow to step back to the third testimonial.",
     );
 
-    // Check clickable Footer contact links & smooth animated social tooltip
-    const footerEmailHref = await sitePage.locator("#site-footer a[href='mailto:support.metaminds@gmail.com']").getAttribute("href");
+    // Check clickable Footer contact links & smooth animated social tooltip with updated email
+    const footerEmailHref = await sitePage.locator("#site-footer a[href='mailto:support@metamindspvtltd.in']").getAttribute("href");
     const footerMapsHref = await sitePage.locator("#site-footer a:has-text('Mangalagiri, AP')").getAttribute("href");
-    assert.equal(footerEmailHref, "mailto:support.metaminds@gmail.com");
+    assert.equal(footerEmailHref, "mailto:support@metamindspvtltd.in");
     assert.ok(footerMapsHref?.includes("google.com/maps") && footerMapsHref?.includes("Mangalagiri"), `Expected Maps URL on Mangalagiri link, got ${footerMapsHref}`);
     const linkedInBtn = sitePage.locator("#site-footer .site-social-link[data-social='linkedin']");
     await linkedInBtn.scrollIntoViewIfNeeded();
@@ -2195,21 +2285,26 @@ test("Scenario 28 — Marketing About timeline scroll animation & Home Testimoni
     assert.equal(tooltipOpacity, "1", "Expected animated footer social tooltip to fade in on hover.");
     await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "43_footer_contact_social_tooltip.png") });
 
-    // 2. Navigate to About page and confirm bidirectional scroll-driven timeline & Values SVG icons
+    // 2. Navigate to About page and confirm 2024-2027 milestones + bidirectional scroll-driven timeline & tall hero
     await sitePage.goto(`${baseUrl}/MetaMinds/index.html?page=about`);
     await sitePage.locator("h1:has-text('Technology.')").waitFor({ state: "visible" });
     await sitePage.waitForFunction(() => document.querySelectorAll(".site-timeline-beam, .site-timeline-card, .site-value-card").length >= 10);
 
+    const aboutHeroHeight = await sitePage.locator("section.site-page-hero").first().evaluate((el) => el.getBoundingClientRect().height);
+    assert.ok(aboutHeroHeight >= 450, `Expected enlarged About hero viewport height >= 450px, got ${aboutHeroHeight}`);
+    const milestoneYears = await sitePage.locator(".site-timeline-year").allTextContents();
+    assert.deepEqual(milestoneYears, ["2024", "2025", "2026", "2027"], "Expected About timeline milestones 2024-2027.");
+
     const initialActive = await sitePage.locator(".site-timeline-row.is-active-milestone").count();
     assert.equal(initialActive, 0, "Expected timeline cards to stay hidden before scroll beacon reaches them.");
 
-    await sitePage.locator(".site-timeline-row").nth(2).scrollIntoViewIfNeeded();
+    await sitePage.locator(".site-timeline-row").nth(1).scrollIntoViewIfNeeded();
     await sitePage.waitForTimeout(550);
     await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "42_about_timeline_scroll_motion.png") });
     const midBeamState = await sitePage.evaluate(() => {
       const line = document.querySelector(".site-about-line");
       const firstCard = document.querySelectorAll(".site-timeline-card")[0];
-      const lastCard = document.querySelectorAll(".site-timeline-card")[4];
+      const lastCard = document.querySelectorAll(".site-timeline-card")[3];
       return {
         progress: Number(line?.style.getPropertyValue("--timeline-progress") || "0"),
         activeMilestones: document.querySelectorAll(".site-timeline-row.is-active-milestone").length,
@@ -2218,13 +2313,13 @@ test("Scenario 28 — Marketing About timeline scroll animation & Home Testimoni
       };
     });
     assert.ok(midBeamState.progress > 0.15, `Expected timeline scroll beam progress > 0.15, got ${JSON.stringify(midBeamState)}`);
-    assert.ok(midBeamState.activeMilestones >= 2 && midBeamState.activeMilestones < 5, `Expected sequential partial milestone activation at mid-scroll, got ${JSON.stringify(midBeamState)}`);
+    assert.ok(midBeamState.activeMilestones >= 1 && midBeamState.activeMilestones < 4, `Expected sequential partial milestone activation at mid-scroll, got ${JSON.stringify(midBeamState)}`);
     assert.equal(midBeamState.firstCardOpacity, "1", "Expected reached milestone card to appear.");
 
     await sitePage.locator(".site-value-card").first().scrollIntoViewIfNeeded();
     await sitePage.waitForTimeout(550);
     const bottomActiveCount = await sitePage.locator(".site-timeline-row.is-active-milestone").count();
-    assert.equal(bottomActiveCount, 5, "Expected all 5 milestones to appear once scroll dot passes the timeline.");
+    assert.equal(bottomActiveCount, 4, "Expected all 4 milestones (2024-2027) to appear once scroll dot passes the timeline.");
     await sitePage.waitForFunction(() => document.querySelectorAll(".site-value-card.is-visible").length === 5);
     const valuesSvgCount = await sitePage.locator(".site-value-card svg").count();
     assert.equal(valuesSvgCount, 5, "Expected each of the 5 Values cards to display a themed SVG icon.");
@@ -2258,38 +2353,52 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await sitePage.goto(`${baseUrl}/`);
     await sitePage.locator("h1:has-text('Digital Experiences')").waitFor({ state: "visible" });
 
-    // Theme toggle persistence (Dark default -> Light) and Light Mode home section polish checks
-    const initialDark = await sitePage.evaluate(() => document.documentElement.classList.contains("dark"));
-    assert.equal(initialDark, true);
-    await sitePage.locator("[data-theme-toggle]:visible").click();
-    assert.equal(await sitePage.evaluate(() => localStorage.getItem("meta-minds-theme")), "light");
+    // Confirm dark mode active, hero background video is muted for immediate autoplay, and favicons exist
+    const heroCheck = await sitePage.evaluate(() => {
+      const video = document.querySelector("video.site-hero-video");
+      const iconHrefs = [...document.querySelectorAll("link[rel*='icon']")].map((el) => el.getAttribute("href"));
+      return {
+        isDark: document.documentElement.classList.contains("dark"),
+        videoMuted: video instanceof HTMLVideoElement ? video.muted : false,
+        videoLoop: video instanceof HTMLVideoElement ? video.loop : false,
+        heroAnimated: Boolean(document.querySelector(".site-hero-animate")),
+        iconHrefs,
+      };
+    });
+    assert.equal(heroCheck.isDark, true);
+    assert.equal(heroCheck.videoMuted, true, "Expected muted autoplay background hero video on initial load.");
+    assert.equal(heroCheck.videoLoop, true);
+    assert.equal(heroCheck.heroAnimated, true);
+    assert.ok(heroCheck.iconHrefs.includes("/MetaMinds/METAMINDS.png") && heroCheck.iconHrefs.includes("/favicon.ico"));
 
-    // Verify Purpose section SVG ticks & left/right choreography
+    // Verify Purpose section SVG ticks & right-to-left .site-purpose-left choreography (no .site-reveal conflict)
     await sitePage.locator(".site-purpose-section").scrollIntoViewIfNeeded();
     await sitePage.waitForFunction(() => document.querySelector(".site-purpose-section")?.classList.contains("is-visible"));
     await sitePage.waitForFunction(() => Number(getComputedStyle(document.querySelector(".site-purpose-left")).opacity) >= 0.99);
-    const purposeState = await sitePage.evaluate(() => ({
-      ticksCount: document.querySelectorAll(".site-purpose-section .site-tick-svg").length,
-      leftOpacity: Number(getComputedStyle(document.querySelector(".site-purpose-left")).opacity),
-      h2Color: getComputedStyle(document.querySelector(".site-purpose-section h2")).color,
-    }));
+    const purposeState = await sitePage.evaluate(() => {
+      const left = document.querySelector(".site-purpose-left");
+      return {
+        ticksCount: document.querySelectorAll(".site-purpose-section .site-tick-svg").length,
+        leftOpacity: Number(getComputedStyle(left).opacity),
+        leftHasRevealConflict: left?.classList.contains("site-reveal") ?? false,
+        h2Color: getComputedStyle(document.querySelector(".site-purpose-section h2")).color,
+      };
+    });
     assert.equal(purposeState.ticksCount, 5);
     assert.ok(purposeState.leftOpacity >= 0.99);
-    assert.equal(purposeState.h2Color, "rgb(15, 23, 42)", `Expected light-mode dark heading in Purpose section, got ${purposeState.h2Color}`);
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "48_home_purpose_light.png") });
+    assert.equal(purposeState.leftHasRevealConflict, false);
+    assert.equal(purposeState.h2Color, "rgb(255, 255, 255)", `Expected white dark-mode heading in Purpose section, got ${purposeState.h2Color}`);
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "48_home_purpose_dark.png") });
 
-    // Verify Tech Ecosystem & Insights Light Mode visualization + card hover wiring
+    // Verify Tech Ecosystem & Insights dark-mode styling + card hover wiring
     await sitePage.locator(".site-insight-card").first().scrollIntoViewIfNeeded();
     await sitePage.waitForTimeout(400);
     assert.equal(await sitePage.locator(".site-tech-card").count(), 4);
     assert.equal(await sitePage.locator(".site-insight-card").count(), 3);
-    const insightsTitleColor = await sitePage.locator("h2:has-text('Latest From Meta Minds')").evaluate((el) => getComputedStyle(el).color);
-    assert.equal(insightsTitleColor, "rgb(15, 23, 42)", `Expected crisp dark heading on Insights in Light Mode, got ${insightsTitleColor}`);
     await sitePage.locator(".site-insight-card").first().hover();
     await sitePage.waitForTimeout(300);
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "46_home_light_insights_and_purpose.png") });
 
-    // Verify Portfolio cards no longer overlap captions at rest, and cleanly swap on hover
+    // Verify Portfolio cards keep caption/overlay separated cleanly at rest and on hover
     await sitePage.mouse.move(0, 0);
     const firstPortfolio = sitePage.locator(".site-portfolio-card").first();
     await firstPortfolio.scrollIntoViewIfNeeded();
@@ -2300,13 +2409,6 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
       const caption = Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity);
       return overlay <= 0.01 && caption >= 0.99;
     });
-    const restPortfolio = await firstPortfolio.evaluate((card) => ({
-      overlayOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-overlay")).opacity),
-      captionOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity),
-    }));
-    assert.ok(restPortfolio.overlayOpacity <= 0.01, `Portfolio detail overlay must stay hidden at rest: ${restPortfolio.overlayOpacity}`);
-    assert.ok(restPortfolio.captionOpacity >= 0.99, `Portfolio caption must stay visible at rest: ${restPortfolio.captionOpacity}`);
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "45_home_portfolio_clean_light.png") });
     await firstPortfolio.hover();
     await sitePage.waitForFunction(() => {
       const card = document.querySelector(".site-portfolio-card");
@@ -2315,42 +2417,45 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
       const caption = Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity);
       return overlay >= 0.99 && caption <= 0.01;
     });
-    const hoveredPortfolio = await firstPortfolio.evaluate((card) => ({
-      overlayOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-overlay")).opacity),
-      captionOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity),
-    }));
-    assert.ok(hoveredPortfolio.overlayOpacity >= 0.99, `Hovered overlay should be visible: ${hoveredPortfolio.overlayOpacity}`);
-    assert.ok(hoveredPortfolio.captionOpacity <= 0.01, `Hovered caption should hide: ${hoveredPortfolio.captionOpacity}`);
-
     await sitePage.evaluate(() => window.scrollTo(0, 0));
-    await sitePage.locator("[data-theme-toggle]:visible").click();
-    assert.equal(await sitePage.evaluate(() => localStorage.getItem("meta-minds-theme")), "dark");
 
-    // Clicking a Home "What We Do" service card navigates cleanly to Services
+    // Clicking a Home "What We Do" service card navigates cleanly to Services (enlarged hero height)
     await sitePage.locator(".group.relative.cursor-pointer h3:has-text('Web Development')").click();
     await sitePage.locator("h1:has-text('Technology Solutions')").waitFor({ state: "visible" });
+    const servicesHeroHeight = await sitePage.locator("section.site-page-hero").first().evaluate((el) => el.getBoundingClientRect().height);
+    assert.ok(servicesHeroHeight >= 450, `Expected Services hero height >= 450px, got ${servicesHeroHeight}`);
 
-    // Careers page: culture & open position hover classes, modal, dismiss on Escape, Apply CTA
+    // Careers page: culture cards preserved, Open Positions removed, Job Application form validates & submits to /api/careers/apply
     await sitePage.locator("#site-header-inner a[data-site-route='careers']").click();
     await sitePage.locator("h1:has-text('Build Your Future')").waitFor({ state: "visible" });
     assert.equal(await sitePage.locator(".site-perk-card").count(), 5);
-    assert.equal(await sitePage.locator(".site-job-card").count(), 4);
-    await sitePage.locator(".site-job-card").first().scrollIntoViewIfNeeded();
-    await sitePage.locator(".site-job-card").first().hover();
-    await sitePage.waitForTimeout(350);
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "47_careers_cards_hover.png") });
-    await sitePage.locator(".group.p-6.cursor-pointer h3:has-text('Frontend Developer')").click();
-    const jobDialog = sitePage.getByRole("dialog", { name: "Frontend Developer" });
-    await jobDialog.waitFor({ state: "visible" });
-    await sitePage.keyboard.press("Escape");
-    await jobDialog.waitFor({ state: "hidden" });
+    assert.equal(await sitePage.locator(".site-job-card").count(), 0, "Expected Open Positions cards to be completely removed.");
+    assert.equal(await sitePage.locator("h2:has-text('Open Positions')").count(), 0);
+    await sitePage.locator("#careers-application-form").scrollIntoViewIfNeeded();
+    await sitePage.locator("#careers-application-form button[type='submit']").click();
+    await sitePage.locator("#career-error-name:has-text('Full name is required')").waitFor({ state: "visible" });
+    await sitePage.locator("#careers-application-form input[name='name']").fill("Siddharth Verma");
+    await sitePage.locator("#careers-application-form input[name='email']").fill("siddharth.verma@example.test");
+    await sitePage.locator("#careers-application-form input[name='phone']").fill("+91 98765 22334");
+    await sitePage.locator("#careers-application-form select[name='role']").selectOption("Full-Stack Developer");
+    await sitePage.locator("#careers-application-form select[name='experience']").selectOption("2-4 years");
+    await sitePage.locator("#careers-application-form select[name='workMode']").selectOption("Hybrid");
+    await sitePage.locator("#careers-application-form select[name='availability']").selectOption("Immediate");
+    await sitePage.locator("#careers-application-form input[name='location']").fill("Mangalagiri");
+    await sitePage.locator("#careers-application-form input[name='skills']").fill("React, TypeScript, Node.js");
+    await sitePage.locator("#careers-application-form input[name='portfolioUrl']").fill("https://github.com/siddharthverma");
+    await sitePage.locator("#careers-application-form textarea[name='message']").fill("Full-stack engineer experienced with React, Node.js, SQLite, and cloud architecture.");
+    await sitePage.locator("#careers-application-form button[type='submit']").click();
+    await sitePage.locator(".site-dialog h3:has-text('Application Submitted Successfully!')").waitFor({ state: "visible" });
+    await sitePage.locator(".site-dialog button[data-dialog-close]").first().click();
+    await sitePage.locator("#site-main h3:has-text('Application Submitted!')").waitFor({ state: "visible" });
 
-    await sitePage.locator(".group.p-6.cursor-pointer h3:has-text('React Developer')").click();
-    await sitePage.getByRole("dialog", { name: "React Developer" }).getByRole("link", { name: "Apply for this role" }).click();
+    // Contact page (via Let's Talk header button or direct URL): clickable email support@metamindspvtltd.in + submission
+    await sitePage.locator("#site-header-inner a.site-contact-link[data-site-route='contact']").click();
     await sitePage.locator("h1:has-text('Great Together')").waitFor({ state: "visible" });
 
     // Contact page: clickable email/phone/Maps links + validation + real submission via /api/contact
-    assert.equal(await sitePage.locator("#site-main a[href='mailto:support.metaminds@gmail.com']").count(), 1);
+    assert.equal(await sitePage.locator("#site-main a[href='mailto:support@metamindspvtltd.in']").count(), 1);
     assert.equal(await sitePage.locator("#site-main a[href='tel:+919494890262']").count(), 1);
     const contactMapsHref = await sitePage.locator("#site-main a:has-text('Mangalagiri, AP')").getAttribute("href");
     assert.ok(contactMapsHref?.includes("google.com/maps"));
@@ -2365,6 +2470,8 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await sitePage.locator("#site-main select[name='service']").selectOption("Cloud Solutions");
     await sitePage.locator("#site-main textarea[name='message']").fill("We need assistance migrating our workloads safely.");
     await sitePage.locator("#site-main button[type='submit']").click();
+    await sitePage.locator(".site-dialog h3:has-text('Message Sent Successfully!')").waitFor({ state: "visible" });
+    await sitePage.locator(".site-dialog button[data-dialog-close]").first().click();
     await sitePage.locator("#site-main h3:has-text('Message Sent!')").waitFor({ state: "visible" });
 
     // Employees & 404 routes render cleanly
@@ -2421,11 +2528,81 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await portalPage.locator("nav a, nav button", { hasText: /Audit/i }).first().click();
     await portalPage.getByRole("heading", { name: /Audit log/i }).waitFor({ state: "visible" });
     await portalPage.locator("table tbody tr", { hasText: "WEBSITE_CONTACT_INQUIRY" }).first().waitFor({ state: "visible" });
+    await portalPage.locator("table tbody tr", { hasText: "WEBSITE_JOB_APPLICATION" }).first().waitFor({ state: "visible" });
 
     // Confirm commented-out Payroll & People Intelligence remain hidden from navigation
     const disabledNavCount = await portalPage.locator("nav a:has-text('Payroll'), nav button:has-text('Payroll'), nav a:has-text('People intelligence'), nav button:has-text('People intelligence')").count();
     assert.equal(disabledNavCount, 0, "Expected Payroll and People intelligence nav items to remain commented out / hidden.");
   } finally {
     await portalContext.close();
+  }
+});
+
+test("Scenario 30 — Invitation Revoke-then-Delete and Directory Employee Restrict/Restore work cleanly in browser", async () => {
+  const adminContext = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+  const candidateContext = await browser.newContext({ viewport: { width: 1280, height: 780 } });
+  try {
+    const adminPage = await adminContext.newPage();
+    await adminPage.goto(`${baseUrl}/admin/`);
+    await adminPage.fill("#login-identifier", "ceo@metaminds.local");
+    await adminPage.fill("#login-password", "Admin@SecurePassword123!");
+    await adminPage.getByRole("button", { name: "Sign in" }).click();
+    await completeAuthenticatorChallenge(adminPage);
+
+    // 1. Applications: Create invitation -> Revoke -> Verify link invalid -> Delete -> Removed from UI & DB
+    await adminPage.locator(".side-nav button:has-text('Applications')").click();
+    await adminPage.getByRole("button", { name: "Invite candidate" }).click();
+    await adminPage.locator(".apps-invite-drawer input[placeholder=\"Candidate's legal name\"]").fill("Revoke Delete Flow");
+    await adminPage.locator(".apps-invite-drawer input[type='email']").fill("revoke.delete.ui@example.test");
+    await adminPage.locator(".apps-invite-drawer button[type='submit']").click();
+    await adminPage.locator(".apps-invite-drawer .invite-link-result input[readonly]").waitFor({ state: "visible" });
+    const inviteUrl = await adminPage.locator(".apps-invite-drawer .invite-link-result input[readonly]").inputValue();
+
+    const inviteRow = adminPage.locator("table tbody tr", { hasText: "revoke.delete.ui@example.test" });
+    await inviteRow.waitFor({ state: "visible" });
+    await inviteRow.getByRole("button", { name: "Revoke" }).click();
+    await inviteRow.locator(".status-revoked").waitFor({ state: "visible" });
+    await inviteRow.getByRole("button", { name: /Delete/i }).waitFor({ state: "visible" });
+
+    // Opening revoked invitation link in candidate browser must fail clearly
+    const candPage = await candidateContext.newPage();
+    await candPage.goto(inviteUrl);
+    await candPage.getByText(/invalid, expired, revoked, or removed/i).first().waitFor({ state: "visible" });
+
+    // Clicking Delete removes the row from UI and SQLite permanently
+    await inviteRow.getByRole("button", { name: /Delete/i }).click();
+    await inviteRow.waitFor({ state: "hidden" });
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM application_invitations WHERE email = ?").get("revoke.delete.ui@example.test").count,
+      0,
+    );
+
+    // 2. People Directory: Restrict employee -> blocked login + email queued -> Restore -> login works
+    await adminPage.locator(".side-nav button:has-text('People directory')").click();
+    const empRow = adminPage.locator("table tbody tr", { hasText: "Arjun Sharma" });
+    await empRow.waitFor({ state: "visible" });
+    await empRow.getByRole("button", { name: "Restrict login for Arjun Sharma" }).click();
+    await empRow.getByRole("button", { name: "Confirm restrict login for Arjun Sharma" }).click();
+    await empRow.locator(".status-restricted").waitFor({ state: "visible" });
+
+    // Attempt login as restricted Arjun Sharma -> rejected politely with restricted message
+    await candPage.goto(`${baseUrl}/employee/`);
+    await candPage.fill("#login-identifier", "worker@metaminds.local");
+    await candPage.fill("#login-password", "Employee@SecurePassword123!");
+    await candPage.getByRole("button", { name: "Sign in" }).click();
+    await candPage.getByText(/portal login access has been restricted/i).waitFor({ state: "visible" });
+
+    // Polite restriction email recorded
+    assert.ok(
+      db.prepare("SELECT subject FROM email_outbox WHERE recipient = ? ORDER BY id DESC LIMIT 1").get("worker@metaminds.local")?.subject.includes("Portal Access Restricted"),
+      "Expected polite restriction email in outbox for Arjun Sharma.",
+    );
+
+    // Restore access so worker@metaminds.local returns to active state
+    await empRow.getByRole("button", { name: "Restore login access for Arjun Sharma" }).click();
+    await empRow.locator(".status-active").waitFor({ state: "visible" });
+  } finally {
+    await adminContext.close();
+    await candidateContext.close();
   }
 });

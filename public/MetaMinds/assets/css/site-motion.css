@@ -1,24 +1,55 @@
 html {
   scroll-behavior: smooth;
-  color-scheme: light;
-  background-color: #fff;
-}
-
-html.dark {
   color-scheme: dark;
   background-color: #0b1220;
 }
 
 body {
   min-width: 320px;
-  color: #111827;
-  background-color: #fff;
-  transition: color 240ms ease, background-color 240ms ease;
-}
-
-.dark body {
   color: #e5e7eb;
   background-color: #0b1220;
+}
+
+/* Enlarged, balanced hero section for all inner pages (leaving home hero full-viewport) */
+.site-page-hero {
+  display: flex;
+  min-height: clamp(460px, 68vh, 660px);
+  align-items: center;
+  padding-top: 8.5rem;
+  padding-bottom: 5.5rem;
+}
+
+.site-page-hero > .relative {
+  width: 100%;
+}
+
+/* Exact 100vh opening band so hero + stats strip fill the entire initial viewport cleanly */
+.site-hero-band {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+.site-home-hero {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Home hero immediate background video & content entrance animation */
+.site-hero-video {
+  will-change: transform;
+  animation: site-hero-video-drift 22s ease-in-out infinite alternate;
+}
+
+.site-hero-animate .site-hero-stagger {
+  animation: site-hero-stagger-in 760ms cubic-bezier(0.22, 1, 0.36, 1) var(--hero-delay, 0ms) both;
+}
+
+/* Dark theme native select dropdown readability across Contact & Careers forms */
+select option {
+  background-color: #0f172a;
+  color: #f8fafc;
 }
 
 .site-main {
@@ -93,7 +124,6 @@ body {
   outline-offset: 3px;
 }
 
-.site-theme-toggle,
 .site-portal-login,
 .site-contact-link {
   display: inline-flex;
@@ -103,72 +133,22 @@ body {
   flex: none;
   border-radius: 0.75rem;
   transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    box-shadow 180ms ease,
-    color 180ms ease,
-    transform 180ms ease;
+    background-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.site-theme-toggle {
-  width: 2.625rem;
-  padding: 0;
-  color: #475569;
-  background: rgb(248 250 252 / 92%);
-  border: 1px solid rgb(148 163 184 / 30%);
-}
-
-.site-theme-toggle:hover {
-  color: #1d4ed8;
-  background: #eff6ff;
-  border-color: rgb(59 130 246 / 35%);
-}
-
-.site-theme-toggle:active,
 .site-portal-login:active,
 .site-contact-link:active {
   transform: translateY(1px);
 }
 
-.site-theme-toggle:focus-visible,
 .site-portal-login:focus-visible,
 .site-contact-link:focus-visible {
   outline: 3px solid rgb(59 130 246 / 55%);
   outline-offset: 3px;
-}
-
-.site-theme-icon {
-  width: 1.25rem;
-  height: 1.25rem;
-}
-
-.site-theme-icon-sun {
-  display: none;
-}
-
-.site-theme-icon-moon {
-  display: block;
-}
-
-.dark .site-theme-toggle {
-  color: #e2e8f0;
-  background: rgb(255 255 255 / 6%);
-  border-color: rgb(255 255 255 / 12%);
-}
-
-.dark .site-theme-toggle:hover {
-  color: #fde68a;
-  background: rgb(255 255 255 / 11%);
-  border-color: rgb(255 255 255 / 20%);
-}
-
-.dark .site-theme-icon-sun {
-  display: block;
-  color: #fbbf24;
-}
-
-.dark .site-theme-icon-moon {
-  display: none;
 }
 
 .site-portal-login {
@@ -193,9 +173,9 @@ body {
 
 .site-contact-link {
   padding: 0 1rem;
-  color: #1e293b;
-  background: rgb(255 255 255 / 54%);
-  border: 1px solid rgb(100 116 139 / 34%);
+  color: #f1f5f9;
+  background: rgb(255 255 255 / 4%);
+  border: 1px solid rgb(148 163 184 / 34%);
   font-size: 0.875rem;
   font-weight: 650;
   line-height: 1.2;
@@ -203,49 +183,16 @@ body {
 }
 
 .site-contact-link:hover {
-  color: #1d4ed8;
-  background: #fff;
-  border-color: rgb(59 130 246 / 55%);
-}
-
-.dark .site-contact-link {
-  color: #f1f5f9;
-  background: rgb(255 255 255 / 3%);
-  border-color: rgb(148 163 184 / 34%);
-}
-
-.dark .site-contact-link:hover {
   color: #bfdbfe;
-  background: rgb(59 130 246 / 12%);
-  border-color: rgb(96 165 250 / 65%);
+  background: rgb(59 130 246 / 14%);
+  border-color: rgb(96 165 250 / 70%);
+  box-shadow: 0 10px 24px -10px rgb(59 130 246 / 38%);
+  transform: translateY(-1px);
 }
 
 .site-mobile-portal-login,
 .site-mobile-contact-link {
   width: 100%;
-}
-
-/* Light mode uses a bright frosted mist backdrop on photo sections except Testimonials (which keeps its dark showcase). */
-html:not(.dark) main section.site-photo-section > .absolute[class*="from-slate-950"] {
-  background: linear-gradient(
-    135deg,
-    rgb(248 250 252 / 94%) 0%,
-    rgb(241 245 249 / 90%) 52%,
-    rgb(239 246 255 / 93%) 100%
-  ) !important;
-}
-
-html:not(.dark) main section.site-photo-section > .grid-bg {
-  opacity: 0.14;
-}
-
-html:not(.dark) main section.site-photo-section h2 {
-  color: #0f172a;
-}
-
-html:not(.dark) main section.site-photo-section p.text-lg,
-html:not(.dark) main section.site-photo-section li {
-  color: #334155;
 }
 
 /* Keep dark showcase contrast on Testimonials (and any fallback dark overlay section without .site-photo-section). */
@@ -1362,73 +1309,395 @@ main section:has(> .absolute[class*="from-slate-950"]) button[aria-label^="Go to
   100% { box-shadow: 0 0 0 0 rgba(51, 136, 255, 0), 0 0 14px rgba(37, 99, 235, 0.5); scale: 1.08; }
 }
 
-/* Smooth magnetic wrapper & interactive hover states across every website CTA button */
-.site-magnetic {
-  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+@keyframes site-hero-video-drift {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  100% { transform: scale(1.06) translate3d(0, -1%, 0); }
 }
 
-.site-magnetic.is-magnetic-active {
-  transition: transform 90ms ease-out;
+@keyframes site-hero-stagger-in {
+  from { opacity: 0; transform: translateY(22px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-.site-cta-btn,
-main a.bg-brand-600,
-main button.bg-brand-600,
-main a[href="/careers"].bg-transparent,
-main a[href*="page=careers"].bg-transparent,
-main a[href="/contact"].bg-transparent,
-main a[href*="page=contact"].bg-transparent {
+/* Responsive footer map container: fills full device width on mobile/tablet without inner iframe cropping */
+.site-footer-map-wrap {
+  width: 100%;
+  max-width: 100%;
+  height: 12.5rem;
+}
+
+@media (min-width: 1024px) {
+  .site-footer-map-wrap {
+    max-width: 24rem;
+    height: 11.5rem;
+  }
+}
+
+.site-footer-map-wrap iframe {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 100%;
+  min-height: 100%;
+  border: 0;
+}
+
+/* Careers Resume upload dropzone */
+.site-resume-dropzone {
+  position: relative;
+  display: flex;
+  min-height: 3.125rem;
+  width: 100%;
+  cursor: pointer;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px dashed rgb(148 163 184 / 36%);
+  background: rgb(255 255 255 / 4%);
+  color: #cbd5e1;
+  font-size: 0.875rem;
   transition:
-    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 280ms ease,
-    background-color 240ms ease,
-    border-color 240ms ease,
-    color 240ms ease;
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 220ms ease;
 }
 
-.site-cta-btn span,
-main a.bg-brand-600 span {
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+.site-resume-dropzone:hover,
+.site-resume-dropzone:focus-within {
+  border-color: rgb(96 165 250 / 72%);
+  background: rgb(59 130 246 / 10%);
+  color: #f8fafc;
+}
+
+.site-resume-dropzone.has-file {
+  border-style: solid;
+  border-color: rgb(59 130 246 / 65%);
+  background: rgb(37 99 235 / 14%);
+  color: #ffffff;
+}
+
+.site-resume-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.site-resume-text {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.site-resume-clear {
+  position: relative;
+  z-index: 2;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.375rem;
+  border: 1px solid rgb(148 163 184 / 34%);
+  background: rgb(15 23 42 / 75%);
+  color: #e2e8f0;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.site-resume-clear:hover {
+  border-color: rgb(248 113 113 / 70%);
+  color: #fecaca;
+  background: rgb(127 29 29 / 45%);
+}
+
+/* Modern structured Job Application shell */
+.site-career-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  width: 100%;
+  padding: 1.5rem;
+  border-radius: 1.25rem;
+  background: linear-gradient(180deg, rgb(17 24 39 / 94%) 0%, rgb(11 18 32 / 98%) 100%);
+  border: 1px solid rgb(148 163 184 / 16%);
+  box-shadow: 0 28px 64px -24px rgb(2 6 23 / 85%), inset 0 1px 0 rgb(255 255 255 / 6%);
+}
+
+@media (min-width: 640px) {
+  .site-career-shell {
+    padding: 2.25rem;
+  }
+}
+
+.site-career-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid rgb(148 163 184 / 14%);
+}
+
+.site-career-pill {
+  display: inline-block;
+  padding: 0.25rem 0.75rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #60a5fa;
+  background: rgb(59 130 246 / 12%);
+  border: 1px solid rgb(59 130 246 / 26%);
+}
+
+.site-career-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: 0.75rem;
+  background: rgb(255 255 255 / 4%);
+  border: 1px solid rgb(148 163 184 / 18%);
+  color: #cbd5e1;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.site-career-group {
+  padding: 1.25rem;
+  border-radius: 1rem;
+  background: rgb(255 255 255 / 2.5%);
+  border: 1px solid rgb(148 163 184 / 12%);
+}
+
+@media (min-width: 640px) {
+  .site-career-group {
+    padding: 1.5rem;
+  }
+}
+
+.site-career-group-title {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 1.1rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #e2e8f0;
+}
+
+.site-career-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 0.45rem;
+  background: rgb(37 99 235 / 20%);
+  border: 1px solid rgb(59 130 246 / 35%);
+  color: #93c5fd;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.site-career-input {
+  display: block;
+  width: 100%;
+  padding: 0.72rem 0.95rem;
+  border-radius: 0.625rem;
+  background: rgb(15 23 42 / 75%);
+  border: 1px solid rgb(148 163 184 / 20%);
+  color: #f8fafc;
+  font-size: 0.92rem;
+  outline: none;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.site-career-input::placeholder {
+  color: #64748b;
+}
+
+.site-career-input:hover {
+  border-color: rgb(148 163 184 / 36%);
+}
+
+.site-career-input:focus {
+  border-color: #3b82f6;
+  background: rgb(15 23 42 / 95%);
+  box-shadow: 0 0 0 3px rgb(59 130 246 / 20%);
+}
+
+.site-career-select {
+  appearance: none;
+  padding-right: 2.5rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2394a3b8'%3E%3Cpath d='M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1.25rem 1.25rem;
+  cursor: pointer;
+}
+
+.site-career-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgb(148 163 184 / 14%);
+}
+
+@media (min-width: 640px) {
+  .site-career-actions {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
+.site-career-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #94a3b8;
+  font-size: 0.8125rem;
+}
+
+.site-career-note strong {
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.site-career-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-left: auto;
+  min-width: 13rem;
+  padding: 0.78rem 1.65rem;
+  border-radius: 0.75rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.site-send-icon {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-career-submit:hover .site-send-icon,
+.site-career-submit:focus-visible .site-send-icon {
+  transform: translate(3px, -2px) rotate(-8deg);
+}
+
+/* Celebratory Success Modal Popup */
+.site-success-modal {
+  text-align: center;
+  padding: 0.5rem 0.25rem;
+}
+
+.site-success-icon {
+  display: grid;
+  place-items: center;
+  width: 4.5rem;
+  height: 4.5rem;
+  margin: 0 auto 1.25rem;
+  border-radius: 9999px;
+  background: rgb(16 185 129 / 14%);
+  border: 1px solid rgb(16 185 129 / 35%);
+  color: #34d399;
+  box-shadow: 0 0 0 8px rgb(16 185 129 / 6%);
+}
+
+/* Uniform button hover transitions matching Employee Login (primary) & Let's Talk (secondary) */
+main button:not([aria-label^="Go to testimonial"]):not(.site-resume-clear),
+main a[class*="rounded-lg"][class*="bg-"],
+.site-cta-btn {
+  transition:
+    background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+main button:not([aria-label^="Go to testimonial"]):not(.site-resume-clear):not(:disabled):active,
+main a[class*="rounded-lg"][class*="bg-"]:active,
+.site-cta-btn:active {
+  transform: translateY(1px);
+}
+
+.site-btn-arrow {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+main a:hover .site-btn-arrow,
+main button:hover .site-btn-arrow,
+.site-service-card:hover .site-btn-arrow,
+.site-portfolio-card:hover .site-btn-arrow,
+.site-insight-card:hover .site-btn-arrow,
+.site-cta-btn:hover .site-btn-arrow {
+  transform: translateX(4px);
+}
+
+.site-cta-primary,
+main a.bg-brand-600,
+main button.bg-brand-600 {
+  background: #2563eb;
+  border: 1px solid #2563eb;
+  box-shadow: 0 5px 14px rgb(37 99 235 / 24%);
+  color: #fff;
 }
 
 .site-cta-primary:hover,
 .site-cta-primary:focus-visible,
 main a.bg-brand-600:hover,
-main button.bg-brand-600:hover {
-  transform: translateY(-2px);
-  background-color: #2563eb;
-  box-shadow: 0 14px 30px -8px rgb(37 99 235 / 48%);
+main a.bg-brand-600:focus-visible,
+main button.bg-brand-600:hover,
+main button.bg-brand-600:focus-visible {
+  color: #fff;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  box-shadow: 0 7px 18px rgb(37 99 235 / 32%);
+  transform: translateY(-1px);
 }
 
-.site-cta-primary:hover span,
-main a.bg-brand-600:hover span {
-  transform: translateX(4px);
+.site-cta-secondary,
+main a[href="/careers"].bg-transparent,
+main a[href*="page=careers"].bg-transparent,
+main a[href="/contact"].bg-transparent,
+main a[href*="page=contact"].bg-transparent,
+main button.border {
+  color: #f1f5f9;
+  background: rgb(255 255 255 / 4%);
+  border: 1px solid rgb(148 163 184 / 34%);
 }
 
 .site-cta-secondary:hover,
 .site-cta-secondary:focus-visible,
 main a[href="/careers"].bg-transparent:hover,
+main a[href="/careers"].bg-transparent:focus-visible,
 main a[href*="page=careers"].bg-transparent:hover,
+main a[href*="page=careers"].bg-transparent:focus-visible,
 main a[href="/contact"].bg-transparent:hover,
-main a[href*="page=contact"].bg-transparent:hover {
-  transform: translateY(-2px);
-  color: #2563eb;
-  border-color: rgb(37 99 235 / 65%);
-  background-color: rgb(37 99 235 / 8%);
-  box-shadow: 0 12px 26px -12px rgb(37 99 235 / 26%);
-}
-
-.dark .site-cta-secondary:hover,
-.dark .site-cta-secondary:focus-visible,
-.dark main a[href="/careers"].bg-transparent:hover,
-.dark main a[href*="page=careers"].bg-transparent:hover,
-.dark main a[href="/contact"].bg-transparent:hover,
-.dark main a[href*="page=contact"].bg-transparent:hover {
-  color: #60a5fa;
+main a[href="/contact"].bg-transparent:focus-visible,
+main a[href*="page=contact"].bg-transparent:hover,
+main a[href*="page=contact"].bg-transparent:focus-visible,
+main button.border:hover,
+main button.border:focus-visible {
+  color: #bfdbfe;
+  background: rgb(59 130 246 / 14%);
   border-color: rgb(96 165 250 / 70%);
-  background-color: rgb(59 130 246 / 14%);
-  box-shadow: 0 12px 28px -12px rgb(59 130 246 / 35%);
+  box-shadow: 0 10px 24px -10px rgb(59 130 246 / 38%);
+  transform: translateY(-1px);
 }
 
 /* Portfolio cards: separate default bottom caption and hover overlay so they never overlap */
@@ -1476,37 +1745,36 @@ main a[href*="page=contact"].bg-transparent:hover {
 /* Technology with a purpose: SVG tick draw-in + synchronized slide from right to resting place */
 .site-purpose-section .site-purpose-left {
   opacity: 0;
-  transform: translateX(42px);
+  transform: translateX(72px);
   transition:
-    opacity 720ms cubic-bezier(0.22, 1, 0.36, 1) 180ms,
-    transform 780ms cubic-bezier(0.22, 1, 0.36, 1) 180ms;
+    opacity 780ms cubic-bezier(0.22, 1, 0.36, 1) 180ms,
+    transform 880ms cubic-bezier(0.22, 1, 0.36, 1) 180ms;
 }
 
-.site-purpose-section.is-visible .site-purpose-left,
-.site-purpose-section .site-purpose-left.is-visible {
+.site-purpose-section.is-visible .site-purpose-left {
   opacity: 1;
   transform: translateX(0);
 }
 
 .site-purpose-tick {
-  transform: scale(0.72);
+  transform: scale(0.7);
   transition:
-    transform 420ms cubic-bezier(0.22, 1, 0.36, 1) var(--purpose-delay, 0ms),
-    background-color 360ms ease var(--purpose-delay, 0ms),
-    color 360ms ease var(--purpose-delay, 0ms),
-    box-shadow 420ms ease var(--purpose-delay, 0ms);
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1) var(--purpose-delay, 0ms),
+    background-color 380ms ease var(--purpose-delay, 0ms),
+    color 380ms ease var(--purpose-delay, 0ms),
+    box-shadow 440ms ease var(--purpose-delay, 0ms);
 }
 
 .site-tick-svg path {
   stroke-dasharray: 28;
   stroke-dashoffset: 28;
-  transition: stroke-dashoffset 500ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--purpose-delay, 0ms) + 80ms);
+  transition: stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--purpose-delay, 0ms) + 80ms);
 }
 
 .site-purpose-label {
   display: inline-block;
   opacity: 0;
-  transform: translateX(30px);
+  transform: translateX(28px);
   transition:
     opacity 540ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--purpose-delay, 0ms) + 120ms),
     transform 580ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--purpose-delay, 0ms) + 120ms);
@@ -1514,15 +1782,9 @@ main a[href*="page=contact"].bg-transparent:hover {
 
 .site-purpose-section.is-visible .site-purpose-tick {
   transform: scale(1);
-  background-color: rgb(37 99 235 / 16%);
-  color: #2563eb;
-  box-shadow: 0 0 0 4px rgb(59 130 246 / 12%);
-}
-
-.dark .site-purpose-section.is-visible .site-purpose-tick {
-  background-color: rgb(59 130 246 / 22%);
+  background-color: rgb(59 130 246 / 24%);
   color: #60a5fa;
-  box-shadow: 0 0 0 4px rgb(59 130 246 / 16%);
+  box-shadow: 0 0 0 4px rgb(59 130 246 / 18%);
 }
 
 .site-purpose-section.is-visible .site-tick-svg path {
@@ -1543,12 +1805,6 @@ main a[href*="page=contact"].bg-transparent:hover {
     transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 280ms ease,
     box-shadow 320ms ease;
-}
-
-html:not(.dark) .site-tech-card,
-html:not(.dark) .site-insight-card {
-  border-color: rgb(203 213 225 / 80%);
-  box-shadow: 0 12px 28px -16px rgb(15 23 42 / 14%);
 }
 
 .site-tech-card.is-visible:hover,

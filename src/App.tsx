@@ -380,14 +380,22 @@ export function App() {
     if (logoutPending) return;
     setLogoutPending(true);
     try {
-      await api("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
+      await api("/api/auth/logout", { method: "POST", body: JSON.stringify({}) }).catch(() => undefined);
       try {
         const session = await api<{ csrfToken?: string }>("/api/auth/me");
         if (!session.csrfToken) setCsrfToken("");
       } catch {
         setCsrfToken("");
       }
+    } finally {
+      try {
+        window.sessionStorage.removeItem("metaminds-candidate-invite");
+      } catch {
+        // Ignore storage restrictions.
+      }
       setUser(null);
+      setPrefilledIdentifier("");
+      setSubmission(null);
       setSection("overview");
       setMenuOpen(false);
       setNotificationsOpen(false);
@@ -396,10 +404,7 @@ export function App() {
       setMessagesOpen(false);
       setResetMode(false);
       setError("");
-    } catch (caught) {
-      notify(caught instanceof Error ? caught.message : "Unable to sign out.", "error");
-    } finally {
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 360));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 260));
       setLogoutPending(false);
     }
   }
@@ -529,6 +534,7 @@ export function App() {
           title={section === "settings" && user.role === "team_lead" ? "Team Lead settings" : sectionTitles[section]}
           unreadCount={unreadCount}
           emailConfigured={emailConfigured}
+          notify={notify}
           onMenu={() => setMenuOpen(true)}
           onNotifications={() => setNotificationsOpen(true)}
           onNavigate={setSection}
@@ -557,7 +563,14 @@ export function App() {
           <ApplicationsPage notify={notify} />
         )}
         {section === "employees" && <DirectoryPage user={user} notify={notify} />}
-        {section === "profile" && <EmployeeProfilePage user={user} notify={notify} onPhotoChange={updatePhotoUrl} />}
+        {section === "profile" && (
+          <EmployeeProfilePage
+            user={user}
+            notify={notify}
+            onPhotoChange={updatePhotoUrl}
+            onProfileChange={(updates) => setUser((current) => (current ? { ...current, ...updates } : current))}
+          />
+        )}
         {section === "attendance" && <AttendancePage user={user} notify={notify} />}
         {section === "leave" && (user.role === "employee" ? <EmployeeLeavePage user={user} notify={notify} /> : <ManageLeavePage user={user} notify={notify} />)}
         {/* {section === "payroll" && user.role === "ceo" && <PayrollPage />} */}

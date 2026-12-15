@@ -8,3 +8,4 @@ export * from "./LoadingState";
 export * from "./CustomDatePicker";
 export * from "./CustomMonthPicker";
 export * from "./CustomSelect";
+export * from "./DocumentPreview";

@@ -25,8 +25,14 @@ export function resolveEmailLogoSrc(appUrl = "", logoUrl = "", useCidLogo = fals
 
 function brandLogoCell(appUrl, logoUrl = "", useCidLogo = false) {
   const logoSrc = resolveEmailLogoSrc(appUrl, logoUrl, useCidLogo);
-  return `<td style="width:68px;vertical-align:middle;padding-right:12px;">
-      <img src="${escapeHtml(logoSrc)}" width="64" height="44" alt="MetaMinds Pvt. Ltd. Logo" style="display:block;width:64px;height:44px;border-radius:10px;border:1px solid #dbe8f8;background:#ffffff;padding:3px 5px;object-fit:contain;" />
+  return `<td style="width:80px;vertical-align:middle;padding-right:14px;">
+      <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background:#ffffff;border:1px solid #d5e4f7;border-radius:11px;">
+        <tr>
+          <td style="padding:4px 6px;vertical-align:middle;text-align:center;">
+            <img src="${escapeHtml(logoSrc)}" width="68" height="44" border="0" alt="MetaMinds Pvt. Ltd. Logo" style="display:block;width:68px;height:44px;border:0;outline:none;text-decoration:none;font-size:11px;line-height:1.2;color:#1d4ed8;" />
+          </td>
+        </tr>
+      </table>
     </td>`;
 }
 
@@ -53,7 +59,8 @@ function emailLayout({ preheader, heading, content, appUrl = "", logoUrl = "", u
         ${content}
       </td></tr>
       <tr><td style="padding:18px 32px;border-top:1px solid #edf0f4;color:#718198;font-size:12px;line-height:1.6;">
-        This message was sent by MetaMinds Pvt. Ltd. Do not forward verification codes or share them with anyone.
+        MetaMinds Pvt. Ltd. &middot; Mangalagiri, Andhra Pradesh, India &middot; Support: support@metamindspvtltd.in<br/>
+        Official company portal notification. Do not forward private links or verification codes.
       </td></tr>
     </table>
   </body>
@@ -126,27 +133,41 @@ export function applicationInviteEmail({ name, inviteUrl, expiresAt, appUrl = ""
     }
   }
   const html = emailLayout({
-    preheader: "Official onboarding invitation from MetaMinds Pvt. Ltd. — complete your employee registration.",
+    preheader: "Official onboarding invitation from MetaMinds Pvt. Ltd. — keep your documents ready and complete registration.",
     heading: "Employee Onboarding Invitation",
     appUrl: resolvedAppUrl,
     logoUrl,
-    content: `<p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#53647a;">Hello ${safeName}, you have been invited by <strong>MetaMinds Pvt. Ltd.</strong> to complete your official employee onboarding and portal registration.</p>
-      <div style="margin:20px 0;padding:18px 20px;border:1px solid #dbe8f8;border-radius:12px;background:#f5f9ff;">
-        <div style="margin-bottom:8px;font-size:11px;font-weight:700;letter-spacing:1.3px;color:#2569b6;">WHAT THIS INVITATION IS FOR</div>
-        <p style="margin:0 0 10px;font-size:14px;line-height:1.65;color:#334d6e;">This private invitation link lets you submit your official hiring &amp; verification records for CEO approval and Employee ID issuance:</p>
-        <p style="margin:4px 0;font-size:13.5px;color:#40536b;">&bull; <strong>Step 1:</strong> Personal, residential &amp; emergency contact details with live camera headshot</p>
-        <p style="margin:4px 0;font-size:13.5px;color:#40536b;">&bull; <strong>Step 2:</strong> Email address verification using a one-time 6-character code</p>
-        <p style="margin:4px 0;font-size:13.5px;color:#40536b;">&bull; <strong>Step 3:</strong> Role, department, work mode &amp; portal password setup</p>
-        <!-- <p style="margin:4px 0;font-size:13.5px;color:#40536b;">&bull; <strong>Step 3:</strong> Role, department, work mode &amp; discussed compensation confirmation</p> -->
-        <p style="margin:4px 0;font-size:13.5px;color:#40536b;">&bull; <strong>Step 4:</strong> Encrypted educational certificates, PAN &amp; Aadhaar submission</p>
+    content: `<p style="margin:0 0 20px;font-size:16px;line-height:1.7;color:#334155;">Hello ${safeName}, you have been invited by <strong style="color:#0f172a;">MetaMinds Pvt. Ltd.</strong> to complete your official employee onboarding and portal registration.</p>
+      <div style="margin:22px 0;padding:22px 24px;border:1px solid #cde0fa;border-radius:14px;background:#f4f8ff;">
+        <div style="margin:0 0 10px;font-size:13px;font-weight:700;letter-spacing:0.9px;color:#1d4ed8;text-transform:uppercase;">What This Invitation Is For</div>
+        <p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:#1e3a5f;">This private, one-time link lets you submit your official hiring &amp; verification records for CEO review and Employee ID issuance:</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:14.5px;line-height:1.65;color:#283b54;">
+          <tr><td style="padding:0 0 10px;vertical-align:top;"><strong style="color:#1e3a8a;">Step 1 &mdash; Personal &amp; Camera Headshot:</strong> Enter your legal name, contact details, residential address, separate emergency contact, and capture a live photo.</td></tr>
+          <tr><td style="padding:0 0 10px;vertical-align:top;"><strong style="color:#1e3a8a;">Step 2 &mdash; Email Verification:</strong> Verify this email address using a 6-character one-time code.</td></tr>
+          <tr><td style="padding:0 0 10px;vertical-align:top;"><strong style="color:#1e3a8a;">Step 3 &mdash; Role &amp; Portal Setup:</strong> Select your position, department, work mode, and set your portal sign-in password.</td></tr>
+          <tr><td style="padding:0;vertical-align:top;"><strong style="color:#1e3a8a;">Step 4 &mdash; Encrypted Documents:</strong> Upload your academic &amp; KYC documents for CEO approval.</td></tr>
+        </table>
       </div>
-      <p style="margin:0 0 18px;font-size:14px;line-height:1.7;color:#53647a;">This private link is unique to your email address and expires on <strong>${safeExpiry}</strong>.</p>
-      <p style="margin:22px 0 0;"><a href="${safeInviteUrl}" style="display:inline-block;padding:12px 22px;border-radius:9px;background:#3987e8;color:#fff;text-decoration:none;font-size:14px;font-weight:700;">Continue Registration</a></p>
-      <p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#718096;">If you were not expecting this invitation from MetaMinds Pvt. Ltd., you can safely ignore this email. This link can only be used once.</p>`,
+      <div style="margin:22px 0;padding:20px 24px;border:1px solid #dce6f2;border-radius:14px;background:#f9fbfd;">
+        <div style="margin:0 0 10px;font-size:14px;font-weight:700;letter-spacing:0.4px;color:#0f2947;">Keep All Required Documents Ready Before Starting</div>
+        <p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#475569;">Please prepare clear scans or photos (<strong>PDF, JPG, PNG, or WebP</strong>, max 2&nbsp;MB per file) plus working camera access:</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:14.5px;line-height:1.65;color:#334155;">
+          <tr><td style="padding:0 0 6px;">&bull; <strong>10th / SSC Certificate</strong> (marks memo or pass certificate)</td></tr>
+          <tr><td style="padding:0 0 6px;">&bull; <strong>Intermediate / 12th Certificate</strong></td></tr>
+          <tr><td style="padding:0 0 6px;">&bull; <strong>UG / Higher Education Certificate</strong> (degree or consolidated memo)</td></tr>
+          <tr><td style="padding:0 0 6px;">&bull; <strong>PAN Card</strong> (Front &amp; Back)</td></tr>
+          <tr><td style="padding:0 0 6px;">&bull; <strong>Aadhaar Card</strong> (Front &amp; Back)</td></tr>
+          <tr><td style="padding:0 0 6px;">&bull; <strong>Experienced Interns Only:</strong> Experience Letter, Pay Slip &amp; Offer Letter</td></tr>
+          <tr><td style="padding:0;">&bull; <strong>Working Camera / Webcam:</strong> Required for your live profile headshot in Step 1</td></tr>
+        </table>
+      </div>
+      <p style="margin:0 0 20px;font-size:14.5px;line-height:1.7;color:#475569;">This private link is unique to your email address and expires on <strong style="color:#0f172a;">${safeExpiry}</strong>.</p>
+      <p style="margin:22px 0 0;"><a href="${safeInviteUrl}" style="display:inline-block;padding:13px 24px;border-radius:10px;background:#2563eb;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;letter-spacing:0.2px;">Continue Registration</a></p>
+      <p style="margin:20px 0 0;font-size:13.5px;line-height:1.6;color:#64748b;">If you were not expecting this invitation from MetaMinds Pvt. Ltd., you can safely ignore this email. This link can only be used once.</p>`,
   });
   return {
     subject: "Employee Onboarding Invitation | MetaMinds Pvt. Ltd.",
-    text: `Hello ${name},\n\nYou have been invited by MetaMinds Pvt. Ltd. to complete your official employee onboarding and portal registration (profile & camera headshot, email OTP verification, role/department setup, and encrypted KYC/academic documents) for CEO approval and Employee ID issuance.\n\nOpen this one-time private link by ${expiresAt}:\n${inviteUrl}\n\nIf you were not expecting this invitation, you can safely ignore this email.`,
+    text: `Hello ${name},\n\nYou have been invited by MetaMinds Pvt. Ltd. to complete your official employee onboarding and portal registration (personal details & live headshot, email OTP verification, role/department setup, and encrypted academic/KYC submission).\n\nKeep all required documents ready before starting (PDF, JPG, PNG, or WebP, max 2 MB each):\n- 10th / SSC Certificate\n- Intermediate / 12th Certificate\n- UG / Higher Education Certificate\n- PAN Card (Front & Back)\n- Aadhaar Card (Front & Back)\n- Experienced Interns Only: Experience Letter, Pay Slip & Offer Letter\n- Working Camera / Webcam for live headshot capture\n\nOpen this one-time private link by ${expiresAt}:\n${inviteUrl}\n\nIf you were not expecting this invitation, you can safely ignore this email.`,
     html,
   };
 }
@@ -199,6 +220,53 @@ export function portalNoticeEmail({ heading, preheader, message, ctaLabel, ctaUr
   return {
     subject: heading,
     text: ctaUrl ? `${message}\n\n${ctaUrl}` : message,
+    html,
+  };
+}
+
+export function passwordChangeCodeEmail({ name, code, expiryMinutes = 10, appUrl = "", logoUrl = "" }) {
+  const safeName = escapeHtml(name || "Team Member");
+  const safeCode = escapeHtml(code);
+  const html = emailLayout({
+    preheader: "Your 4-digit MetaMinds password update verification code",
+    heading: "Confirm your password update",
+    appUrl,
+    logoUrl,
+    content: `<p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">Hello ${safeName}, enter this 4-digit security verification code in MetaMinds Portal Settings to confirm your password update.</p>
+        <div style="margin:24px 0;padding:20px 16px;border:1px solid #dbe8f8;border-radius:12px;background:#f5f9ff;text-align:center;">
+          <div style="margin-bottom:8px;font-size:11px;font-weight:700;letter-spacing:1.4px;color:#7186a1;">4-DIGIT VERIFICATION CODE</div>
+          <div style="font-family:Consolas,monospace;font-size:36px;font-weight:700;letter-spacing:10px;color:#2569b6;">${safeCode}</div>
+        </div>
+        <p style="margin:0;font-size:14px;line-height:1.7;color:#53647a;">This code expires in ${Number(expiryMinutes)} minutes. If you did not initiate a password change, cancel the request and contact your administrator.</p>`,
+  });
+  return {
+    subject: "Confirm Password Update | MetaMinds Pvt. Ltd.",
+    text: `Hello ${name || "Team Member"}, your 4-digit MetaMinds password update verification code is ${code}. It expires in ${expiryMinutes} minutes. Do not share this code with anyone.`,
+    html,
+  };
+}
+
+export function loginRestrictedEmail({ name, employeeId = "", appUrl = "", logoUrl = "" }) {
+  const safeName = escapeHtml(name || "Team Member");
+  const safeEmployeeId = escapeHtml(employeeId);
+  const idDetail = safeEmployeeId ? ` (Employee ID: <strong>${safeEmployeeId}</strong>)` : "";
+  const idText = employeeId ? ` (Employee ID: ${employeeId})` : "";
+  const html = emailLayout({
+    preheader: "Update regarding your MetaMinds portal login access",
+    heading: "Portal Access Update",
+    appUrl,
+    logoUrl,
+    content: `<p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">Hello ${safeName},</p>
+        <p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">We are writing to inform you politely that your <strong>MetaMinds Pvt. Ltd.</strong> employee portal login access${idDetail} has been restricted by administration.</p>
+        <div style="margin:22px 0;padding:18px 20px;border:1px solid #e2e9f1;border-radius:12px;background:#fafbfd;">
+          <div style="margin-bottom:6px;font-size:11px;font-weight:700;letter-spacing:1.3px;color:#7186a1;">WHAT THIS MEANS</div>
+          <p style="margin:0;font-size:14px;line-height:1.65;color:#40536b;">You will no longer be able to sign in to the employee portal. If you are resigning or transitioning from MetaMinds Pvt. Ltd. and need any assistance with your records or clearance, please contact HR or management at <a href="mailto:support@metamindspvtltd.in" style="color:#2569b6;text-decoration:none;font-weight:600;">support@metamindspvtltd.in</a>.</p>
+        </div>
+        <p style="margin:0;font-size:14px;line-height:1.7;color:#53647a;">Thank you for your contributions and time with MetaMinds Pvt. Ltd. We wish you all the very best.</p>`,
+  });
+  return {
+    subject: "Portal Access Restricted | MetaMinds Pvt. Ltd.",
+    text: `Hello ${name || "Team Member"},\n\nWe are writing to inform you politely that your MetaMinds Pvt. Ltd. employee portal login access${idText} has been restricted by administration.\n\nIf you are resigning or need assistance regarding your records or clearance, please reach out to HR or management at support@metamindspvtltd.in.\n\nThank you for your time with MetaMinds Pvt. Ltd.`,
     html,
   };
 }
