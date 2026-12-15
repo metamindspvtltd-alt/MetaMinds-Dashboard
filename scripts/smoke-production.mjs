@@ -17,6 +17,11 @@ async function getFreePort() {
   return port;
 }
 
+const startupTimeoutMs = Number(process.env.SMOKE_STARTUP_TIMEOUT_MS || 30_000);
+assert.ok(
+  Number.isSafeInteger(startupTimeoutMs) && startupTimeoutMs > 0,
+  "SMOKE_STARTUP_TIMEOUT_MS must be a positive integer.",
+);
 const port = await getFreePort();
 const dataDir = await mkdtemp(join(tmpdir(), "metaminds-production-smoke-"));
 const server = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
@@ -49,16 +54,32 @@ server.stderr.on("data", (chunk) => { serverErrors += chunk; });
 try {
   const baseUrl = `http://127.0.0.1:${port}`;
   let ready = false;
-  for (let attempt = 0; attempt < 80 && !ready; attempt += 1) {
+  let lastProbeFailure = "no health response received";
+  const startupDeadline = Date.now() + startupTimeoutMs;
+  while (!ready && Date.now() < startupDeadline) {
     if (server.exitCode !== null) throw new Error(`Production server exited early:\n${serverErrors}`);
     try {
-      const response = await fetch(`${baseUrl}/api/health`);
+      const remainingMs = startupDeadline - Date.now();
+      const response = await fetch(`${baseUrl}/api/health`, {
+        signal: AbortSignal.timeout(Math.min(1000, remainingMs)),
+      });
       ready = response.ok;
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      lastProbeFailure = ready
+        ? ""
+        : `health endpoint returned HTTP ${response.status}`;
+      await response.body?.cancel();
+    } catch (error) {
+      lastProbeFailure = error instanceof Error ? error.message : String(error);
+    }
+    if (!ready) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100, Math.max(0, startupDeadline - Date.now()))));
     }
   }
-  assert.equal(ready, true, `Production server did not start:\n${serverErrors}`);
+  assert.equal(
+    ready,
+    true,
+    `Production server did not become ready within ${startupTimeoutMs}ms. Last health probe: ${lastProbeFailure}.\n${serverErrors || "(no server stderr output)"}`,
+  );
 
   const healthResponse = await fetch(`${baseUrl}/api/health`);
   assert.match(healthResponse.headers.get("content-type") || "", /application\/json/);
