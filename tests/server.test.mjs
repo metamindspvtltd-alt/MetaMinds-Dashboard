@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hashPassword } from "../src/domain.mjs";
-import { computeTotpCode } from "../src/authenticator.mjs";
 
 let child;
 let baseUrl;
@@ -55,30 +54,8 @@ async function request(path, { jar, csrf, method = "GET", body, headers: customH
   return { status: response.status, payload, response };
 }
 
-function storedTotpSecret(database, directory, email) {
-  const encrypted = database.prepare("SELECT totp_secret_enc FROM users WHERE email = ?").get(email)?.totp_secret_enc;
-  assert.ok(encrypted, `Expected an authenticator secret for ${email}.`);
-  const [iv, tag, ciphertext] = encrypted.split(".").map((value) => Buffer.from(value, "base64url"));
-  const decipher = createDecipheriv("aes-256-gcm", readFileSync(join(directory, ".application-key")), iv);
-  decipher.setAuthTag(tag);
-  return JSON.parse(Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")).secret;
-}
-
-async function loginWithAuthenticator(options, { database = adminDb, directory = dataDir } = {}) {
-  const login = await request("/api/auth/login", options);
-  if (!login.payload.authenticatorRequired) return login;
-  const secret = login.payload.setupRequired
-    ? login.payload.manualKey
-    : storedTotpSecret(database, directory, login.payload.expectedEmail);
-  return request("/api/auth/login/authenticator", {
-    ...options,
-    method: "POST",
-    body: {
-      challengeToken: login.payload.challengeToken,
-      authenticatorEmail: login.payload.expectedEmail,
-      code: computeTotpCode(secret),
-    },
-  });
+async function loginWithAuthenticator(options) {
+  return request("/api/auth/login", options);
 }
 
 async function waitForServer() {
@@ -1806,25 +1783,9 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
       body: JSON.stringify({ identifier: "ceo@test.local", password: "Ceo-Test-Pass-9876!" }),
     });
     assert.equal(loginRes.status, 200);
-    const challenge = await loginRes.json();
-    assert.equal(challenge.authenticatorRequired, true);
-    const authenticatorRes = await fetch(`${restarted.url}/api/auth/login/authenticator`, {
-      method: "POST",
-      headers: {
-        Origin: "http://localhost:5173",
-        "Content-Type": "application/json",
-        "X-CSRF-Token": meJson.csrfToken,
-        Cookie: Object.entries(jar).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("; "),
-      },
-      body: JSON.stringify({
-        challengeToken: challenge.challengeToken,
-        authenticatorEmail: challenge.expectedEmail,
-        code: computeTotpCode(challenge.manualKey),
-      }),
-    });
-    assert.equal(authenticatorRes.status, 200);
-    applyCookies(jar, authenticatorRes);
-    const loginJson = await authenticatorRes.json();
+    applyCookies(jar, loginRes);
+    const loginJson = await loginRes.json();
+    assert.equal(loginJson.authenticatorRequired, undefined);
 
     const saveEmailJsRes = await fetch(`${restarted.url}/api/settings/email/emailjs`, {
       method: "POST",
@@ -1985,17 +1946,8 @@ test("Task/event notifications, strict application validation, approved Authenti
       body: { identifier: "ceo@iso.test", password: "IsoCeoPass!9876" },
     });
     assert.equal(ceoLogin.status, 200);
-    assert.equal(ceoLogin.payload.authenticatorRequired, true, "CEO accounts must also complete MFA.");
-    const ceoVerifiedLogin = await request("/api/auth/login/authenticator", {
-      jar: ceoJar, csrf: ceoMe.payload.csrfToken, url: isoUrl, method: "POST",
-      body: {
-        challengeToken: ceoLogin.payload.challengeToken,
-        authenticatorEmail: ceoLogin.payload.expectedEmail,
-        code: computeTotpCode(ceoLogin.payload.manualKey),
-      },
-    });
-    assert.equal(ceoVerifiedLogin.status, 200);
-    const ceoCsrf = ceoVerifiedLogin.payload.csrfToken;
+    assert.equal(ceoLogin.payload.authenticatorRequired, undefined);
+    const ceoCsrf = ceoLogin.payload.csrfToken;
     const adminCtx = { jar: ceoJar, csrf: ceoCsrf, url: isoUrl };
 
     // 1. Strict rule: Legal name and phone cannot match Emergency contact details; discussedSalary is optional
@@ -2056,95 +2008,43 @@ test("Task/event notifications, strict application validation, approved Authenti
     const aDecipher = createDecipheriv("aes-256-gcm", readFileSync(join(isoDir, ".application-key")), aIv);
     aDecipher.setAuthTag(aTag);
     const approvedMailObj = JSON.parse(Buffer.concat([aDecipher.update(aCipher), aDecipher.final()]).toString("utf8"));
-    assert.match(approvedMailObj.html, /Google Authenticator/i);
-    assert.match(approvedMailObj.html, /Microsoft Authenticator/i);
-    assert.match(approvedMailObj.html, /Use the exact same email given to the company/i);
+    assert.doesNotMatch(approvedMailObj.html, /AUTHENTICATOR APP SETUP REQUIRED/i);
+    assert.ok(approvedMailObj.html.includes("Proceed to Sign In"));
     assert.ok(approvedMailObj.html.includes("MetaMinds Pvt. Ltd. Logo"));
     assert.ok(approvedMailObj.html.includes("deepak.mfa@example.test"));
 
-    // 2. Every role and every new login session requires Authenticator verification.
+    // 2. Direct password sign-in succeeds immediately without an Authenticator challenge.
     const mfaJar = {};
     const mfaMe = await request("/api/auth/me", { jar: mfaJar, url: isoUrl });
-    const mfaStep1 = await request("/api/auth/login", {
+    const verifiedLogin = await request("/api/auth/login", {
       jar: mfaJar, csrf: mfaMe.payload.csrfToken, url: isoUrl, method: "POST",
       headers: { "x-test-date": "2026-11-04", "x-test-time": "11:30" },
       body: { identifier: approvedEmp.payload.employeeId, password: "Synthetic strong password 4321!" },
     });
-    assert.equal(mfaStep1.status, 200);
-    assert.equal(mfaStep1.payload.authenticatorRequired, true);
-    assert.equal(mfaStep1.payload.setupRequired, true);
-    assert.equal(mfaStep1.payload.expectedEmail, "deepak.mfa@example.test");
-    assert.ok(mfaStep1.payload.manualKey && mfaStep1.payload.qrSvg.startsWith("<svg "));
-    assert.equal((await request("/api/auth/me", { jar: mfaJar, url: isoUrl })).payload.user, null);
-
-    const mismatchAttempt = await request("/api/auth/login/authenticator", {
-      jar: mfaJar, csrf: mfaMe.payload.csrfToken, url: isoUrl, method: "POST",
-      headers: { "x-test-date": "2026-11-04", "x-test-time": "11:30" },
-      body: {
-        challengeToken: mfaStep1.payload.challengeToken,
-        authenticatorEmail: "personal-wrong@gmail.com",
-        code: computeTotpCode(mfaStep1.payload.manualKey),
-      },
-    });
-    assert.equal(mismatchAttempt.status, 400);
-    assert.match(mismatchAttempt.payload.error, /Use the same email given to the company/i);
-
-    const verifiedLogin = await request("/api/auth/login/authenticator", {
-      jar: mfaJar, csrf: mfaMe.payload.csrfToken, url: isoUrl, method: "POST",
-      headers: { "x-test-date": "2026-11-04", "x-test-time": "11:30" },
-      body: {
-        challengeToken: mfaStep1.payload.challengeToken,
-        authenticatorEmail: "deepak.mfa@example.test",
-        code: computeTotpCode(mfaStep1.payload.manualKey),
-      },
-    });
     assert.equal(verifiedLogin.status, 200, JSON.stringify(verifiedLogin.payload));
+    assert.equal(verifiedLogin.payload.authenticatorRequired, undefined);
     assert.equal(verifiedLogin.payload.user.email, "deepak.mfa@example.test");
 
-    // Same-day re-login still requires Authenticator verification.
+    // Same-day and next-day re-login also succeed directly without Authenticator verification.
     const sameDayJar = {};
     const sameDayMe = await request("/api/auth/me", { jar: sameDayJar, url: isoUrl });
-    const sameDayRelogin = await request("/api/auth/login", {
+    const sameDayVerified = await request("/api/auth/login", {
       jar: sameDayJar, csrf: sameDayMe.payload.csrfToken, url: isoUrl, method: "POST",
       headers: { "x-test-date": "2026-11-04", "x-test-time": "16:30" },
       body: { identifier: "deepak.mfa@example.test", password: "Synthetic strong password 4321!" },
-    });
-    assert.equal(sameDayRelogin.status, 200);
-    assert.equal(sameDayRelogin.payload.authenticatorRequired, true);
-    assert.equal((await request("/api/auth/me", { jar: sameDayJar, url: isoUrl })).payload.user, null);
-    const sameDayVerified = await request("/api/auth/login/authenticator", {
-      jar: sameDayJar, csrf: sameDayMe.payload.csrfToken, url: isoUrl, method: "POST",
-      headers: { "x-test-date": "2026-11-04", "x-test-time": "16:30" },
-      body: {
-        challengeToken: sameDayRelogin.payload.challengeToken,
-        authenticatorEmail: "deepak.mfa@example.test",
-        code: computeTotpCode(storedTotpSecret(isoDb, isoDir, "deepak.mfa@example.test")),
-      },
     });
     assert.equal(sameDayVerified.status, 200);
+    assert.equal(sameDayVerified.payload.authenticatorRequired, undefined);
 
-    // An out-of-office-hours login also requires the registered authenticator.
     const nextDayJar = {};
     const nextDayMe = await request("/api/auth/me", { jar: nextDayJar, url: isoUrl });
-    const nextDayStep1 = await request("/api/auth/login", {
+    const nextDayVerified = await request("/api/auth/login", {
       jar: nextDayJar, csrf: nextDayMe.payload.csrfToken, url: isoUrl, method: "POST",
       headers: { "x-test-date": "2026-11-05", "x-test-time": "07:15" },
       body: { identifier: "deepak.mfa@example.test", password: "Synthetic strong password 4321!" },
     });
-    assert.equal(nextDayStep1.status, 200);
-    assert.equal(nextDayStep1.payload.authenticatorRequired, true);
-    assert.equal(nextDayStep1.payload.setupRequired, false);
-    assert.equal(nextDayStep1.payload.manualKey, undefined);
-    const nextDayVerified = await request("/api/auth/login/authenticator", {
-      jar: nextDayJar, csrf: nextDayMe.payload.csrfToken, url: isoUrl, method: "POST",
-      headers: { "x-test-date": "2026-11-05", "x-test-time": "07:15" },
-      body: {
-        challengeToken: nextDayStep1.payload.challengeToken,
-        authenticatorEmail: "deepak.mfa@example.test",
-        code: computeTotpCode(storedTotpSecret(isoDb, isoDir, "deepak.mfa@example.test")),
-      },
-    });
     assert.equal(nextDayVerified.status, 200);
+    assert.equal(nextDayVerified.payload.authenticatorRequired, undefined);
 
     // 3. Notifications for Admin Future Events & Team Lead tasks/events to fellow team members
     const deepakEmpRow = isoDb.prepare("SELECT id, user_id FROM employees WHERE employee_id = ?").get(approvedEmp.payload.employeeId);

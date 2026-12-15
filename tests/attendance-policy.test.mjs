@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hashPassword } from "../src/domain.mjs";
-import { computeTotpCode } from "../src/authenticator.mjs";
 
 let child;
 let baseUrl;
@@ -67,20 +66,8 @@ async function signIn(jar, identifier, password) {
     body: { identifier, password },
   });
   assert.equal(login.status, 200);
-  assert.equal(login.payload.authenticatorRequired, true);
-
-  const verification = await request("/api/auth/login/authenticator", {
-    jar,
-    csrf: anonymousSession.payload.csrfToken,
-    method: "POST",
-    body: {
-      challengeToken: login.payload.challengeToken,
-      authenticatorEmail: login.payload.expectedEmail,
-      code: computeTotpCode(login.payload.manualKey),
-    },
-  });
-  assert.equal(verification.status, 200);
-  return verification.payload.csrfToken;
+  assert.equal(login.payload.authenticatorRequired, undefined);
+  return login.payload.csrfToken;
 }
 
 async function waitForServer() {

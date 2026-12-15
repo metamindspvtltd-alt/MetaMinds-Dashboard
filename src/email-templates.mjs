@@ -166,25 +166,12 @@ export function applicationApprovedEmail({ name, employeeId, email = "", appUrl,
           <div style="margin-bottom:6px;font-size:11px;font-weight:700;letter-spacing:1.5px;color:#7186a1;">YOUR OFFICIAL EMPLOYEE ID</div>
           <div style="font-family:Consolas,monospace;font-size:32px;font-weight:800;letter-spacing:2px;color:#2569b6;">${safeEmployeeId}</div>
         </div>
-        <p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#53647a;">You can now sign in to the MetaMinds People Portal using this Employee ID (<strong>${safeEmployeeId}</strong>) or your registered email address (<strong>${safeEmail}</strong>), along with the password you created during registration.</p>
-        <div style="margin:22px 0;padding:18px 20px;border:1px solid #dbe8f8;border-radius:12px;background:#f8fbff;">
-          <div style="margin-bottom:8px;font-size:11px;font-weight:700;letter-spacing:1.3px;color:#2569b6;">AUTHENTICATOR APP SETUP REQUIRED</div>
-          <p style="margin:0 0 10px;font-size:13.5px;line-height:1.65;color:#334d6e;">MetaMinds requires a 6-digit Authenticator verification code every time you sign in.</p>
-          <p style="margin:4px 0;font-size:13.5px;color:#40536b;"><strong>Best Authenticator Apps:</strong> <strong>Google Authenticator</strong> (recommended) or <strong>Microsoft Authenticator</strong> — any standard TOTP Authenticator app works.</p>
-          <p style="margin:8px 0 4px;font-size:13.5px;color:#40536b;"><strong>Step 1 — Download:</strong> Install <strong>Google Authenticator</strong> or <strong>Microsoft Authenticator</strong> from Google Play Store (Android) or Apple App Store (iPhone).</p>
-          <p style="margin:4px 0;font-size:13.5px;color:#40536b;"><strong>Step 2 — Use Company Email in App:</strong> Sign into / label the Authenticator account using your exact registered email: <strong>${safeEmail}</strong>.</p>
-          <p style="margin:4px 0;font-size:13.5px;color:#40536b;"><strong>Step 3 — Link MetaMinds at First Sign-In:</strong> Sign in to the MetaMinds Portal, scan the QR code shown on screen (or enter the Manual Setup Key), and enter your 6-digit code.</p>
-          <p style="margin:4px 0;font-size:13.5px;color:#40536b;"><strong>Step 4 — Verify Every Time:</strong> Keep your Authenticator app available. You will need its current 6-digit code for every new sign-in.</p>
-        </div>
-        <div style="margin:18px 0 22px;padding:14px 16px;border:1px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#92400e;">
-          <strong style="display:block;margin-bottom:4px;font-size:13px;">&#9888;&#65039; WARNING: Use the exact same email given to the company</strong>
-          <span style="font-size:13px;line-height:1.6;">The email used in your Authenticator app and verification prompt must match <strong>${safeEmail}</strong>. Using any other Gmail/email address will trigger a mismatch warning and prevent sign-in.</span>
-        </div>
+        <p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#53647a;">You can now sign in directly to the MetaMinds People Portal using this Employee ID (<strong>${safeEmployeeId}</strong>) or your registered email address (<strong>${safeEmail}</strong>), along with the password you created during registration.</p>
         <p style="margin:22px 0 0;"><a href="${safePortalUrl}" style="display:inline-block;padding:12px 22px;border-radius:9px;background:#3987e8;color:#fff;text-decoration:none;font-size:14px;font-weight:700;">Proceed to Sign In</a></p>`,
   });
   return {
     subject: `Employee Account Approved · Employee ID: ${employeeId} | MetaMinds Pvt. Ltd.`,
-    text: `Hello ${name}, your employee account has been approved by the CEO! Your official Employee ID is ${employeeId}.\n\nAUTHENTICATOR SETUP REQUIRED:\n1. Download Google Authenticator (recommended) or Microsoft Authenticator from Google Play Store or App Store.\n2. Open the app using the exact same email given to MetaMinds: ${email || "your registered email"}.\n3. At your first sign-in at ${portalUrl}, scan the QR code or enter the Setup Key, confirm your email, and enter the 6-digit code.\n4. Keep your Authenticator app available; you need a current 6-digit code every time you sign in.\n\nWARNING: Use the exact same email given to the company (${email || "your registered email"}). If the Authenticator email and registered email do not match, login will be blocked.\n\nSign in here: ${portalUrl}`,
+    text: `Hello ${name}, your employee account has been approved by the CEO! Your official Employee ID is ${employeeId}.\n\nYou can now sign in using your Employee ID (${employeeId}) or your registered email (${email || "your registered email"}) with your registration password.\n\nSign in here: ${portalUrl}`,
     html,
   };
 }

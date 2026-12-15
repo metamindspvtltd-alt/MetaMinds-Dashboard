@@ -16,7 +16,7 @@ if (envPassword) {
     password: envPassword,
   });
   if (result.created) {
-    console.log(`CEO account created for ${result.email}. Enroll an authenticator at first sign-in and change the bootstrap password in Settings once configuration is complete.`);
+    console.log(`CEO account created for ${result.email}. Sign in at /admin/ and change the bootstrap password in Settings once configuration is complete.`);
   } else {
     console.log(`A CEO account already exists (${result.email}). Use the authenticated portal to manage access or rotate its password in Settings.`);
   }
@@ -72,7 +72,7 @@ try {
   const passwordHash = hashPassword(password);
   db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)").run(email, passwordHash);
   db.prepare("INSERT OR REPLACE INTO company_settings(key, value) VALUES ('admin_bootstrap_password_pending', 'true')").run();
-  console.log("CEO account created. Enroll an authenticator at first sign-in and update your password after setup.");
+  console.log("CEO account created. Sign in at /admin/ and update your password after setup.");
 } finally {
   rl.close();
 }

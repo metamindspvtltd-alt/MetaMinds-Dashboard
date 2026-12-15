@@ -38,7 +38,6 @@ import {
 } from "./email-templates.mjs";
 import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_ELAPSED_MINUTES, ATTENDANCE_MAX_ELAPSED_MINUTES } from "./attendance-automation.mjs";
 import { employeeSelfService } from "./hr-self-service.mjs";
-import { generateTotpSecret, buildTotpUri, verifyTotpCode, renderQrCodeSvg } from "./authenticator.mjs";
 import { clearBootstrapPasswordPending, ensureBootstrapAdminAccount } from "./admin-bootstrap.mjs";
 
 const employeePortalUrl = new URL("/employee/", appUrl).href;
@@ -2316,26 +2315,23 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
 
     let userRowId;
     const existingUser = db.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").get(application.email);
-    const initialTotpSecretEnc = encryptPayload({ secret: generateTotpSecret() });
     if (existingUser) {
       db.prepare(`
         UPDATE users
         SET password_hash = COALESCE(?, password_hash),
             role = 'employee',
-            active = ?,
-            totp_secret_enc = COALESCE(NULLIF(totp_secret_enc, ''), ?)
+            active = ?
         WHERE id = ?
-      `).run(application.password_hash, Number(accountActive), initialTotpSecretEnc, existingUser.id);
+      `).run(application.password_hash, Number(accountActive), existingUser.id);
       userRowId = existingUser.id;
     } else {
       const userResult = db.prepare(`
-        INSERT INTO users(email, password_hash, role, active, totp_secret_enc, totp_confirmed)
-        VALUES (?, ?, 'employee', ?, ?, 0)
+        INSERT INTO users(email, password_hash, role, active)
+        VALUES (?, ?, 'employee', ?)
       `).run(
         application.email,
         application.password_hash,
         Number(accountActive),
-        initialTotpSecretEnc,
       );
       userRowId = Number(userResult.lastInsertRowid);
     }
@@ -3024,98 +3020,9 @@ async function route(req, res, context, body, url) {
       fail(401, "Email/employee ID or password is incorrect.");
     }
 
-    {
-      let secret = "";
-      if (user.totp_secret_enc) {
-        try {
-          secret = decryptPayload(user.totp_secret_enc)?.secret || "";
-        } catch {
-          secret = "";
-        }
-      }
-      let setupRequired = !user.totp_confirmed;
-      if (!secret) {
-        secret = generateTotpSecret();
-        db.prepare("UPDATE users SET totp_secret_enc = ?, totp_confirmed = 0 WHERE id = ?")
-          .run(encryptPayload({ secret }), user.id);
-        setupRequired = true;
-      }
-
-      const rawChallenge = randomBytes(32).toString("base64url");
-      const challengeExpiry = new Date(Date.now() + 5 * 60 * 1000).toISOString();
-      db.prepare("DELETE FROM login_authenticator_challenges WHERE user_id = ? AND used_at IS NULL").run(user.id);
-      db.prepare("INSERT INTO login_authenticator_challenges(user_id, token_hash, expires_at) VALUES (?, ?, ?)")
-        .run(user.id, hash(rawChallenge), challengeExpiry);
-
-      const otpauthUri = buildTotpUri({ secret, accountEmail: user.email, issuer: "MetaMinds Pvt. Ltd." });
-      return {
-        status: 200,
-        body: {
-          authenticatorRequired: true,
-          challengeToken: rawChallenge,
-          setupRequired,
-          expectedEmail: user.email,
-          ...(setupRequired
-            ? {
-                manualKey: secret,
-                otpauthUri,
-                qrSvg: renderQrCodeSvg(otpauthUri),
-              }
-            : {}),
-        },
-      };
-    }
-
     if (context.jar.mm_session) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(context.jar.mm_session));
     const session = makeSession(res, user.id);
     audit(user.id, "auth.login", "user", user.id);
-    return { status: 200, body: { user: safeUser(sessions.get(hash(session.rawSession), timestamp())), csrfToken: session.csrf } };
-  }
-  if (method === "POST" && path === "/api/auth/login/authenticator") {
-    const challengeToken = requiredString(body.challengeToken, "Challenge token", 200, 16);
-    const authenticatorEmail = requiredString(body.authenticatorEmail, "Authenticator email address", 254, 5).toLowerCase();
-    const code = requiredString(body.code, "Authenticator code", 12, 6).replace(/\s+/g, "");
-    const challenge = db.prepare(`
-      SELECT c.*, u.id AS uid, u.email AS userEmail, u.active AS userActive, u.role AS userRole, u.totp_secret_enc AS totpSecretEnc
-      FROM login_authenticator_challenges c
-      JOIN users u ON u.id = c.user_id
-      WHERE c.token_hash = ?
-    `).get(hash(challengeToken));
-    if (!challenge || !challenge.userActive || challenge.used_at || Date.parse(challenge.expires_at) <= Date.now()) {
-      fail(401, "Your Authenticator verification session expired. Please sign in again.");
-    }
-    if (challenge.attempts >= 5) {
-      fail(429, "Too many invalid Authenticator attempts. Return to Sign In and try again.");
-    }
-
-    const expectedEmail = String(challenge.userEmail || "").trim().toLowerCase();
-    if (authenticatorEmail !== expectedEmail) {
-      db.prepare("UPDATE login_authenticator_challenges SET attempts = attempts + 1 WHERE id = ?").run(challenge.id);
-      fail(
-        400,
-        `Warning: Authenticator email (${authenticatorEmail}) does not match the email registered with MetaMinds (${expectedEmail}). Use the same email given to the company.`,
-      );
-    }
-
-    let secret = "";
-    try {
-      secret = decryptPayload(challenge.totpSecretEnc)?.secret || "";
-    } catch {
-      secret = "";
-    }
-    if (!secret || !verifyTotpCode(secret, code)) {
-      db.prepare("UPDATE login_authenticator_challenges SET attempts = attempts + 1 WHERE id = ?").run(challenge.id);
-      fail(401, `Invalid 6-digit Authenticator code. Verify your Authenticator app is linked to ${expectedEmail} and your device clock is automatic.`);
-    }
-
-    withTransaction(() => {
-      db.prepare("UPDATE login_authenticator_challenges SET used_at = ? WHERE id = ?").run(timestamp(), challenge.id);
-      db.prepare("UPDATE users SET totp_confirmed = 1, totp_verified_date = NULL WHERE id = ?").run(challenge.uid);
-    });
-    if (context.jar.mm_session) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(context.jar.mm_session));
-    const session = makeSession(res, challenge.uid);
-    audit(challenge.uid, "auth.authenticator_verified", "user", challenge.uid);
-    audit(challenge.uid, "auth.login", "user", challenge.uid);
     return { status: 200, body: { user: safeUser(sessions.get(hash(session.rawSession), timestamp())), csrfToken: session.csrf } };
   }
   if (method === "POST" && path === "/api/auth/logout") {
