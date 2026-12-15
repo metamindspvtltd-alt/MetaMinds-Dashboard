@@ -118,7 +118,7 @@ function readDbEmailJsSettings() {
   try {
     const rows = db.prepare(`
       SELECT key, value FROM company_settings
-      WHERE key IN ('emailjs_service_id', 'emailjs_template_id', 'emailjs_public_key', 'emailjs_private_key_enc', 'emailjs_from_name', 'emailjs_from_email', 'emailjs_logo_url')
+      WHERE key IN ('emailjs_service_id', 'emailjs_template_id', 'emailjs_public_key', 'emailjs_private_key_enc', 'emailjs_from_name', 'emailjs_from_email', 'emailjs_reply_to', 'emailjs_logo_url')
     `).all();
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     let decryptedPrivateKey = "";
@@ -136,7 +136,8 @@ function readDbEmailJsSettings() {
       privateKey: decryptedPrivateKey,
       hasPrivateKey: Boolean(decryptedPrivateKey),
       fromName: (map.emailjs_from_name || "MetaMinds Pvt. Ltd.").trim(),
-      fromEmail: COMPANY_SUPPORT_EMAIL,
+      fromEmail: (map.emailjs_from_email || WEBSITE_SUPPORT_EMAIL).trim(),
+      replyTo: (map.emailjs_reply_to || map.emailjs_from_email || WEBSITE_SUPPORT_EMAIL).trim(),
       logoUrl: (map.emailjs_logo_url || "").trim(),
     };
   } catch {
@@ -147,7 +148,8 @@ function readDbEmailJsSettings() {
       privateKey: "",
       hasPrivateKey: false,
       fromName: "MetaMinds Pvt. Ltd.",
-      fromEmail: COMPANY_SUPPORT_EMAIL,
+      fromEmail: WEBSITE_SUPPORT_EMAIL,
+      replyTo: WEBSITE_SUPPORT_EMAIL,
       logoUrl: "",
     };
   }
@@ -198,7 +200,8 @@ function emailJsConfiguration() {
       EMAILJS_PUBLIC_KEY: dbSettings.publicKey,
       EMAILJS_PRIVATE_KEY: dbSettings.privateKey,
       EMAILJS_FROM_NAME: dbSettings.fromName,
-      EMAILJS_FROM_EMAIL: COMPANY_SUPPORT_EMAIL,
+      EMAILJS_FROM_EMAIL: dbSettings.fromEmail,
+      EMAILJS_REPLY_TO: dbSettings.replyTo,
       EMAILJS_LOGO_URL: dbSettings.logoUrl,
     });
     return { ...dbConfig, source: dbConfig.configured ? "database" : "none" };
@@ -1261,7 +1264,7 @@ function listVisibleEmployees(user) {
   const select = `
     SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, u.role, e.employment_type AS employmentType,
            e.position, d.name AS department, t.name AS team, u.active, u.restricted_at AS restrictedAt,
-           e.photo_url AS photoUrl
+           e.archived_at AS archivedAt, e.photo_url AS photoUrl
     FROM employees e
     JOIN users u ON u.id = e.user_id
     LEFT JOIN departments d ON d.id = e.department_id
@@ -1272,10 +1275,10 @@ function listVisibleEmployees(user) {
     return db.prepare(`${select}
       JOIN team_members member ON member.employee_id = e.id
       JOIN team_members lead_members ON lead_members.team_id = member.team_id
-      WHERE lead_members.employee_id = ? ORDER BY e.full_name
+      WHERE lead_members.employee_id = ? AND e.archived_at IS NULL ORDER BY e.full_name
     `).all(user.employee_row_id);
   }
-  return db.prepare(`${select} WHERE e.id = ?`).all(user.employee_row_id);
+  return db.prepare(`${select} WHERE e.id = ? AND e.archived_at IS NULL`).all(user.employee_row_id);
 }
 
 function makeSession(res, userId) {
@@ -2924,7 +2927,8 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
   const employee = db.prepare(`
     SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, u.role,
            e.employment_type AS employmentType, e.position, d.name AS department,
-           t.name AS team, u.active, u.restricted_at AS restrictedAt, e.photo_url AS photoUrl, p.phone
+           t.name AS team, u.active, u.restricted_at AS restrictedAt, e.archived_at AS archivedAt,
+           e.photo_url AS photoUrl, p.phone
     FROM employees e JOIN users u ON u.id = e.user_id
     LEFT JOIN departments d ON d.id = e.department_id
     LEFT JOIN teams t ON t.id = e.team_id
@@ -3454,13 +3458,14 @@ async function route(req, res, context, body, url) {
     const employeeId = requiredPositiveInteger(employeePositionMatch[1], "Employee ID");
     const position = requiredString(body.position, "Position", 120, 2).replace(/\s+/g, " ");
     const employee = db.prepare(`
-      SELECT e.id, u.role
+      SELECT e.id, e.archived_at AS archivedAt, u.role
       FROM employees e
       JOIN users u ON u.id = e.user_id
       WHERE e.id = ?
     `).get(employeeId);
     if (!employee) fail(404, "Employee not found.");
     if (employee.role === "ceo") fail(403, "The admin position cannot be changed here.");
+    if (employee.archivedAt) fail(409, "Unarchive this employee before changing their position.");
 
     db.prepare("UPDATE employees SET position = ? WHERE id = ?").run(position, employeeId);
     audit(user.user_id, "employee.position_updated", "employee", employeeId);
@@ -3473,13 +3478,15 @@ async function route(req, res, context, body, url) {
     const employeeId = requiredPositiveInteger(employeeRestrictMatch[1], "Employee ID");
     const employee = db.prepare(`
       SELECT e.id, e.employee_id AS employeeCode, e.full_name AS fullName,
-             u.id AS userId, u.email, u.role, u.active, u.restricted_at AS restrictedAt
+             e.archived_at AS archivedAt, u.id AS userId, u.email, u.role, u.active,
+             u.restricted_at AS restrictedAt
       FROM employees e
       JOIN users u ON u.id = e.user_id
       WHERE e.id = ?
     `).get(employeeId);
     if (!employee) fail(404, "Employee not found.");
     if (employee.role === "ceo") fail(403, "The admin account cannot be restricted here.");
+    if (employee.archivedAt) fail(409, "Unarchive this employee before changing their portal access.");
     if (employee.restrictedAt && !employee.active) {
       fail(409, "This employee's portal login access is already restricted.");
     }
@@ -3536,19 +3543,71 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo");
     const employeeId = requiredPositiveInteger(employeeRestoreMatch[1], "Employee ID");
     const employee = db.prepare(`
-      SELECT e.id, e.employee_id AS employeeCode, u.id AS userId, u.role, u.password_hash AS passwordHash,
-             u.restricted_at AS restrictedAt
+      SELECT e.id, e.employee_id AS employeeCode, e.archived_at AS archivedAt,
+             u.id AS userId, u.role, u.password_hash AS passwordHash, u.restricted_at AS restrictedAt
       FROM employees e
       JOIN users u ON u.id = e.user_id
       WHERE e.id = ?
     `).get(employeeId);
     if (!employee) fail(404, "Employee not found.");
     if (employee.role === "ceo") fail(403, "Admin access is managed separately.");
+    if (employee.archivedAt) fail(409, "Return this employee to the restricted section before restoring login access.");
     if (!employee.restrictedAt) fail(409, "This employee's portal login is not restricted.");
     const nextActive = employee.passwordHash ? 1 : 0;
     db.prepare("UPDATE users SET active = ?, restricted_at = NULL WHERE id = ?").run(nextActive, employee.userId);
     audit(user.user_id, "employee.login_restored", "employee", employeeId, { employeeCode: employee.employeeCode });
     return { status: 200, body: { ok: true, id: employeeId, active: nextActive, restrictedAt: null } };
+  }
+  const employeeArchiveMatch = path.match(/^\/api\/employees\/(\d+)\/archive$/);
+  if (method === "POST" && employeeArchiveMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(employeeArchiveMatch[1], "Employee ID");
+    const employee = db.prepare(`
+      SELECT e.employee_id AS employeeCode, e.archived_at AS archivedAt,
+             u.id AS userId, u.role, u.active, u.restricted_at AS restrictedAt
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE e.id = ?
+    `).get(employeeId);
+    if (!employee) fail(404, "Employee not found.");
+    if (employee.role === "ceo") fail(403, "The admin account cannot be archived here.");
+    if (employee.archivedAt) fail(409, "This employee is already archived.");
+    if (!employee.restrictedAt || employee.active) {
+      fail(409, "Restrict the employee's portal access before archiving their profile.");
+    }
+
+    const archivedAt = timestamp();
+    withTransaction(() => {
+      db.prepare("UPDATE employees SET archived_at = ? WHERE id = ? AND archived_at IS NULL")
+        .run(archivedAt, employeeId);
+      db.prepare("DELETE FROM team_members WHERE employee_id = ?").run(employeeId);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(employee.userId);
+      audit(user.user_id, "employee.archived", "employee", employeeId, {
+        employeeCode: employee.employeeCode,
+      });
+    });
+    return { status: 200, body: { ok: true, id: employeeId, archivedAt } };
+  }
+  const employeeUnarchiveMatch = path.match(/^\/api\/employees\/(\d+)\/unarchive$/);
+  if (method === "POST" && employeeUnarchiveMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(employeeUnarchiveMatch[1], "Employee ID");
+    const employee = db.prepare(`
+      SELECT e.employee_id AS employeeCode, e.archived_at AS archivedAt, u.role
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE e.id = ?
+    `).get(employeeId);
+    if (!employee) fail(404, "Employee not found.");
+    if (employee.role === "ceo") fail(403, "Admin access is managed separately.");
+    if (!employee.archivedAt) fail(409, "This employee is not archived.");
+    db.prepare("UPDATE employees SET archived_at = NULL WHERE id = ?").run(employeeId);
+    audit(user.user_id, "employee.unarchived", "employee", employeeId, {
+      employeeCode: employee.employeeCode,
+    });
+    return { status: 200, body: { ok: true, id: employeeId, archivedAt: null } };
   }
   if (method === "GET" && path === "/api/attendance/analytics") {
     const user = requireUser(context);
@@ -4533,10 +4592,13 @@ async function route(req, res, context, body, url) {
     if (!["hr", "team_lead", "employee"].includes(role)) fail(400, "Role must be HR, Team Lead, or employee.");
     if (!db.prepare("SELECT id FROM teams WHERE id = ?").get(teamId) || !db.prepare("SELECT id FROM employees WHERE id = ?").get(employeeId)) fail(404, "Team or employee not found.");
     const targetAccount = db.prepare(`
-      SELECT u.id AS user_id, u.email, u.role, e.full_name AS fullName
+      SELECT u.id AS user_id, u.email, u.role, u.restricted_at AS restrictedAt,
+             e.full_name AS fullName, e.archived_at AS archivedAt
       FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = ?
     `).get(employeeId);
     if (targetAccount?.role === "ceo") fail(400, "Cannot reassign or downgrade the CEO account via team assignment.");
+    if (targetAccount?.archivedAt) fail(409, "Archived employees cannot be assigned to a team.");
+    if (targetAccount?.restrictedAt) fail(409, "Restricted employees cannot be assigned to a team.");
     const teamRow = db.prepare("SELECT name FROM teams WHERE id = ?").get(teamId);
     const roleTitle = role === "hr" ? "HR" : role === "team_lead" ? "Team Lead" : "Employee";
     let roleEmailMessageId = null;
@@ -5024,7 +5086,8 @@ async function route(req, res, context, body, url) {
         publicKey: envEmailJs ? (process.env.EMAILJS_PUBLIC_KEY?.trim() || "") : dbEmailJs.publicKey,
         hasPrivateKey: envEmailJs ? Boolean(process.env.EMAILJS_PRIVATE_KEY) : dbEmailJs.hasPrivateKey,
         fromName: envEmailJs ? (process.env.EMAILJS_FROM_NAME?.trim() || "MetaMinds Pvt. Ltd.") : dbEmailJs.fromName,
-        fromEmail: COMPANY_SUPPORT_EMAIL,
+        fromEmail: envEmailJs ? (process.env.EMAILJS_FROM_EMAIL?.trim() || WEBSITE_SUPPORT_EMAIL) : dbEmailJs.fromEmail,
+        replyTo: envEmailJs ? (process.env.EMAILJS_REPLY_TO?.trim() || process.env.EMAILJS_FROM_EMAIL?.trim() || WEBSITE_SUPPORT_EMAIL) : dbEmailJs.replyTo,
         logoUrl: envEmailJs ? (process.env.COMPANY_LOGO_URL?.trim() || process.env.EMAILJS_LOGO_URL?.trim() || "") : dbEmailJs.logoUrl,
       },
       // payrollConfigured: false,
@@ -5117,7 +5180,7 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo");
     if (body.clear === true) {
       withTransaction(() => {
-        for (const k of ["emailjs_service_id", "emailjs_template_id", "emailjs_public_key", "emailjs_private_key_enc", "emailjs_from_name", "emailjs_from_email", "emailjs_logo_url"]) {
+        for (const k of ["emailjs_service_id", "emailjs_template_id", "emailjs_public_key", "emailjs_private_key_enc", "emailjs_from_name", "emailjs_from_email", "emailjs_reply_to", "emailjs_logo_url"]) {
           db.prepare("DELETE FROM company_settings WHERE key = ?").run(k);
         }
         if ((getSetting("mail_provider") || "") === "emailjs") {
@@ -5135,6 +5198,12 @@ async function route(req, res, context, body, url) {
     const fromName = typeof body.fromName === "string" && body.fromName.trim()
       ? body.fromName.trim().slice(0, 120)
       : "MetaMinds Pvt. Ltd.";
+    const fromEmail = body.fromEmail === undefined
+      ? WEBSITE_SUPPORT_EMAIL
+      : getVerifiedEmail(body.fromEmail);
+    const replyTo = body.replyTo === undefined
+      ? fromEmail
+      : getVerifiedEmail(body.replyTo);
     const rawLogoUrl = typeof body.logoUrl === "string" ? body.logoUrl.trim().slice(0, 500) : "";
     if (rawLogoUrl && !/^https:\/\/.+/i.test(rawLogoUrl)) {
       fail(400, "Company Logo URL must start with https:// so email clients can load it safely.");
@@ -5150,7 +5219,8 @@ async function route(req, res, context, body, url) {
       setSetting("emailjs_public_key", publicKey);
       setSetting("emailjs_private_key_enc", effectivePrivateKey ? encryptPayload({ privateKey: effectivePrivateKey }) : "");
       setSetting("emailjs_from_name", fromName);
-      setSetting("emailjs_from_email", COMPANY_SUPPORT_EMAIL);
+      setSetting("emailjs_from_email", fromEmail);
+      setSetting("emailjs_reply_to", replyTo);
       setSetting("emailjs_logo_url", rawLogoUrl);
       setSetting("mail_provider", "emailjs");
       audit(user.user_id, "email.emailjs_configured", "company_settings", "emailjs");
@@ -5162,7 +5232,7 @@ async function route(req, res, context, body, url) {
         ok: true,
         emailConfigured: true,
         mailProvider: "emailjs",
-        message: "EmailJS configuration saved and activated for all outgoing emails from support.metaminds@gmail.com.",
+        message: `EmailJS configuration saved and activated for outgoing emails from ${fromEmail}.`,
       },
     };
   }

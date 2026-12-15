@@ -600,6 +600,8 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null);
   const [emailConfigurationMessage, setEmailConfigurationMessage] = useState("");
   const [invitation, setInvitation] = useState<{ email: string; fullName: string; expiresAt: string } | null>(null);
+  const [invitationChecked, setInvitationChecked] = useState(false);
+  const [invitationError, setInvitationError] = useState("");
 
   useEffect(() => {
     api<{ emailConfigured: boolean; emailConfigurationMessage: string }>("/api/health")
@@ -615,12 +617,16 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
 
   useEffect(() => {
     let cancelled = false;
+    setInvitationChecked(false);
+    setInvitation(null);
+    setInvitationError("");
     api<{ email: string; fullName: string; expiresAt: string }>("/api/application-invitations/validate", {
       method: "POST",
       body: JSON.stringify({ invitationToken: inviteToken }),
     }).then((result) => {
       if (cancelled) return;
       setInvitation(result);
+      setInvitationChecked(true);
       const [firstName = "", ...lastNames] = result.fullName.trim().split(/\s+/);
       setForm((current) => ({
         ...current,
@@ -634,7 +640,10 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
       } catch {
         // Ignore storage restrictions.
       }
-      if (!cancelled) setError(caught instanceof Error ? caught.message : "This invitation could not be verified.");
+      if (!cancelled) {
+        setInvitationError(caught instanceof Error ? caught.message : "This invitation could not be verified.");
+        setInvitationChecked(true);
+      }
     });
     return () => { cancelled = true; };
   }, [inviteToken]);
@@ -992,6 +1001,56 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     }
   }
 
+  const stepNames = ["Personal Profile", "Email Verification", "Role & Setup", "Review & Submit"];
+
+  if (!invitationChecked || !invitation) {
+    const expiredOrRevoked = /invalid|expired|revoked|removed|already used|no longer available/i.test(invitationError);
+    return (
+      <main className="application-shell">
+        <div className="application-top">
+          <BrandMark />
+          <button className="text-button" type="button" onClick={onBack}>Back to sign in</button>
+        </div>
+        <section className="application-card">
+          <div className="application-heading">
+            <span className="round-icon"><BriefcaseBusiness size={20} /></span>
+            <div>
+              <p className="eyebrow">METAMINDS PVT. LTD. · EMPLOYEE ONBOARDING</p>
+              <h1>
+                {!invitationChecked
+                  ? "Verifying invitation"
+                  : expiredOrRevoked
+                  ? "Registration link expired or revoked"
+                  : "Unable to verify invitation"}
+              </h1>
+              <p>
+                {!invitationChecked
+                  ? "Checking that this private registration link is still active."
+                  : expiredOrRevoked
+                  ? "Your registration link has expired or is no longer active. Please contact HR for a new invitation."
+                  : invitationError}
+              </p>
+            </div>
+          </div>
+          {!invitationChecked ? (
+            <div className="notice notice-success" role="status">
+              <span>Verifying your invitation…</span>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={expiredOrRevoked ? onBack : () => window.location.reload()}
+              style={{ marginTop: "18px" }}
+            >
+              {expiredOrRevoked ? "Back to sign in" : "Try again"}
+            </Button>
+          )}
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="application-shell">
       <div className="application-top"><BrandMark /><button className="text-button" onClick={onBack}>Back to sign in</button></div>
@@ -1017,27 +1076,51 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         )}
 
         <div className="step-indicator" role="list" aria-label={`Application progress: step ${step} of 4`}>
-          <div className={`step-item ${step === 1 ? "step-active" : "step-complete"}`} role="listitem">
+          <div
+            className={`step-item ${step === 1 ? "step-active" : "step-complete"}`}
+            role="listitem"
+            aria-label="Personal Profile"
+            aria-current={step === 1 ? "step" : undefined}
+          >
             <span className="step-number">{step > 1 ? <Check size={15} /> : "1"}</span>
             <span className="step-copy"><small>STEP 01</small><strong>Personal Profile</strong></span>
           </div>
           <i className={step >= 2 ? "step-connector-active" : ""} aria-hidden="true" />
-          <div className={`step-item ${step === 2 ? "step-active" : step > 2 ? "step-complete" : ""}`} role="listitem">
+          <div
+            className={`step-item ${step === 2 ? "step-active" : step > 2 ? "step-complete" : ""}`}
+            role="listitem"
+            aria-label="Email Verification"
+            aria-current={step === 2 ? "step" : undefined}
+          >
             <span className="step-number">{step > 2 ? <Check size={15} /> : "2"}</span>
             <span className="step-copy"><small>STEP 02</small><strong>Email Verification</strong></span>
           </div>
           <i className={step >= 3 ? "step-connector-active" : ""} aria-hidden="true" />
-          <div className={`step-item ${step === 3 ? "step-active" : step > 3 ? "step-complete" : ""}`} role="listitem">
+          <div
+            className={`step-item ${step === 3 ? "step-active" : step > 3 ? "step-complete" : ""}`}
+            role="listitem"
+            aria-label="Role & Setup"
+            aria-current={step === 3 ? "step" : undefined}
+          >
             <span className="step-number">{step > 3 ? <Check size={15} /> : "3"}</span>
             {/* Temporarily renamed from Role & Salary while payroll settings are commented out */}
             <span className="step-copy"><small>STEP 03</small><strong>Role &amp; Setup</strong></span>
           </div>
           <i className={step >= 4 ? "step-connector-active" : ""} aria-hidden="true" />
-          <div className={`step-item ${step === 4 ? "step-active" : ""}`} role="listitem">
+          <div
+            className={`step-item ${step === 4 ? "step-active" : ""}`}
+            role="listitem"
+            aria-label="Review & Submit"
+            aria-current={step === 4 ? "step" : undefined}
+          >
             <span className="step-number">4</span>
             <span className="step-copy"><small>STEP 04</small><strong>Review & Submit</strong></span>
           </div>
         </div>
+        <p className="step-mobile-caption" aria-hidden="true">
+          <span>STEP {String(step).padStart(2, "0")} / 04</span>
+          {stepNames[step - 1]}
+        </p>
 
         <form onSubmit={submit} className="form-grid">
           {step === 1 && (

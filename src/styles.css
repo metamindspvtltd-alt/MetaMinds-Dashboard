@@ -2291,6 +2291,10 @@ textarea:focus-visible {
   color: #7b6bb0;
   background: #f1eefb;
 }
+.status-archived {
+  color: #475569;
+  background: #eef2f6;
+}
 .status-present {
   color: #21845f;
   background: #e8f6ef;
@@ -5504,6 +5508,9 @@ textarea {
 .step-indicator > i.step-connector-active {
   background: #2563eb;
 }
+.step-mobile-caption {
+  display: none;
+}
 .form-grid {
   gap: 20px 22px;
 }
@@ -6003,32 +6010,48 @@ textarea {
 
 @media (max-width: 650px) {
   .step-indicator {
-    gap: 6px;
-    padding: 10px 12px;
-    margin: 20px 0 18px;
+    align-items: center;
+    gap: 0;
+    padding: 12px 14px;
+    margin: 18px 0 8px;
   }
   .step-item {
-    gap: 6px;
+    flex: 0 0 30px;
+    width: 30px;
+    min-width: 30px;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
   }
   .step-number {
-    width: 28px;
-    height: 28px;
-    font-size: 11.5px;
+    width: 30px;
+    height: 30px;
+    font-size: 12px;
   }
   .step-copy {
-    gap: 1px;
-  }
-  .step-copy small {
     display: none;
   }
-  .step-copy strong {
-    font-size: 10.5px;
-    max-width: 70px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .step-mobile-caption {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    margin: 0 0 18px;
+    color: #334155;
+    font-size: 11px;
+    font-weight: 700;
   }
   .step-indicator > i {
+    flex: 1 1 auto;
     min-width: 6px;
+    max-width: none;
+    margin: 0;
+  }
+  .step-mobile-caption span {
+    color: #64748b;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
   }
   .verification-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -18321,13 +18344,14 @@ label.consent-row input[type="checkbox"] {
   color: #9f1239;
 }
 
-.invite-revoke-button {
-  width: 44px;
-  height: 44px;
+.invite-delete-button {
+  width: 32px;
+  height: 32px;
   justify-content: center;
   padding: 0;
-  border: 1px solid currentColor;
-  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  text-decoration: none;
 }
 
 .directory-account-cell {
@@ -18336,6 +18360,52 @@ label.consent-row input[type="checkbox"] {
   align-items: flex-start;
   gap: 4px;
   white-space: nowrap;
+}
+
+.directory-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.directory-sections button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #dbe3ec;
+  border-radius: 999px;
+  color: #53657b;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.directory-sections button:hover {
+  border-color: #aac3df;
+  color: #1d5c9d;
+}
+
+.directory-sections button.is-selected {
+  border-color: #a9c8ed;
+  color: #185ca8;
+  background: #edf5ff;
+}
+
+.directory-sections button span {
+  display: inline-grid;
+  min-width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 999px;
+  color: inherit;
+  background: rgba(100, 116, 139, 0.1);
+  font-size: 10px;
+  font-weight: 750;
 }
 
 .directory-restrict-confirm {

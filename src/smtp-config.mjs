@@ -1,6 +1,10 @@
 export const COMPANY_SUPPORT_EMAIL = "support.metaminds@gmail.com";
 export const WEBSITE_SUPPORT_EMAIL = "support@metamindspvtltd.in";
 
+function isEmailAddress(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
 /**
  * Parses and normalizes SMTP transport configuration from environment or database settings.
  */
@@ -64,6 +68,8 @@ export function getEmailJsConfiguration(env = process.env) {
   const publicKey = env.EMAILJS_PUBLIC_KEY?.trim() ?? "";
   const privateKey = env.EMAILJS_PRIVATE_KEY?.trim() ?? "";
   const fromName = env.EMAILJS_FROM_NAME?.trim() || "MetaMinds Pvt. Ltd.";
+  const fromEmail = env.EMAILJS_FROM_EMAIL?.trim() || WEBSITE_SUPPORT_EMAIL;
+  const replyTo = env.EMAILJS_REPLY_TO?.trim() || fromEmail;
   const logoUrl = env.COMPANY_LOGO_URL?.trim() || env.EMAILJS_LOGO_URL?.trim() || "";
   const missing = [];
 
@@ -71,6 +77,8 @@ export function getEmailJsConfiguration(env = process.env) {
   if (!templateId) missing.push("EMAILJS_TEMPLATE_ID");
   if (!publicKey) missing.push("EMAILJS_PUBLIC_KEY");
   if (!privateKey) missing.push("EMAILJS_PRIVATE_KEY");
+  if (!isEmailAddress(fromEmail)) missing.push("EMAILJS_FROM_EMAIL must be a valid email address");
+  if (!isEmailAddress(replyTo)) missing.push("EMAILJS_REPLY_TO must be a valid email address");
 
   return {
     configured: missing.length === 0,
@@ -81,7 +89,8 @@ export function getEmailJsConfiguration(env = process.env) {
     privateKey,
     hasPrivateKey: Boolean(privateKey),
     fromName,
-    fromEmail: COMPANY_SUPPORT_EMAIL,
+    fromEmail,
+    replyTo,
     logoUrl,
   };
 }
@@ -92,15 +101,16 @@ export function getEmailJsConfiguration(env = process.env) {
 export function getResendConfiguration(env = process.env) {
   const apiKey = env.RESEND_API_KEY?.trim() ?? "";
   const rawFromEmail = env.RESEND_FROM_EMAIL?.trim() ?? "";
-  const fromEmail = rawFromEmail || COMPANY_SUPPORT_EMAIL;
+  const fromEmail = rawFromEmail || WEBSITE_SUPPORT_EMAIL;
   const fromName = env.RESEND_FROM_NAME?.trim() || "MetaMinds Pvt. Ltd.";
-  const replyTo = env.RESEND_REPLY_TO?.trim() || COMPANY_SUPPORT_EMAIL;
+  const replyTo = env.RESEND_REPLY_TO?.trim() || fromEmail;
   const rawBaseUrl = env.RESEND_API_BASE_URL?.trim() || "https://api.resend.com";
   const apiBaseUrl = rawBaseUrl.replace(/\/+$/, "");
   const missing = [];
 
   if (!apiKey) missing.push("RESEND_API_KEY");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)) missing.push("RESEND_FROM_EMAIL must be a valid email address");
+  if (!isEmailAddress(fromEmail)) missing.push("RESEND_FROM_EMAIL must be a valid email address");
+  if (!isEmailAddress(replyTo)) missing.push("RESEND_REPLY_TO must be a valid email address");
 
   return {
     configured: missing.length === 0,

@@ -435,25 +435,24 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                           </button>
                           <button
                             type="button"
-                            className="inline-link is-danger-link invite-revoke-button"
-                            aria-label={`Revoke invitation for ${row.fullName}`}
+                            className="inline-link is-danger-link"
                             title={`Revoke invitation for ${row.fullName}`}
                             onClick={() => void revokeInvitation(row.id)}
                           >
-                            <Trash2 size={19} aria-hidden="true" />
+                            Revoke
                           </button>
                         </div>
                       ) : (row.status === "revoked" || row.status === "expired") ? (
                         <div className="hub-save-actions">
                           <button
                             type="button"
-                            className="inline-link is-danger-link"
+                            className="inline-link is-danger-link invite-delete-button"
                             disabled={deletingInviteId === row.id}
                             aria-label={`Delete invitation for ${row.fullName}`}
+                            title={`Delete invitation for ${row.fullName}`}
                             onClick={() => void deleteInvitation(row.id)}
                           >
-                            <Trash2 size={14} />
-                            {deletingInviteId === row.id ? "Removing…" : "Delete"}
+                            <Trash2 size={16} aria-hidden="true" />
                           </button>
                         </div>
                       ) : null}

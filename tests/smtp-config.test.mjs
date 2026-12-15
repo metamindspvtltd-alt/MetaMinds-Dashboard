@@ -1,27 +1,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COMPANY_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "../src/smtp-config.mjs";
+import { WEBSITE_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "../src/smtp-config.mjs";
 
-test("EmailJS has one fixed support sender and requires server credentials", () => {
+test("EmailJS uses the company-domain sender by default and supports explicit sender settings", () => {
   const incomplete = getEmailJsConfiguration({
     EMAILJS_SERVICE_ID: "service_test",
     EMAILJS_TEMPLATE_ID: "template_test",
     EMAILJS_PUBLIC_KEY: "public_test",
-    EMAILJS_FROM_EMAIL: "someone-else@example.test",
   });
   assert.equal(incomplete.configured, false);
   assert.match(incomplete.message, /EMAILJS_PRIVATE_KEY/);
-  assert.equal(incomplete.fromEmail, COMPANY_SUPPORT_EMAIL);
+  assert.equal(incomplete.fromEmail, WEBSITE_SUPPORT_EMAIL);
+  assert.equal(incomplete.replyTo, WEBSITE_SUPPORT_EMAIL);
 
   const complete = getEmailJsConfiguration({
     EMAILJS_SERVICE_ID: "service_test",
     EMAILJS_TEMPLATE_ID: "template_test",
     EMAILJS_PUBLIC_KEY: "public_test",
     EMAILJS_PRIVATE_KEY: "private_test",
-    EMAILJS_FROM_EMAIL: "someone-else@example.test",
+    EMAILJS_FROM_EMAIL: "onboarding@metamindspvtltd.in",
+    EMAILJS_REPLY_TO: "support@metamindspvtltd.in",
   });
   assert.equal(complete.configured, true);
-  assert.equal(complete.fromEmail, "support.metaminds@gmail.com");
+  assert.equal(complete.fromEmail, "onboarding@metamindspvtltd.in");
+  assert.equal(complete.replyTo, "support@metamindspvtltd.in");
+
+  const invalidSender = getEmailJsConfiguration({
+    EMAILJS_SERVICE_ID: "service_test",
+    EMAILJS_TEMPLATE_ID: "template_test",
+    EMAILJS_PUBLIC_KEY: "public_test",
+    EMAILJS_PRIVATE_KEY: "private_test",
+    EMAILJS_FROM_EMAIL: "not-an-email",
+  });
+  assert.equal(invalidSender.configured, false);
+  assert.match(invalidSender.message, /EMAILJS_FROM_EMAIL/);
 });
 
 test("SMTP setup is incomplete when Gmail credentials are missing", () => {
@@ -104,6 +116,8 @@ test("Resend HTTPS mail configuration validates key, verified sender, and defaul
   const missing = getResendConfiguration({});
   assert.equal(missing.configured, false);
   assert.match(missing.message, /RESEND_API_KEY/);
+  assert.equal(missing.fromEmail, WEBSITE_SUPPORT_EMAIL);
+  assert.equal(missing.replyTo, WEBSITE_SUPPORT_EMAIL);
 
   const invalidSender = getResendConfiguration({
     RESEND_API_KEY: "re_test_12345",
@@ -120,6 +134,6 @@ test("Resend HTTPS mail configuration validates key, verified sender, and defaul
   assert.equal(ready.configured, true);
   assert.equal(ready.fromEmail, "support@metamindspvtltd.in");
   assert.equal(ready.fromHeader, "MetaMinds HR <support@metamindspvtltd.in>");
-  assert.equal(ready.replyTo, COMPANY_SUPPORT_EMAIL);
+  assert.equal(ready.replyTo, "support@metamindspvtltd.in");
   assert.equal(ready.apiBaseUrl, "https://api.resend.com");
 });

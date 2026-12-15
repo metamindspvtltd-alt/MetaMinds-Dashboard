@@ -34,12 +34,32 @@ test("EmailJS invitation variables stay under 50 KB and target the entered recip
 
   assert.equal(templateParams.to_email, recipient);
   assert.equal(templateParams.email, recipient);
-  assert.equal(templateParams.from_email, "support.metaminds@gmail.com");
+  assert.equal(templateParams.from_email, "support@metamindspvtltd.in");
+  assert.equal(templateParams.reply_to, "support@metamindspvtltd.in");
   assert.ok(!templateParams.message_html.includes("data:image/"));
   assert.ok(templateParams.message_html.includes(invitationUrl));
   assert.equal(templateParams.logo_url, "");
   assert.ok(byteLength <= EMAILJS_TEMPLATE_PARAMS_MAX_BYTES);
   assert.ok(byteLength < 50 * 1024);
+});
+
+test("EmailJS uses its configured company-domain sender and reply-to", () => {
+  const params = buildEmailJsTemplateParams(
+    {
+      fromName: "MetaMinds Pvt. Ltd.",
+      fromEmail: "onboarding@metamindspvtltd.in",
+      replyTo: "support@metamindspvtltd.in",
+    },
+    {
+      to: "candidate@example.test",
+      subject: "Invitation",
+      text: "Complete registration.",
+      html: "<p>Complete registration.</p>",
+    },
+  );
+
+  assert.equal(params.from_email, "onboarding@metamindspvtltd.in");
+  assert.equal(params.reply_to, "support@metamindspvtltd.in");
 });
 
 test("EmailJS preserves a public HTTPS logo URL without embedding image data", () => {
