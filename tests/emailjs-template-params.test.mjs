@@ -34,8 +34,8 @@ test("EmailJS invitation variables stay under 50 KB and target the entered recip
 
   assert.equal(templateParams.to_email, recipient);
   assert.equal(templateParams.email, recipient);
-  assert.equal(templateParams.from_email, "support@metamindspvtltd.in");
-  assert.equal(templateParams.reply_to, "support@metamindspvtltd.in");
+  assert.equal(templateParams.from_email, "support.metaminds@gmail.com");
+  assert.equal(templateParams.reply_to, "support.metaminds@gmail.com");
   assert.ok(!templateParams.message_html.includes("data:image/"));
   assert.ok(templateParams.message_html.includes(invitationUrl));
   assert.equal(templateParams.logo_url, "");
