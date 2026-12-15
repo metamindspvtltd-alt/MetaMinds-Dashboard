@@ -214,16 +214,60 @@ function resendConfiguration() {
   return { ...envConfig, source: envConfig.configured ? "env" : "none" };
 }
 
-/**
- * Resolves active mail transport in priority order:
- * 1) Resend HTTPS API (recommended production provider)
- * 2) EmailJS REST API
- * 3) Authenticated TLS SMTP or local test SMTP
- */
 function mailProviderConfiguration() {
   const resend = resendConfiguration();
   const smtp = smtpConfiguration();
   const emailjs = emailJsConfiguration();
+  const preference = (getSetting("mail_provider") || process.env.MAIL_PROVIDER || "").trim().toLowerCase();
+
+  const localSmtpTest = !isProduction
+    && process.env.SMTP_ALLOW_INSECURE_LOCALHOST === "true"
+    && ["localhost", "127.0.0.1", "::1"].includes(smtp.transport.host.toLowerCase());
+  const authenticatedTlsSmtp = smtp.configured
+    && Boolean(smtp.transport.auth?.user)
+    && preference !== "legacy-disabled";
+  const smtpReady = smtp.configured && (localSmtpTest || authenticatedTlsSmtp);
+
+  const providerConfiguration = (provider) => {
+    if (provider === "resend") {
+      return {
+        provider,
+        configured: resend.configured,
+        source: resend.source,
+        message: resend.configured ? "" : resend.message,
+        from: resend.fromEmail,
+        resend,
+        smtp,
+        emailjs,
+      };
+    }
+    if (provider === "emailjs") {
+      return {
+        provider,
+        configured: emailjs.configured,
+        source: emailjs.source,
+        message: emailjs.configured ? "" : emailjs.message,
+        from: emailjs.fromEmail,
+        resend,
+        smtp,
+        emailjs,
+      };
+    }
+    return {
+      provider: "smtp",
+      configured: smtpReady,
+      source: smtpReady ? smtp.source : "none",
+      message: smtpReady ? "" : (smtp.message || "SMTP is not ready for delivery."),
+      from: smtp.from || COMPANY_SUPPORT_EMAIL,
+      resend,
+      smtp,
+      emailjs,
+    };
+  };
+
+  if (["resend", "emailjs", "smtp"].includes(preference)) {
+    return providerConfiguration(preference);
+  }
 
   if (resend.configured) {
     return {
@@ -243,19 +287,13 @@ function mailProviderConfiguration() {
       configured: true,
       source: emailjs.source,
       message: "",
-      from: COMPANY_SUPPORT_EMAIL,
+      from: emailjs.fromEmail,
       resend,
       smtp,
       emailjs,
     };
   }
-  const localSmtpTest = !isProduction
-    && process.env.SMTP_ALLOW_INSECURE_LOCALHOST === "true"
-    && ["localhost", "127.0.0.1", "::1"].includes(smtp.transport.host.toLowerCase());
-  const authenticatedTlsSmtp = smtp.configured
-    && Boolean(smtp.transport.auth?.user)
-    && getSetting("mail_provider") !== "legacy-disabled";
-  if (smtp.configured && (localSmtpTest || authenticatedTlsSmtp)) {
+  if (smtpReady) {
     return { provider: "smtp", configured: true, source: smtp.source, message: "", from: smtp.from, resend, smtp, emailjs };
   }
   return {
@@ -5086,8 +5124,8 @@ async function route(req, res, context, body, url) {
         publicKey: envEmailJs ? (process.env.EMAILJS_PUBLIC_KEY?.trim() || "") : dbEmailJs.publicKey,
         hasPrivateKey: envEmailJs ? Boolean(process.env.EMAILJS_PRIVATE_KEY) : dbEmailJs.hasPrivateKey,
         fromName: envEmailJs ? (process.env.EMAILJS_FROM_NAME?.trim() || "MetaMinds Pvt. Ltd.") : dbEmailJs.fromName,
-        fromEmail: envEmailJs ? (process.env.EMAILJS_FROM_EMAIL?.trim() || WEBSITE_SUPPORT_EMAIL) : dbEmailJs.fromEmail,
-        replyTo: envEmailJs ? (process.env.EMAILJS_REPLY_TO?.trim() || process.env.EMAILJS_FROM_EMAIL?.trim() || WEBSITE_SUPPORT_EMAIL) : dbEmailJs.replyTo,
+        fromEmail: activeMail.emailjs.fromEmail,
+        replyTo: activeMail.emailjs.replyTo,
         logoUrl: envEmailJs ? (process.env.COMPANY_LOGO_URL?.trim() || process.env.EMAILJS_LOGO_URL?.trim() || "") : dbEmailJs.logoUrl,
       },
       // payrollConfigured: false,
@@ -5147,8 +5185,8 @@ async function route(req, res, context, body, url) {
     const user = requireUser(context);
     requireRole(user, "ceo");
     const requested = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
-    if (!["smtp", "emailjs", "auto"].includes(requested)) {
-      fail(400, "Select a valid email provider: EmailJS or Official Company SMTP.");
+    if (!["smtp", "emailjs", "resend", "auto"].includes(requested)) {
+      fail(400, "Select a valid email provider: Resend, EmailJS, Official Company SMTP, or Automatic.");
     }
     if (requested === "emailjs" && !emailJsConfiguration().configured) {
       fail(400, "Configure EmailJS Service ID, Template ID, Public Key, and Private Key before activating mail delivery.");
@@ -5156,8 +5194,11 @@ async function route(req, res, context, body, url) {
     if (requested === "smtp" && !smtpConfiguration().configured) {
       fail(400, "Save verified company SMTP credentials before activating Official SMTP.");
     }
+    if (requested === "resend" && !resendConfiguration().configured) {
+      fail(400, "Configure Resend API credentials and a verified sender before activating Resend.");
+    }
     withTransaction(() => {
-      setSetting("mail_provider", "emailjs");
+      setSetting("mail_provider", requested);
       audit(user.user_id, "email.provider_switched", "company_settings", requested);
     });
     const resolved = mailProviderConfiguration();
@@ -5168,10 +5209,9 @@ async function route(req, res, context, body, url) {
         ok: true,
         mailProvider: resolved.provider,
         emailConfigured: resolved.configured,
-        message:
-          resolved.provider === "emailjs"
-            ? "Switched active mail delivery to EmailJS."
-            : "Switched active mail delivery to Official Company SMTP.",
+        message: requested === "auto"
+          ? `Automatic mail delivery selected (${resolved.provider}).`
+          : `Switched active mail delivery to ${resolved.provider}.`,
       },
     };
   }
@@ -5199,7 +5239,7 @@ async function route(req, res, context, body, url) {
       ? body.fromName.trim().slice(0, 120)
       : "MetaMinds Pvt. Ltd.";
     const fromEmail = body.fromEmail === undefined
-      ? WEBSITE_SUPPORT_EMAIL
+      ? COMPANY_SUPPORT_EMAIL
       : getVerifiedEmail(body.fromEmail);
     const replyTo = body.replyTo === undefined
       ? fromEmail
@@ -5418,6 +5458,7 @@ async function route(req, res, context, body, url) {
       setSetting("smtp_from", fromInput);
       setSetting("smtp_password_enc", effectivePassword ? encryptPayload({ password: effectivePassword }) : "");
       setSetting("ceo_notification_email", ceoAlertInput);
+      setSetting("mail_provider", "smtp");
       audit(user.user_id, "email.smtp_configured", "company_settings", "smtp");
     });
     await drainOutbox();

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WEBSITE_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "../src/smtp-config.mjs";
+import { COMPANY_SUPPORT_EMAIL, WEBSITE_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "../src/smtp-config.mjs";
 
-test("EmailJS uses the company-domain sender by default and supports explicit sender settings", () => {
+test("EmailJS uses the project Gmail sender by default and supports explicit sender settings", () => {
   const incomplete = getEmailJsConfiguration({
     EMAILJS_SERVICE_ID: "service_test",
     EMAILJS_TEMPLATE_ID: "template_test",
@@ -10,8 +10,8 @@ test("EmailJS uses the company-domain sender by default and supports explicit se
   });
   assert.equal(incomplete.configured, false);
   assert.match(incomplete.message, /EMAILJS_PRIVATE_KEY/);
-  assert.equal(incomplete.fromEmail, WEBSITE_SUPPORT_EMAIL);
-  assert.equal(incomplete.replyTo, WEBSITE_SUPPORT_EMAIL);
+  assert.equal(incomplete.fromEmail, COMPANY_SUPPORT_EMAIL);
+  assert.equal(incomplete.replyTo, COMPANY_SUPPORT_EMAIL);
 
   const complete = getEmailJsConfiguration({
     EMAILJS_SERVICE_ID: "service_test",

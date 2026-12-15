@@ -1,4 +1,4 @@
-import { WEBSITE_SUPPORT_EMAIL } from "./smtp-config.mjs";
+import { COMPANY_SUPPORT_EMAIL } from "./smtp-config.mjs";
 
 export const EMAILJS_TEMPLATE_PARAMS_MAX_BYTES = 48 * 1024;
 
@@ -20,8 +20,8 @@ export function buildEmailJsTemplateParams(emailjsConfig, { to, toName, subject,
     to_name: recipientName,
     name: recipientName,
     from_name: emailjsConfig.fromName || "MetaMinds Pvt. Ltd.",
-    from_email: emailjsConfig.fromEmail || WEBSITE_SUPPORT_EMAIL,
-    reply_to: emailjsConfig.replyTo || emailjsConfig.fromEmail || WEBSITE_SUPPORT_EMAIL,
+    from_email: emailjsConfig.fromEmail || COMPANY_SUPPORT_EMAIL,
+    reply_to: emailjsConfig.replyTo || emailjsConfig.fromEmail || COMPANY_SUPPORT_EMAIL,
     logo_url: /^https:\/\//i.test(logoUrl) ? logoUrl : "",
     subject,
     message: text,
