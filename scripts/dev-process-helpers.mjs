@@ -268,63 +268,6 @@ function normalizeProcessRecord(raw) {
 }
 
 function inspectWindowsSystemListeners(targetPorts) {
-  const portList = targetPorts.map(Number).filter(Number.isInteger).join(",");
-  const script = [
-    `$ports = @(${portList})`,
-    `$conns = Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess`,
-    `$allProcs = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine -ErrorAction SilentlyContinue`,
-    `$procMap = @{}`,
-    `foreach ($proc in $allProcs) { $procMap[[string]$proc.ProcessId] = $proc }`,
-    `$procs = @()`,
-    `$pending = @($conns | ForEach-Object { [int]$_.OwningProcess } | Select-Object -Unique)`,
-    `$seen = @{}`,
-    `for ($depth = 0; $depth -lt 12 -and $pending.Count -gt 0; $depth++) {`,
-    `  $next = @()`,
-    `  foreach ($processId in $pending) {`,
-    `    if ($seen.ContainsKey([string]$processId)) { continue }`,
-    `    $seen[[string]$processId] = $true`,
-    `    $proc = $procMap[[string]$processId]`,
-    `    if ($proc) {`,
-    `      $procs += [PSCustomObject]@{ ProcessId = $proc.ProcessId; ParentProcessId = $proc.ParentProcessId; Name = $proc.Name; CommandLine = $proc.CommandLine }`,
-    `      if ($proc.ParentProcessId -gt 0 -and !$seen.ContainsKey([string]$proc.ParentProcessId)) { $next += [int]$proc.ParentProcessId }`,
-    `    }`,
-    `  }`,
-    `  $pending = @($next | Select-Object -Unique)`,
-    `}`,
-    `[PSCustomObject]@{ conns = @($conns); procs = @($procs) } | ConvertTo-Json -Depth 4 -Compress`,
-  ].join("; ");
-
-  const ps = spawnSync("powershell.exe", ["-NoProfile", "-Command", script], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 12000,
-    maxBuffer: 1024 * 1024,
-  });
-
-  if (!ps.error && ps.status === 0 && ps.stdout.trim()) {
-    try {
-      const parsed = JSON.parse(ps.stdout.trim());
-      const seen = new Set();
-      const listeners = [];
-      for (const conn of Array.isArray(parsed.conns) ? parsed.conns : []) {
-        if (!conn || typeof conn !== "object") continue;
-        const pid = Number(conn.OwningProcess);
-        const port = Number(conn.LocalPort);
-        if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port)) continue;
-        const key = `${pid}:${port}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        listeners.push({ localAddress: String(conn.LocalAddress || ""), port, pid });
-      }
-      const processes = (Array.isArray(parsed.procs) ? parsed.procs : [])
-        .map(normalizeProcessRecord)
-        .filter((p) => p && Number.isInteger(p.pid) && p.pid > 0);
-      return { listeners, processes };
-    } catch {
-      // Fall through to netstat fallback below.
-    }
-  }
-
   const netstat = spawnSync("netstat", ["-ano", "-p", "TCP"], {
     encoding: "utf8",
     windowsHide: true,
@@ -336,8 +279,94 @@ function inspectWindowsSystemListeners(targetPorts) {
     timeout: 4000,
   });
   const combined = `${netstat.stdout || ""}\n${netstat6.stdout || ""}`;
+  const netstatListeners = parseNetstatListeners(combined, targetPorts);
+  if (netstatListeners.length === 0 && !netstat.error && netstat.status === 0) {
+    return { listeners: [], processes: [] };
+  }
+
+  const listenerPids = [...new Set(netstatListeners.map((item) => item.pid).filter((pid) => Number.isInteger(pid) && pid > 0))];
+  const portList = targetPorts.map(Number).filter(Number.isInteger).join(",");
+  const script = listenerPids.length > 0
+    ? [
+        `$procs = @()`,
+        `$pending = @(${listenerPids.join(",")})`,
+        `$seen = @{}`,
+        `for ($depth = 0; $depth -lt 12 -and $pending.Count -gt 0; $depth++) {`,
+        `  $filter = ($pending | ForEach-Object { "ProcessId=$_" }) -join ' OR '`,
+        `  $batch = @(Get-CimInstance Win32_Process -Filter $filter -Property ProcessId,ParentProcessId,Name,CommandLine -ErrorAction SilentlyContinue)`,
+        `  $next = @()`,
+        `  foreach ($proc in $batch) {`,
+        `    $idStr = [string]$proc.ProcessId`,
+        `    if ($seen.ContainsKey($idStr)) { continue }`,
+        `    $seen[$idStr] = $true`,
+        `    $procs += [PSCustomObject]@{ ProcessId = $proc.ProcessId; ParentProcessId = $proc.ParentProcessId; Name = $proc.Name; CommandLine = $proc.CommandLine }`,
+        `    if ($proc.ParentProcessId -gt 0 -and !$seen.ContainsKey([string]$proc.ParentProcessId)) { $next += [int]$proc.ParentProcessId }`,
+        `  }`,
+        `  $pending = @($next | Select-Object -Unique)`,
+        `}`,
+        `[PSCustomObject]@{ procs = @($procs) } | ConvertTo-Json -Depth 4 -Compress`,
+      ].join("; ")
+    : [
+        `$ports = @(${portList})`,
+        `$conns = Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess`,
+        `$allProcs = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine -ErrorAction SilentlyContinue`,
+        `$procMap = @{}`,
+        `foreach ($proc in $allProcs) { $procMap[[string]$proc.ProcessId] = $proc }`,
+        `$procs = @()`,
+        `$pending = @($conns | ForEach-Object { [int]$_.OwningProcess } | Select-Object -Unique)`,
+        `$seen = @{}`,
+        `for ($depth = 0; $depth -lt 12 -and $pending.Count -gt 0; $depth++) {`,
+        `  $next = @()`,
+        `  foreach ($processId in $pending) {`,
+        `    if ($seen.ContainsKey([string]$processId)) { continue }`,
+        `    $seen[[string]$processId] = $true`,
+        `    $proc = $procMap[[string]$processId]`,
+        `    if ($proc) {`,
+        `      $procs += [PSCustomObject]@{ ProcessId = $proc.ProcessId; ParentProcessId = $proc.ParentProcessId; Name = $proc.Name; CommandLine = $proc.CommandLine }`,
+        `      if ($proc.ParentProcessId -gt 0 -and !$seen.ContainsKey([string]$proc.ParentProcessId)) { $next += [int]$proc.ParentProcessId }`,
+        `    }`,
+        `  }`,
+        `  $pending = @($next | Select-Object -Unique)`,
+        `}`,
+        `[PSCustomObject]@{ conns = @($conns); procs = @($procs) } | ConvertTo-Json -Depth 4 -Compress`,
+      ].join("; ");
+
+  const ps = spawnSync("powershell.exe", ["-NoProfile", "-Command", script], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 12000,
+    maxBuffer: 1024 * 1024,
+  });
+
+  if (!ps.error && ps.status === 0 && ps.stdout.trim()) {
+    try {
+      const parsed = JSON.parse(ps.stdout.trim());
+      let listeners = netstatListeners;
+      if (listeners.length === 0) {
+        const seen = new Set();
+        listeners = [];
+        for (const conn of Array.isArray(parsed.conns) ? parsed.conns : []) {
+          if (!conn || typeof conn !== "object") continue;
+          const pid = Number(conn.OwningProcess);
+          const port = Number(conn.LocalPort);
+          if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port)) continue;
+          const key = `${pid}:${port}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          listeners.push({ localAddress: String(conn.LocalAddress || ""), port, pid });
+        }
+      }
+      const processes = (Array.isArray(parsed.procs) ? parsed.procs : [])
+        .map(normalizeProcessRecord)
+        .filter((p) => p && Number.isInteger(p.pid) && p.pid > 0);
+      return { listeners, processes };
+    } catch {
+      // Fall through to netstat fallback below.
+    }
+  }
+
   return {
-    listeners: parseNetstatListeners(combined, targetPorts),
+    listeners: netstatListeners,
     processes: [],
   };
 }

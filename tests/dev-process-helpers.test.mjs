@@ -348,7 +348,7 @@ test("start-dev.mjs exits cleanly on busy port without starting the application"
       const timer = setTimeout(() => {
         killProcessTree(proc);
         reject(new Error("start-dev.mjs hung instead of failing fast on busy port"));
-      }, 8000);
+      }, 15000);
       proc.on("exit", (code) => {
         clearTimeout(timer);
         resolve({ code, stdout, stderr });

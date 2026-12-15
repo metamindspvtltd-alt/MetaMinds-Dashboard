@@ -225,23 +225,47 @@ body {
   width: 100%;
 }
 
-/* These home sections keep a dark image overlay in both themes. */
-main section:has(> .absolute[class*="from-slate-950"]) h2,
-main section:has(> .absolute[class*="from-slate-950"]) .text-center.max-w-3xl p.font-semibold {
+/* Light mode uses a bright frosted mist backdrop on photo sections except Testimonials (which keeps its dark showcase). */
+html:not(.dark) main section.site-photo-section > .absolute[class*="from-slate-950"] {
+  background: linear-gradient(
+    135deg,
+    rgb(248 250 252 / 94%) 0%,
+    rgb(241 245 249 / 90%) 52%,
+    rgb(239 246 255 / 93%) 100%
+  ) !important;
+}
+
+html:not(.dark) main section.site-photo-section > .grid-bg {
+  opacity: 0.14;
+}
+
+html:not(.dark) main section.site-photo-section h2 {
+  color: #0f172a;
+}
+
+html:not(.dark) main section.site-photo-section p.text-lg,
+html:not(.dark) main section.site-photo-section li {
+  color: #334155;
+}
+
+/* Keep dark showcase contrast on Testimonials (and any fallback dark overlay section without .site-photo-section). */
+main section:has(> .absolute[class*="from-slate-950"]):not(.site-photo-section) h2,
+main section.site-testimonials-section h2,
+main section.site-testimonials-section .text-center.max-w-3xl p.font-semibold {
   color: #f9fafb;
 }
 
-main section:has(> .absolute[class*="from-slate-950"]) p.text-lg,
-main section:has(> .absolute[class*="from-slate-950"]) li,
-main section:has(> .absolute[class*="from-slate-950"]) p.italic {
+main section:has(> .absolute[class*="from-slate-950"]):not(.site-photo-section) p.text-lg,
+main section:has(> .absolute[class*="from-slate-950"]):not(.site-photo-section) li,
+main section.site-testimonials-section p.italic {
   color: #e2e8f0;
 }
 
-main section:has(> .absolute[class*="from-slate-950"]) .text-center.max-w-3xl p.text-sm {
+main section.site-testimonials-section .text-center.max-w-3xl p.text-sm {
   color: #94a3b8;
 }
 
-main section:has(> .absolute[class*="from-slate-950"]) .text-center.max-w-3xl svg {
+main section.site-testimonials-section .text-center.max-w-3xl svg {
   color: rgb(96 165 250 / 55%);
 }
 
@@ -1338,6 +1362,306 @@ main section:has(> .absolute[class*="from-slate-950"]) button[aria-label^="Go to
   100% { box-shadow: 0 0 0 0 rgba(51, 136, 255, 0), 0 0 14px rgba(37, 99, 235, 0.5); scale: 1.08; }
 }
 
+/* Smooth magnetic wrapper & interactive hover states across every website CTA button */
+.site-magnetic {
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.site-magnetic.is-magnetic-active {
+  transition: transform 90ms ease-out;
+}
+
+.site-cta-btn,
+main a.bg-brand-600,
+main button.bg-brand-600,
+main a[href="/careers"].bg-transparent,
+main a[href*="page=careers"].bg-transparent,
+main a[href="/contact"].bg-transparent,
+main a[href*="page=contact"].bg-transparent {
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms ease,
+    background-color 240ms ease,
+    border-color 240ms ease,
+    color 240ms ease;
+}
+
+.site-cta-btn span,
+main a.bg-brand-600 span {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-cta-primary:hover,
+.site-cta-primary:focus-visible,
+main a.bg-brand-600:hover,
+main button.bg-brand-600:hover {
+  transform: translateY(-2px);
+  background-color: #2563eb;
+  box-shadow: 0 14px 30px -8px rgb(37 99 235 / 48%);
+}
+
+.site-cta-primary:hover span,
+main a.bg-brand-600:hover span {
+  transform: translateX(4px);
+}
+
+.site-cta-secondary:hover,
+.site-cta-secondary:focus-visible,
+main a[href="/careers"].bg-transparent:hover,
+main a[href*="page=careers"].bg-transparent:hover,
+main a[href="/contact"].bg-transparent:hover,
+main a[href*="page=contact"].bg-transparent:hover {
+  transform: translateY(-2px);
+  color: #2563eb;
+  border-color: rgb(37 99 235 / 65%);
+  background-color: rgb(37 99 235 / 8%);
+  box-shadow: 0 12px 26px -12px rgb(37 99 235 / 26%);
+}
+
+.dark .site-cta-secondary:hover,
+.dark .site-cta-secondary:focus-visible,
+.dark main a[href="/careers"].bg-transparent:hover,
+.dark main a[href*="page=careers"].bg-transparent:hover,
+.dark main a[href="/contact"].bg-transparent:hover,
+.dark main a[href*="page=contact"].bg-transparent:hover {
+  color: #60a5fa;
+  border-color: rgb(96 165 250 / 70%);
+  background-color: rgb(59 130 246 / 14%);
+  box-shadow: 0 12px 28px -12px rgb(59 130 246 / 35%);
+}
+
+/* Portfolio cards: separate default bottom caption and hover overlay so they never overlap */
+.site-portfolio-card {
+  transition:
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 360ms ease;
+}
+
+.site-portfolio-card:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 24px 44px -18px rgb(15 23 42 / 45%);
+}
+
+.site-portfolio-overlay {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(12px);
+  transition:
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-portfolio-caption {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 260ms ease,
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-portfolio-card:hover .site-portfolio-overlay,
+.site-portfolio-card:focus-within .site-portfolio-overlay {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.site-portfolio-card:hover .site-portfolio-caption,
+.site-portfolio-card:focus-within .site-portfolio-caption {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+/* Technology with a purpose: SVG tick draw-in + synchronized slide from right to resting place */
+.site-purpose-section .site-purpose-left {
+  opacity: 0;
+  transform: translateX(42px);
+  transition:
+    opacity 720ms cubic-bezier(0.22, 1, 0.36, 1) 180ms,
+    transform 780ms cubic-bezier(0.22, 1, 0.36, 1) 180ms;
+}
+
+.site-purpose-section.is-visible .site-purpose-left,
+.site-purpose-section .site-purpose-left.is-visible {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.site-purpose-tick {
+  transform: scale(0.72);
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1) var(--purpose-delay, 0ms),
+    background-color 360ms ease var(--purpose-delay, 0ms),
+    color 360ms ease var(--purpose-delay, 0ms),
+    box-shadow 420ms ease var(--purpose-delay, 0ms);
+}
+
+.site-tick-svg path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  transition: stroke-dashoffset 500ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--purpose-delay, 0ms) + 80ms);
+}
+
+.site-purpose-label {
+  display: inline-block;
+  opacity: 0;
+  transform: translateX(30px);
+  transition:
+    opacity 540ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--purpose-delay, 0ms) + 120ms),
+    transform 580ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--purpose-delay, 0ms) + 120ms);
+}
+
+.site-purpose-section.is-visible .site-purpose-tick {
+  transform: scale(1);
+  background-color: rgb(37 99 235 / 16%);
+  color: #2563eb;
+  box-shadow: 0 0 0 4px rgb(59 130 246 / 12%);
+}
+
+.dark .site-purpose-section.is-visible .site-purpose-tick {
+  background-color: rgb(59 130 246 / 22%);
+  color: #60a5fa;
+  box-shadow: 0 0 0 4px rgb(59 130 246 / 16%);
+}
+
+.site-purpose-section.is-visible .site-tick-svg path {
+  stroke-dashoffset: 0;
+}
+
+.site-purpose-section.is-visible .site-purpose-label {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+/* Home Technology Ecosystem cards & stack pills */
+.site-tech-card {
+  position: relative;
+  overflow: hidden;
+  transition:
+    opacity 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 280ms ease,
+    box-shadow 320ms ease;
+}
+
+html:not(.dark) .site-tech-card,
+html:not(.dark) .site-insight-card {
+  border-color: rgb(203 213 225 / 80%);
+  box-shadow: 0 12px 28px -16px rgb(15 23 42 / 14%);
+}
+
+.site-tech-card.is-visible:hover,
+.site-tech-card:hover {
+  transform: translateY(-6px);
+  border-color: rgb(59 130 246 / 48%);
+  box-shadow: 0 22px 40px -18px rgb(37 99 235 / 26%);
+}
+
+.site-tech-pill {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms ease,
+    color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.site-tech-pill:hover {
+  transform: translateY(-2px);
+  background-color: rgb(37 99 235 / 12%);
+  color: #2563eb;
+  box-shadow: 0 4px 12px -4px rgb(37 99 235 / 25%);
+}
+
+.dark .site-tech-pill:hover {
+  background-color: rgb(59 130 246 / 20%);
+  color: #93c5fd;
+}
+
+/* Insights cards (Latest From Meta Minds) */
+.site-insight-card {
+  position: relative;
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 280ms ease,
+    box-shadow 320ms ease;
+}
+
+.site-insight-card:hover,
+.site-insight-card:focus-visible {
+  transform: translateY(-6px);
+  border-color: rgb(59 130 246 / 52%);
+  box-shadow: 0 22px 42px -18px rgb(37 99 235 / 28%);
+}
+
+/* Careers culture & open-position cards: crisp, silky elevation without jitter */
+.site-perk-card {
+  position: relative;
+  overflow: hidden;
+  transition:
+    opacity 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 280ms ease,
+    box-shadow 320ms ease;
+}
+
+.site-perk-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, #2563eb, #6366f1);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-perk-card:hover {
+  transform: translateY(-6px);
+  border-color: rgb(59 130 246 / 48%);
+  box-shadow: 0 20px 38px -18px rgb(37 99 235 / 26%);
+}
+
+.site-perk-card:hover::before {
+  transform: scaleX(1);
+}
+
+.site-perk-card:hover h3 {
+  color: #2563eb;
+}
+
+.dark .site-perk-card:hover h3 {
+  color: #60a5fa;
+}
+
+.site-job-card {
+  transition:
+    opacity 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 280ms ease,
+    box-shadow 320ms ease;
+}
+
+.site-job-card:hover,
+.site-job-card:focus-visible {
+  transform: translateY(-6px);
+  border-color: rgb(59 130 246 / 55%);
+  box-shadow: 0 22px 42px -18px rgb(37 99 235 / 30%);
+}
+
+.site-job-card svg {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.site-job-card:hover > span svg,
+.site-job-card:focus-visible > span svg {
+  transform: translateX(5px);
+}
+
+.site-service-card {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1349,9 +1673,15 @@ main section:has(> .absolute[class*="from-slate-950"]) button[aria-label^="Go to
   }
 
   .site-reveal,
-  .site-timeline-card {
+  .site-timeline-card,
+  .site-purpose-section .site-purpose-left,
+  .site-purpose-label {
     opacity: 1;
     transform: none;
     pointer-events: auto;
+  }
+
+  .site-tick-svg path {
+    stroke-dashoffset: 0;
   }
 }
