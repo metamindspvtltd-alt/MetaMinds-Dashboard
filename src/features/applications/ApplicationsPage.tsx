@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   Check,
   Clock3,
   Copy,
-  CreditCard,
   FileCheck2,
   FileText,
-  GraduationCap,
-  IdCard,
   Mail,
   Search,
   ShieldCheck,
+  Trash2,
   UserPlus,
   X,
   ZoomIn,
@@ -20,46 +18,18 @@ import type { Application, ApplicationDocumentType, NotifyFn } from "../../types
 import { api, formatDate } from "../../services/api";
 import { sendEmailJsFromBrowser, type EmailJsBrowserRelay } from "../../services/emailjsRelay";
 import { Button } from "../../components/ui/Button";
+import { InviteCandidateForm } from "./InviteCandidateModal";
+import {
+  APPLICATION_DOC_LABELS,
+  buildDecryptedPreviewDoc,
+  ReadOnlyDocumentViewer,
+  type DecryptedPreviewDoc,
+} from "../../components/ui/DocumentPreview";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
-
-const DOC_LABELS: Array<{ key: ApplicationDocumentType; title: string; icon: ReactNode }> = [
-  { key: "education10thDoc", title: "10th / SSC Certificate", icon: <GraduationCap size={15} /> },
-  { key: "educationInterDoc", title: "Intermediate / 12th Certificate", icon: <GraduationCap size={15} /> },
-  { key: "educationHigherDoc", title: "UG / Higher Education Certificate", icon: <GraduationCap size={15} /> },
-  { key: "panFront", title: "PAN Card (Front)", icon: <CreditCard size={15} /> },
-  { key: "panBack", title: "PAN Card (Back)", icon: <CreditCard size={15} /> },
-  { key: "aadharFront", title: "Aadhaar Card (Front)", icon: <IdCard size={15} /> },
-  { key: "aadharBack", title: "Aadhaar Card (Back)", icon: <IdCard size={15} /> },
-  { key: "experienceLetter", title: "Experience Letter", icon: <FileText size={15} /> },
-  { key: "paySlip", title: "Pay Slip", icon: <FileText size={15} /> },
-  { key: "offerLetter", title: "Offer Letter", icon: <FileText size={15} /> },
-];
-
-type DecryptedDoc = {
-  title: string;
-  originalName: string;
-  mimeType: string;
-  dataUrl: string;
-  previewUrl: string;
-  isBlob: boolean;
-};
-
-function toPdfPreviewUrl(dataUrl: string): { previewUrl: string; isBlob: boolean } {
-  try {
-    const [, base64 = ""] = dataUrl.split(",");
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    const blob = new Blob([bytes], { type: "application/pdf" });
-    return { previewUrl: URL.createObjectURL(blob), isBlob: true };
-  } catch {
-    return { previewUrl: dataUrl, isBlob: false };
-  }
-}
 
 export interface ApplicationsPageProps {
   notify: NotifyFn;
@@ -71,7 +41,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [filter, setFilter] = useState("pending");
   const [searchQuery, setSearchQuery] = useState("");
   const [selected, setSelected] = useState<Application | null>(null);
-  const [inspectingDoc, setInspectingDoc] = useState<DecryptedDoc | null>(null);
+  const [inspectingDoc, setInspectingDoc] = useState<DecryptedPreviewDoc | null>(null);
   const [loadingDocType, setLoadingDocType] = useState<ApplicationDocumentType | null>(null);
   const [reason, setReason] = useState("");
   const [customEmployeeId, setCustomEmployeeId] = useState("");
@@ -79,10 +49,8 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [invitations, setInvitations] = useState<Array<{
     id: number; email: string; fullName: string; expiresAt: string; status: string;
   }>>([]);
+  const [deletingInviteId, setDeletingInviteId] = useState<number | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [inviteName, setInviteName] = useState("");
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteBusy, setInviteBusy] = useState(false);
   const [createdInvite, setCreatedInvite] = useState<{
     invitationUrl: string;
     emailQueued: boolean;
@@ -117,7 +85,14 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
     }
   }, [notify]);
 
-  useEffect(() => { void loadInvitations(); }, [loadInvitations]);
+  useEffect(() => {
+    void loadInvitations();
+    const handleUpdated = () => {
+      void loadInvitations();
+    };
+    window.addEventListener("metaminds:invitations-updated", handleUpdated);
+    return () => window.removeEventListener("metaminds:invitations-updated", handleUpdated);
+  }, [loadInvitations]);
 
   useEffect(() => {
     let cancelled = false;
@@ -164,7 +139,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   }, [rows, filter, searchQuery]);
 
   const reviewDocumentLabels = selected
-    ? DOC_LABELS.filter((item) =>
+    ? APPLICATION_DOC_LABELS.filter((item) =>
       item.key !== "experienceLetter"
       && item.key !== "paySlip"
       && item.key !== "offerLetter"
@@ -242,60 +217,6 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
     }
   }
 
-  async function submitInvitation(event: FormEvent) {
-    event.preventDefault();
-    setInviteBusy(true);
-    setCreatedInvite(null);
-    const targetName = inviteName.trim();
-    const targetEmail = inviteEmail.trim();
-    try {
-      const result = await api<{
-        email: string;
-        fullName: string;
-        invitationUrl: string;
-        emailQueued: boolean;
-        emailError?: string;
-        mailProvider?: string;
-        browserRelay?: EmailJsBrowserRelay;
-      }>("/api/application-invitations", {
-        method: "POST",
-        body: JSON.stringify({ fullName: targetName, email: targetEmail }),
-      });
-      let sent = result.emailQueued;
-      let errMsg = result.emailError || "";
-      if (!sent && result.browserRelay) {
-        try {
-          await sendEmailJsFromBrowser(result.browserRelay);
-          sent = true;
-          errMsg = "";
-        } catch (relayErr) {
-          errMsg = relayErr instanceof Error ? relayErr.message : "EmailJS browser dispatch failed.";
-        }
-      }
-      setCreatedInvite({
-        invitationUrl: result.invitationUrl,
-        emailQueued: sent,
-        emailError: errMsg,
-        recipientEmail: result.email,
-        recipientName: result.fullName,
-        mailProvider: result.mailProvider,
-      });
-      setInviteName("");
-      setInviteEmail("");
-      notify(
-        sent
-          ? `Candidate invitation created and emailed to ${result.email}.`
-          : errMsg || `Invitation link created but not emailed to ${result.email}. Use the link below to send it.`,
-        sent ? "success" : "error",
-      );
-      await loadInvitations();
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Unable to create the candidate invitation.", "error");
-    } finally {
-      setInviteBusy(false);
-    }
-  }
-
   async function copyCandidateInvite() {
     if (!createdInvite) return;
     try {
@@ -309,10 +230,23 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   async function revokeInvitation(id: number) {
     try {
       await api(`/api/application-invitations/${id}/revoke`, { method: "POST", body: JSON.stringify({}) });
-      notify("Candidate invitation revoked.");
+      notify("Candidate invitation revoked. The link is now disabled.");
       await loadInvitations();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to revoke this invitation.", "error");
+    }
+  }
+
+  async function deleteInvitation(id: number) {
+    setDeletingInviteId(id);
+    try {
+      await api(`/api/application-invitations/${id}`, { method: "DELETE", body: JSON.stringify({}) });
+      setInvitations((current) => current.filter((row) => row.id !== id));
+      notify("Invitation removed from the portal and database.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to remove this invitation.", "error");
+    } finally {
+      setDeletingInviteId(null);
     }
   }
 
@@ -370,18 +304,10 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
         mimeType: string;
         dataUrl: string;
       }>(`/api/applications/${selected.id}/documents/${docType}`);
-      const preview = result.mimeType === "application/pdf"
-        ? toPdfPreviewUrl(result.dataUrl)
-        : { previewUrl: result.dataUrl, isBlob: false };
+      const nextPreview = buildDecryptedPreviewDoc({ ...result, docType }, title);
       setInspectingDoc((current) => {
         if (current?.isBlob) URL.revokeObjectURL(current.previewUrl);
-        return {
-          title,
-          originalName: result.originalName,
-          mimeType: result.mimeType,
-          dataUrl: result.dataUrl,
-          ...preview,
-        };
+        return nextPreview;
       });
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to decrypt the document.", "error");
@@ -433,23 +359,11 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
 
       {inviteOpen && (
         <section className="panel apps-invite-drawer">
-          <div className="panel-heading">
-            <div><h2>Invite an interviewed candidate</h2><p>The private link expires in 7 days and can be used once.</p></div>
-            <span className="count-chip">{activeInviteCount} active</span>
-          </div>
-          <form className="apps-invite-form" onSubmit={(event) => void submitInvitation(event)}>
-            <label>
-              <span>Candidate name</span>
-              <input required minLength={2} maxLength={120} value={inviteName} onChange={(event) => setInviteName(event.target.value)} placeholder="Candidate's legal name" />
-            </label>
-            <label>
-              <span>Candidate email</span>
-              <input required type="email" maxLength={254} value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="candidate@example.com" />
-            </label>
-            <div className="apps-invite-submit">
-              <Button type="submit" disabled={inviteBusy}>{inviteBusy ? "Creating…" : "Create invitation"}</Button>
-            </div>
-          </form>
+          <InviteCandidateForm
+            notify={notify}
+            badgeText={`${activeInviteCount} active`}
+            onCreated={() => setCreatedInvite(null)}
+          />
           {createdInvite && (
             <div className={`notice invite-link-result ${createdInvite.emailQueued ? "notice-success" : "notice-warning"}`}>
               {createdInvite.emailQueued ? <ShieldCheck size={17} /> : <Mail size={17} />}
@@ -514,16 +428,29 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                     <td>{formatDate(row.expiresAt)}</td>
                     <td><StatusPill status={row.status} /></td>
                     <td>
-                      {row.status === "active" && (
+                      {row.status === "active" ? (
                         <div className="hub-save-actions">
                           <button type="button" className="inline-link" onClick={() => void resendInvitation(row.id)}>
                             Resend email
                           </button>
-                          <button type="button" className="inline-link" onClick={() => void revokeInvitation(row.id)}>
+                          <button type="button" className="inline-link is-danger-link" onClick={() => void revokeInvitation(row.id)}>
                             Revoke
                           </button>
                         </div>
-                      )}
+                      ) : (row.status === "revoked" || row.status === "expired") ? (
+                        <div className="hub-save-actions">
+                          <button
+                            type="button"
+                            className="inline-link is-danger-link"
+                            disabled={deletingInviteId === row.id}
+                            aria-label={`Delete invitation for ${row.fullName}`}
+                            onClick={() => void deleteInvitation(row.id)}
+                          >
+                            <Trash2 size={14} />
+                            {deletingInviteId === row.id ? "Removing…" : "Delete"}
+                          </button>
+                        </div>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -910,21 +837,8 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                 <X size={20} />
               </button>
             </div>
-            <div className="doc-inspector-content">
-              {inspectingDoc.mimeType.startsWith("image/") ? (
-                <img src={inspectingDoc.previewUrl} alt={inspectingDoc.title} className="doc-inspector-img" />
-              ) : (
-                <iframe src={inspectingDoc.previewUrl} title={inspectingDoc.title} className="doc-inspector-frame" />
-              )}
-            </div>
+            <ReadOnlyDocumentViewer doc={inspectingDoc} />
             <div className="doc-inspector-footer">
-              <a
-                href={inspectingDoc.dataUrl}
-                download={inspectingDoc.originalName}
-                className="button button-secondary"
-              >
-                Download Document
-              </a>
               <Button onClick={closeInspector}>Close Viewer</Button>
             </div>
           </div>

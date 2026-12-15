@@ -2,13 +2,17 @@ import { COMPANY_SUPPORT_EMAIL } from "./smtp-config.mjs";
 
 export const EMAILJS_TEMPLATE_PARAMS_MAX_BYTES = 48 * 1024;
 
-function stripInlineImageCells(html) {
-  return html.replace(/<td\b[^>]*>\s*<img\b[^>]*\bsrc=["']data:image\/[^"']*["'][^>]*>\s*<\/td>/gi, "");
+function stripInlineImageCells(html, httpsLogoUrl = "") {
+  if (/^https:\/\//i.test(httpsLogoUrl)) {
+    return html.replace(/(<img\b[^>]*?\bsrc=["'])data:image\/[^"']*(["'])/gi, `$1${httpsLogoUrl}$2`);
+  }
+  return html.replace(/<td\b[^>]*>\s*(?:<table[\s\S]*?)?<img\b[^>]*\bsrc=["']data:image\/[^"']*["'][^>]*>(?:[\s\S]*?<\/table>)?\s*<\/td>/gi, "");
 }
 
 export function buildEmailJsTemplateParams(emailjsConfig, { to, toName, subject, text, html, meta, logoUrl }) {
   const recipientName = (toName || meta?.fullName || to.split("@")[0] || "Candidate").trim();
-  const emailHtml = stripInlineImageCells(html || text);
+  const safeHttpsLogo = typeof logoUrl === "string" && /^https:\/\//i.test(logoUrl) ? logoUrl.trim() : "";
+  const emailHtml = stripInlineImageCells(html || text, safeHttpsLogo);
   return {
     to_email: to,
     email: to,

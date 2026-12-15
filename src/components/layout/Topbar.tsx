@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import type { Dashboard, Section, User } from "../../types";
 import { api } from "../../services/api";
+import { InviteCandidateModal } from "../../features/applications/InviteCandidateModal";
+import type { NotifyFn } from "../../types";
 import { UserAvatar } from "../ui/UserAvatar";
 
 export interface TopbarProps {
@@ -19,6 +21,7 @@ export interface TopbarProps {
   title: string;
   unreadCount?: number;
   emailConfigured?: boolean | null;
+  notify?: NotifyFn;
   onMenu: () => void;
   onNotifications: () => void;
   onMessages?: () => void;
@@ -48,6 +51,7 @@ export function Topbar({
   title,
   unreadCount = 0,
   emailConfigured,
+  notify,
   onMenu,
   onNotifications,
   onNavigate,
@@ -55,6 +59,7 @@ export function Topbar({
   onLogout,
 }: TopbarProps) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [peopleList, setPeopleList] = useState<ActiveStackPerson[]>([]);
   const [pendingLeaves, setPendingLeaves] = useState(0);
   const [employeeShift, setEmployeeShift] = useState<{ kind: ShiftStatusKind; label: string }>({
@@ -184,7 +189,10 @@ export function Topbar({
             <button
               type="button"
               className="topbar-pill-action"
-              onClick={() => onNavigate(user.role === "ceo" ? "applications" : "team_work")}
+              onClick={() => {
+                if (user.role === "ceo") setInviteModalOpen(true);
+                else onNavigate("team_work");
+              }}
             >
               <Plus size={15} />
               <span>{user.role === "ceo" ? "Add Employee" : "Assign Work"}</span>
@@ -331,6 +339,13 @@ export function Topbar({
           </div>
         </div>
       </div>
+      {user.role === "ceo" && (
+        <InviteCandidateModal
+          isOpen={inviteModalOpen}
+          onClose={() => setInviteModalOpen(false)}
+          notify={notify ?? (() => {})}
+        />
+      )}
     </header>
   );
 }

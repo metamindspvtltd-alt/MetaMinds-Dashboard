@@ -72,7 +72,7 @@ function headerMarkup() {
     <header id="site-header-inner" class="site-header-enter fixed left-0 right-0 top-0 z-50 px-4 py-5 transition-all duration-300 sm:px-6 lg:px-8">
       <div class="mx-auto flex max-w-7xl items-center justify-between">
         <a class="flex items-center gap-3" href="${routeUrl("home")}" data-site-route="home" data-logo-link title="Meta Minds home. Double-click for admin.">
-          <span class="grid h-10 w-10 place-items-center overflow-hidden rounded-lg bg-white">
+          <span class="flex h-11 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-gray-200/80 bg-white px-1.5 py-1 shadow-sm dark:border-white/15">
             <img class="h-full w-full object-contain" src="METAMINDS.png" alt="Meta Minds Pvt Ltd" />
           </span>
           <span class="font-display text-lg font-bold tracking-tight text-gray-900 dark:text-white sm:text-xl">META MINDS</span>

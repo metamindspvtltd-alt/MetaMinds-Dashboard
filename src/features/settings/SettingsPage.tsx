@@ -14,14 +14,17 @@ import {
   KeyRound,
   LayoutGrid,
   Lock,
+  Mail,
   Plus,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  UserRound,
   Users,
 } from "lucide-react";
 import type { NotifyFn, Section, User } from "../../types";
 import { api, formatDate } from "../../services/api";
+import { sendEmailJsFromBrowser, type EmailJsBrowserRelay } from "../../services/emailjsRelay";
 import { Button } from "../../components/ui/Button";
 import { CustomDatePicker } from "../../components/ui/CustomDatePicker";
 import { CustomSelect } from "../../components/ui/CustomSelect";
@@ -90,7 +93,7 @@ export function SettingsPage({ user, notify, onNavigate, onPasswordRotated }: Se
     return <TeamLeadSettingsStudio user={user} notify={notify} onNavigate={onNavigate} />;
   }
 
-  return <CeoSettingsStudio notify={notify} mustChangePassword={Boolean(user?.mustChangePassword)} onPasswordRotated={onPasswordRotated} />;
+  return <CeoSettingsStudio notify={notify} mustChangePassword={Boolean(user?.mustChangePassword)} onNavigate={onNavigate} onPasswordRotated={onPasswordRotated} />;
 }
 
 function SummaryMetricCard({
@@ -146,6 +149,8 @@ function SecurityPasswordCard({
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [verificationCode, setVerificationCode] = useState("");
+  const [codeStep, setCodeStep] = useState<{ maskedEmail: string; expiresInMinutes: number } | null>(null);
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -156,25 +161,70 @@ function SecurityPasswordCard({
   const hasSpecial = /[^A-Za-z0-9]/.test(newPassword);
   const matches = Boolean(newPassword && newPassword === confirmPassword);
 
-  async function submitPassword(event: FormEvent) {
-    event.preventDefault();
+  async function requestVerificationCode(resend = false) {
     if (!matches) {
       notify("New password and confirmation do not match.", "error");
       return;
     }
     setBusy(true);
     try {
-      const res = await api<{ message: string }>("/api/auth/change-password", {
+      const res = await api<{
+        verificationRequired?: boolean;
+        maskedEmail?: string;
+        expiresInMinutes?: number;
+        browserRelay?: EmailJsBrowserRelay | null;
+        message: string;
+      }>("/api/auth/change-password", {
         method: "POST",
         body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      if (res.browserRelay) {
+        try {
+          await sendEmailJsFromBrowser(res.browserRelay);
+        } catch (relayErr) {
+          notify(relayErr instanceof Error ? relayErr.message : "Could not send verification email.", "error");
+          return;
+        }
+      }
+      setCodeStep({
+        maskedEmail: res.maskedEmail || "your email",
+        expiresInMinutes: res.expiresInMinutes ?? 10,
+      });
+      if (resend) setVerificationCode("");
+      notify(res.message);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not send 4-digit verification code.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitPassword(event: FormEvent) {
+    event.preventDefault();
+    if (!codeStep) {
+      await requestVerificationCode(false);
+      return;
+    }
+    const cleanCode = verificationCode.trim();
+    if (!/^\d{4}$/.test(cleanCode)) {
+      notify("Enter the 4-digit verification code sent to your email.", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api<{ message: string }>("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword, verificationCode: cleanCode }),
       });
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
+      setVerificationCode("");
+      setCodeStep(null);
       onPasswordRotated?.();
       notify(res.message);
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not update password.", "error");
+      notify(error instanceof Error ? error.message : "Could not verify code and update password.", "error");
     } finally {
       setBusy(false);
     }
@@ -185,7 +235,7 @@ function SecurityPasswordCard({
       <div className="panel-heading">
         <div>
           <h2>Account Security &amp; Password</h2>
-          <p>Update your portal password using strong organizational credentials.</p>
+          <p>Verify your email with a 4-digit security code before updating your portal password.</p>
         </div>
         <span className="settings-section-icon tone-rose"><KeyRound size={18} /></span>
       </div>
@@ -205,6 +255,7 @@ function SecurityPasswordCard({
               <input
                 type={showCurrent ? "text" : "password"}
                 required
+                readOnly={Boolean(codeStep)}
                 autoComplete="current-password"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
@@ -227,6 +278,7 @@ function SecurityPasswordCard({
                 type={showNew ? "text" : "password"}
                 required
                 minLength={12}
+                readOnly={Boolean(codeStep)}
                 autoComplete="new-password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
@@ -248,6 +300,7 @@ function SecurityPasswordCard({
               type={showNew ? "text" : "password"}
               required
               minLength={12}
+              readOnly={Boolean(codeStep)}
               autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
@@ -264,13 +317,72 @@ function SecurityPasswordCard({
           <span className={matches ? "is-met" : ""}>Passwords match</span>
         </div>
 
+        {codeStep && (
+          <div className="pw-code-verify-box">
+            <div className="pw-code-verify-head">
+              <Mail size={16} aria-hidden="true" />
+              <div>
+                <strong>Enter 4-digit email verification code</strong>
+                <small>
+                  Sent to {codeStep.maskedEmail} · Valid for {codeStep.expiresInMinutes} minutes
+                </small>
+              </div>
+            </div>
+            <div className="pw-code-verify-row">
+              <input
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]{4}"
+                maxLength={4}
+                required
+                autoFocus
+                aria-label="4-digit verification code"
+                className="pw-code-input"
+                value={verificationCode}
+                onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                placeholder="4-digit code"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void requestVerificationCode(true)}
+              >
+                Resend code
+              </Button>
+              <Button
+                type="button"
+                variant="quiet"
+                disabled={busy}
+                onClick={() => {
+                  setCodeStep(null);
+                  setVerificationCode("");
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="hub-save-actions">
           <Button
             type="submit"
-            disabled={busy || !currentPassword || !hasLength || !hasUpper || !hasNumber || !hasSpecial || !matches}
+            disabled={
+              busy
+              || !currentPassword
+              || !hasLength
+              || !hasUpper
+              || !hasNumber
+              || !hasSpecial
+              || !matches
+              || (Boolean(codeStep) && verificationCode.length !== 4)
+            }
           >
             <ShieldCheck size={15} />
-            {busy ? "Updating…" : "Update password"}
+            {busy
+              ? (codeStep ? "Verifying…" : "Sending code…")
+              : (codeStep ? "Verify & update password" : "Send 4-digit code")}
           </Button>
         </div>
       </form>
@@ -568,10 +680,12 @@ function TeamLeadSettingsStudio({
 function CeoSettingsStudio({
   notify,
   mustChangePassword,
+  onNavigate,
   onPasswordRotated,
 }: {
   notify: NotifyFn;
   mustChangePassword?: boolean;
+  onNavigate?: (section: Section) => void;
   onPasswordRotated?: () => void;
 }) {
   const [category, setCategory] = useState<CeoCategory>("all");
@@ -1135,6 +1249,23 @@ function CeoSettingsStudio({
 
           {showSection("security") && (
             <div className="settings-security-stack">
+              {onNavigate && (
+                <section className="panel settings-panel settings-card-modern">
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Admin Display Profile &amp; Photo</h2>
+                      <p>Update your personal display name, executive title, profile picture, phone, and address.</p>
+                    </div>
+                    <span className="settings-section-icon tone-blue"><UserRound size={18} /></span>
+                  </div>
+                  <div className="settings-card-footer">
+                    <small>Changes sync immediately across your Topbar avatar, greetings, and profile.</small>
+                    <Button type="button" variant="secondary" onClick={() => onNavigate("profile")}>
+                      <UserRound size={15} /> Edit personal profile
+                    </Button>
+                  </div>
+                </section>
+              )}
               <section className="panel settings-panel settings-card-modern">
                 <div className="panel-heading">
                   <div>

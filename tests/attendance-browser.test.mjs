@@ -1,3 +1,4 @@
+
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createTcpServer } from "node:net";
@@ -843,8 +844,13 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   // View decrypted PAN Front image
   const panCard = page.locator(".kyc-doc-card", { hasText: "PAN Card (Front)" });
   await panCard.getByRole("button", { name: "View" }).click();
-  await page.locator(".doc-inspector-img").waitFor({ state: "visible" });
-  assert.match((await page.locator(".doc-inspector-img").getAttribute("src")) || "", /^data:image\/png;base64,/);
+  const inspectorImg = page.locator(".doc-inspector-img");
+  await inspectorImg.waitFor({ state: "visible" });
+  assert.match((await inspectorImg.getAttribute("src")) || "", /^data:image\/png;base64,/);
+  assert.equal(await inspectorImg.getAttribute("draggable"), "false");
+  assert.equal(await page.locator(".doc-inspector-card a[download], .doc-inspector-card button:has-text('Download')").count(), 0);
+  const inspectorBox = await inspectorImg.boundingBox();
+  assert.ok(inspectorBox && inspectorBox.width <= 460 && inspectorBox.height <= 290, `Expected compact view-only image box, got ${JSON.stringify(inspectorBox)}`);
   await page.getByRole("button", { name: "Close Viewer" }).click();
   await page.locator(".doc-inspector-card").waitFor({ state: "hidden" });
 
@@ -897,6 +903,22 @@ test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, 
   await scrollBody.evaluate((el) => { el.scrollTop = 450; });
   const topbarBox = await topbar.boundingBox();
   assert.ok(topbarBox && Math.abs(topbarBox.y) <= 1, `Expected img4-topbar to sit flush at y=0, got y=${topbarBox?.y}`);
+  await page.getByRole("button", { name: "Close attendance detail" }).click();
+
+  // Admin can view every approved employee's encrypted documents from People Directory without download or giant image lightbox
+  await page.locator("tbody tr.table-row-interactive", { hasText: "Priya Nair" }).click();
+  await page.locator(".img4-topbar").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
+  await page.locator(".emp-docs-drawer").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".emp-doc-item").count(), 7);
+  await page.locator(".emp-doc-item", { hasText: "PAN Card (Front)" }).getByRole("button", { name: "View" }).click();
+  const inlineImg = page.locator(".emp-doc-inline-preview .doc-inspector-img");
+  await inlineImg.waitFor({ state: "visible" });
+  assert.match((await inlineImg.getAttribute("src")) || "", /^data:image\/png;base64,/);
+  assert.equal(await inlineImg.getAttribute("draggable"), "false");
+  assert.equal(await page.locator(".emp-docs-drawer a[download], .emp-docs-drawer button:has-text('Download')").count(), 0);
+  const inlineBox = await inlineImg.boundingBox();
+  assert.ok(inlineBox && inlineBox.width <= 460 && inlineBox.height <= 290, `Expected compact inline document preview, got ${JSON.stringify(inlineBox)}`);
   await page.getByRole("button", { name: "Close attendance detail" }).click();
 });
 test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance, leave hub, date lookup, and manual Employee ID", async () => {
@@ -1033,6 +1055,27 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, C
   await page.locator(".topbar-pill-action:has-text('Add Employee')").waitFor({ state: "visible" });
   await page.locator(".topbar-avatar-btn").waitFor({ state: "visible" });
 
+  // Verify clicking Add Employee in Topbar opens the invite popup cleanly near top-center, clears inputs after submit for easy next invite, and closes on backdrop click
+  await page.locator(".topbar-pill-action:has-text('Add Employee')").click();
+  await page.locator(".topbar-invite-modal").waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Invite an interviewed candidate" }).waitFor({ state: "visible" });
+  const modalBox = await page.locator(".topbar-invite-modal").boundingBox();
+  const eyebrowBox = await page.locator(".topbar-invite-modal .eyebrow").boundingBox();
+  assert.ok(modalBox && eyebrowBox, "Expected invite modal and eyebrow to have visible bounding boxes.");
+  assert.ok(eyebrowBox.y >= 16, `Expected topbar invite modal eyebrow fully visible below top viewport edge, got y=${eyebrowBox.y}`);
+  await page.locator(".topbar-invite-modal input[placeholder=\"Candidate's legal name\"]").fill("Sequential One");
+  await page.locator(".topbar-invite-modal input[type='email']").fill("sequential.one@example.test");
+  await page.locator(".topbar-invite-modal button[type='submit']").click();
+  await page.locator(".topbar-invite-modal .invite-link-result").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".topbar-invite-modal input[placeholder=\"Candidate's legal name\"]").inputValue(), "");
+  assert.equal(await page.locator(".topbar-invite-modal input[type='email']").inputValue(), "");
+  await page.locator(".topbar-invite-modal button[aria-label='Invite another candidate'], .topbar-invite-modal button:has-text('Invite another')").click();
+  await page.locator(".topbar-invite-modal .invite-link-result").waitFor({ state: "hidden" });
+  // Click anywhere outside the modal card on the overlay backdrop to close
+  await page.mouse.click(20, 400);
+  await page.locator(".topbar-invite-modal").waitFor({ state: "hidden" });
+  await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
+
   // Seed an unread CEO notification and verify bell counter renders & Mark All Read clears it
   db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (1, 'application', 'Review pending item', 'New update waiting in Applications.')").run();
   await page.reload();
@@ -1060,6 +1103,21 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, C
   assert.equal(await page.locator(".mail-config-surface, .settings-test-bar").count(), 0);
   assert.equal(await page.getByText("Mail Delivery", { exact: true }).count(), 0);
   assert.equal(await page.getByText("EmailJS Cloud Delivery Setup").count(), 0);
+  const consentRow = page.locator(".settings-grid label.consent-row");
+  const consentInputBox = await consentRow.locator("input[type='checkbox']").boundingBox();
+  const consentTextBox = await consentRow.locator("span").boundingBox();
+  assert.ok(consentInputBox && consentTextBox);
+  assert.ok(
+    consentInputBox.x < consentTextBox.x
+      && Math.abs((consentInputBox.y + consentInputBox.height / 2) - (consentTextBox.y + consentTextBox.height / 2)) <= 8,
+    `Expected settings consent checkbox inline with text, got input=${JSON.stringify(consentInputBox)}, text=${JSON.stringify(consentTextBox)}`,
+  );
+  const sidebarLogoStyle = await page.locator(".sidebar .brand-logo-img").evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { objectFit: cs.objectFit, transform: cs.transform };
+  });
+  assert.equal(sidebarLogoStyle.objectFit, "contain");
+  assert.equal(sidebarLogoStyle.transform, "none");
   await capture("20_settings_without_mail_controls.png");
 });
 
@@ -1658,6 +1716,7 @@ test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reje
     const personStrong = document.querySelector(".people-status-copy strong");
     return {
       logoSrc: logoImg?.getAttribute("src") || "",
+      logoObjectFit: logoImg ? getComputedStyle(logoImg).objectFit : "",
       logoTransform: logoImg ? getComputedStyle(logoImg).transform : "",
       compactOverflowY: compactGroup ? getComputedStyle(compactGroup).overflowY : "",
       compactMaxHeight: compactGroup ? parseFloat(getComputedStyle(compactGroup).maxHeight || "0") : 0,
@@ -1665,7 +1724,8 @@ test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reje
     };
   });
   assert.equal(uiChecks.logoSrc, "/Company_Logo.png");
-  assert.notEqual(uiChecks.logoTransform, "none", "Expected Company_Logo.png to be zoomed cleanly in its frame.");
+  assert.equal(uiChecks.logoObjectFit, "contain");
+  assert.equal(uiChecks.logoTransform, "none", "Expected Company_Logo.png to fit cleanly uncropped in its frame.");
   assert.equal(uiChecks.compactOverflowY, "auto");
   assert.ok(uiChecks.compactMaxHeight > 0 && uiChecks.compactMaxHeight <= 300);
   assert.ok(uiChecks.personFontSize >= 13.5, `Expected legible >= 13.5px name font, got ${uiChecks.personFontSize}`);
@@ -2427,5 +2487,74 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     assert.equal(disabledNavCount, 0, "Expected Payroll and People intelligence nav items to remain commented out / hidden.");
   } finally {
     await portalContext.close();
+  }
+});
+
+test("Scenario 30 — Invitation Revoke-then-Delete and Directory Employee Restrict/Restore work cleanly in browser", async () => {
+  const adminContext = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+  const candidateContext = await browser.newContext({ viewport: { width: 1280, height: 780 } });
+  try {
+    const adminPage = await adminContext.newPage();
+    await adminPage.goto(`${baseUrl}/admin/`);
+    await adminPage.fill("#login-identifier", "ceo@metaminds.local");
+    await adminPage.fill("#login-password", "Admin@SecurePassword123!");
+    await adminPage.getByRole("button", { name: "Sign in" }).click();
+    await completeAuthenticatorChallenge(adminPage);
+
+    // 1. Applications: Create invitation -> Revoke -> Verify link invalid -> Delete -> Removed from UI & DB
+    await adminPage.locator(".side-nav button:has-text('Applications')").click();
+    await adminPage.getByRole("button", { name: "Invite candidate" }).click();
+    await adminPage.locator(".apps-invite-drawer input[placeholder=\"Candidate's legal name\"]").fill("Revoke Delete Flow");
+    await adminPage.locator(".apps-invite-drawer input[type='email']").fill("revoke.delete.ui@example.test");
+    await adminPage.locator(".apps-invite-drawer button[type='submit']").click();
+    await adminPage.locator(".apps-invite-drawer .invite-link-result input[readonly]").waitFor({ state: "visible" });
+    const inviteUrl = await adminPage.locator(".apps-invite-drawer .invite-link-result input[readonly]").inputValue();
+
+    const inviteRow = adminPage.locator("table tbody tr", { hasText: "revoke.delete.ui@example.test" });
+    await inviteRow.waitFor({ state: "visible" });
+    await inviteRow.getByRole("button", { name: "Revoke" }).click();
+    await inviteRow.locator(".status-revoked").waitFor({ state: "visible" });
+    await inviteRow.getByRole("button", { name: /Delete/i }).waitFor({ state: "visible" });
+
+    // Opening revoked invitation link in candidate browser must fail clearly
+    const candPage = await candidateContext.newPage();
+    await candPage.goto(inviteUrl);
+    await candPage.getByText(/invalid, expired, revoked, or removed/i).first().waitFor({ state: "visible" });
+
+    // Clicking Delete removes the row from UI and SQLite permanently
+    await inviteRow.getByRole("button", { name: /Delete/i }).click();
+    await inviteRow.waitFor({ state: "hidden" });
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM application_invitations WHERE email = ?").get("revoke.delete.ui@example.test").count,
+      0,
+    );
+
+    // 2. People Directory: Restrict employee -> blocked login + email queued -> Restore -> login works
+    await adminPage.locator(".side-nav button:has-text('People directory')").click();
+    const empRow = adminPage.locator("table tbody tr", { hasText: "Arjun Sharma" });
+    await empRow.waitFor({ state: "visible" });
+    await empRow.getByRole("button", { name: "Restrict login for Arjun Sharma" }).click();
+    await empRow.getByRole("button", { name: "Confirm restrict login for Arjun Sharma" }).click();
+    await empRow.locator(".status-restricted").waitFor({ state: "visible" });
+
+    // Attempt login as restricted Arjun Sharma -> rejected politely with restricted message
+    await candPage.goto(`${baseUrl}/employee/`);
+    await candPage.fill("#login-identifier", "worker@metaminds.local");
+    await candPage.fill("#login-password", "Employee@SecurePassword123!");
+    await candPage.getByRole("button", { name: "Sign in" }).click();
+    await candPage.getByText(/portal login access has been restricted/i).waitFor({ state: "visible" });
+
+    // Polite restriction email recorded
+    assert.ok(
+      db.prepare("SELECT subject FROM email_outbox WHERE recipient = ? ORDER BY id DESC LIMIT 1").get("worker@metaminds.local")?.subject.includes("Portal Access Restricted"),
+      "Expected polite restriction email in outbox for Arjun Sharma.",
+    );
+
+    // Restore access so worker@metaminds.local returns to active state
+    await empRow.getByRole("button", { name: "Restore login access for Arjun Sharma" }).click();
+    await empRow.locator(".status-active").waitFor({ state: "visible" });
+  } finally {
+    await adminContext.close();
+    await candidateContext.close();
   }
 });

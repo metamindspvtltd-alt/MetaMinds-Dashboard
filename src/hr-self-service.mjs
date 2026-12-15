@@ -43,30 +43,54 @@ export function employeeSelfService({
     const employee = findEmployee();
     if (!employee) {
       return { status: 200, body: {
+        role: user.role,
         employeeId: user.employee_id || `MM-ADMIN-${user.user_id}`,
         fullName: user.name || user.email,
+        firstName: "",
+        lastName: "",
         email: user.email,
         position: user.role === "ceo" ? "Chief Executive Officer" : user.role,
+        employmentType: "employee",
+        department: "Executive",
+        proposedJoiningDate: "",
+        workMode: "onsite",
+        education: "",
+        createdAt: null,
         photoUrl: null,
-        phone: "", address: "",
-        emergencyName: "", emergencyRelationship: "",
-        emergencyPhone: "", updatedAt: null,
+        phone: "",
+        discussedSalary: "",
+        address: "",
+        emergencyName: "",
+        emergencyRelationship: "",
+        emergencyPhone: "",
+        updatedAt: null,
       } };
     }
-    const row = db.prepare("SELECT phone, address, emergency_name AS emergencyName, emergency_relationship AS emergencyRelationship, emergency_phone AS emergencyPhone, updated_at AS updatedAt FROM employee_self_profiles WHERE employee_id=?").get(employee.id);
-    return { status: 200, body: {
-      employeeId: employee.employee_id, fullName: employee.full_name,
-      email: user.email, position: employee.position,
-      photoUrl: employee.photo_url ?? null,
-      phone: row?.phone ?? "", address: row?.address ?? "",
-      emergencyName: row?.emergencyName ?? "", emergencyRelationship: row?.emergencyRelationship ?? "",
-      emergencyPhone: row?.emergencyPhone ?? "", updatedAt: row?.updatedAt ?? null,
-    } };
+    const profile = db.prepare(`
+      SELECT e.employee_id AS employeeId, e.full_name AS fullName,
+             COALESCE(e.first_name, '') AS firstName, COALESCE(e.last_name, '') AS lastName,
+             u.email AS email, e.position AS position, e.photo_url AS photoUrl,
+             COALESCE(NULLIF(p.phone, ''), e.phone, '') AS phone, COALESCE(e.discussed_salary, '') AS discussedSalary,
+             COALESCE(p.address, '') AS address, COALESCE(p.emergency_name, '') AS emergencyName,
+             COALESCE(p.emergency_relationship, '') AS emergencyRelationship,
+             COALESCE(p.emergency_phone, '') AS emergencyPhone,
+             e.employment_type AS employmentType, COALESCE(d.name, '') AS department,
+             e.proposed_joining_date AS proposedJoiningDate, COALESCE(e.work_mode, 'hybrid') AS workMode,
+             COALESCE(e.education, '') AS education, e.created_at AS createdAt,
+             p.updated_at AS updatedAt
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      LEFT JOIN departments d ON d.id = e.department_id
+      LEFT JOIN employee_self_profiles p ON p.employee_id = e.id
+      WHERE e.id = ?
+    `).get(employee.id);
+    return { status: 200, body: { role: user.role, ...profile } };
   }
   if (method === "POST" && path === "/api/me/profile/photo") {
+    const targetEmployee = user.role === "ceo" ? null : getEmployeeForUser(user);
     const photoUrl = validateProfilePhoto(body.photoUrl ?? null, fail);
     withTransaction(() => {
-      const employee = ensureEmployeeForProfile();
+      const employee = targetEmployee ?? ensureEmployeeForProfile();
       db.prepare("UPDATE employees SET photo_url = ? WHERE id = ?").run(photoUrl, employee.id);
       audit(
         user.user_id,
@@ -79,9 +103,29 @@ export function employeeSelfService({
   }
   if (method === "POST" && path === "/api/me/profile") {
     const clean = (key, max) => {
+      if (body[key] === undefined || body[key] === null) return "";
       if (typeof body[key] !== "string" || body[key].length > max) fail(400, `${key} is invalid.`);
       return body[key].trim();
     };
+    if (user.role !== "ceo") {
+      const employee = getEmployeeForUser(user);
+      const allowedProfileFields = new Set(["phone", "address"]);
+      const submittedFields = Object.keys(body ?? {});
+      const restrictedFields = submittedFields.filter((field) => !allowedProfileFields.has(field));
+      if (restrictedFields.length) {
+        fail(403, "Employees can update only their mobile number and address. Contact HR for other profile changes.");
+      }
+      const phone = clean("phone", 20);
+      const address = clean("address", 600);
+      if (phone && !/^\+?[0-9 ()-]{7,20}$/.test(phone)) fail(400, "Provide a valid contact phone number.");
+      const updatedAt = timestamp();
+      db.prepare(`INSERT INTO employee_self_profiles(employee_id, phone, address, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(employee_id) DO UPDATE SET phone=excluded.phone, address=excluded.address, updated_at=excluded.updated_at`)
+        .run(employee.id, phone, address, updatedAt);
+      audit(user.user_id, "employee.profile_updated", "employee", employee.id);
+      return { status: 200, body: { ok: true, updatedAt } };
+    }
     const phone = clean("phone", 20);
     const address = clean("address", 600);
     const emergencyName = clean("emergencyName", 100);
@@ -90,9 +134,29 @@ export function employeeSelfService({
     for (const number of [phone, emergencyPhone]) {
       if (number && !/^\+?[0-9 ()-]{7,20}$/.test(number)) fail(400, "Provide a valid contact phone number.");
     }
+    let nextName = null;
+    let nextPosition = null;
+    if (typeof body.fullName === "string") {
+      const trimmedName = body.fullName.trim().replace(/\s+/g, " ");
+      if (trimmedName.length < 2 || trimmedName.length > 120) fail(400, "Display name must be between 2 and 120 characters.");
+      nextName = trimmedName;
+    }
+    if (typeof body.position === "string") {
+      const trimmedPosition = body.position.trim().replace(/\s+/g, " ");
+      if (trimmedPosition.length < 2 || trimmedPosition.length > 120) fail(400, "Title / designation must be between 2 and 120 characters.");
+      nextPosition = trimmedPosition;
+    }
     const updatedAt = timestamp();
+    let updatedIdentity = null;
     withTransaction(() => {
       const employee = ensureEmployeeForProfile();
+      if (nextName !== null || nextPosition !== null) {
+        const resolvedName = nextName ?? employee.full_name;
+        const resolvedPosition = nextPosition ?? employee.position;
+        db.prepare("UPDATE employees SET full_name = ?, position = ? WHERE id = ?")
+          .run(resolvedName, resolvedPosition, employee.id);
+        updatedIdentity = { name: resolvedName, position: resolvedPosition };
+      }
       db.prepare(`INSERT INTO employee_self_profiles
         (employee_id,phone,address,emergency_name,emergency_relationship,emergency_phone,updated_at)
         VALUES (?,?,?,?,?,?,?)
@@ -102,7 +166,7 @@ export function employeeSelfService({
       `).run(employee.id,phone,address,emergencyName,emergencyRelationship,emergencyPhone,updatedAt);
       audit(user.user_id,"employee.self_profile_updated","employee",employee.id);
     });
-    return { status: 200, body: { ok: true, updatedAt } };
+    return { status: 200, body: { ok: true, updatedAt, ...(updatedIdentity ?? {}) } };
   }
   const employee = getEmployeeForUser(user);
   if (method === "GET" && path === "/api/personal-leave/quota") {

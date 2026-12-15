@@ -62,7 +62,7 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
             <input
               id="login-identifier"
               name="employee_portal_signin_id"
-              autoComplete="username"
+              autoComplete="off"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -86,7 +86,7 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
               <input
                 id="login-password"
                 name="employee_portal_signin_pw"
-                autoComplete="current-password"
+                autoComplete="new-password"
                 type={showPassword ? "text" : "password"}
                 required
                 enterKeyHint="done"

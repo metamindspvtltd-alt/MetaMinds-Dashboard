@@ -325,7 +325,7 @@ before(async () => {
     .run("ceo@example.test", hashPassword("Test-only CEO password 9876!"));
 assert.deepEqual(
   adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version),
-  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32, 33, 34, 35],
+  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32, 33, 34, 35, 36, 37],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("test@example.test").status, "sending");
@@ -428,6 +428,12 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   });
   assert.equal(duplicateInvite.status, 409);
   const cancelledInvite = await createCandidateInvitation("Cancelled Candidate", "cancelled@example.test");
+  // Active invitations cannot be deleted until revoked first
+  const activeDeleteBlocked = await request(`/api/application-invitations/${cancelledInvite.id}`, {
+    jar: adminJar, csrf: adminCsrf, method: "DELETE", body: {},
+  });
+  assert.equal(activeDeleteBlocked.status, 409);
+
   const revokeInvite = await request(`/api/application-invitations/${cancelledInvite.id}/revoke`, {
     jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
   });
@@ -436,6 +442,22 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     jar: publicJar, csrf: publicCsrf, method: "POST", body: { invitationToken: cancelledInvite.token },
   });
   assert.equal(revokedInviteValidation.status, 403);
+
+  // Revoked invitations can be permanently deleted from UI & SQLite while old tokens remain unusable
+  const deletedRevokedInvite = await request(`/api/application-invitations/${cancelledInvite.id}`, {
+    jar: adminJar, csrf: adminCsrf, method: "DELETE", body: {},
+  });
+  assert.equal(deletedRevokedInvite.status, 200);
+  const listAfterDelete = await request("/api/application-invitations", { jar: adminJar });
+  assert.equal(listAfterDelete.payload.some((row) => row.id === cancelledInvite.id), false);
+  assert.equal(
+    adminDb.prepare("SELECT COUNT(*) AS count FROM application_invitations WHERE id = ?").get(cancelledInvite.id).count,
+    0,
+  );
+  const deletedInviteValidation = await request("/api/application-invitations/validate", {
+    jar: publicJar, csrf: publicCsrf, method: "POST", body: { invitationToken: cancelledInvite.token },
+  });
+  assert.equal(deletedInviteValidation.status, 403);
   const expiredInvite = await createCandidateInvitation("Expired Candidate", "expired@example.test");
   adminDb.prepare("UPDATE application_invitations SET expires_at = ? WHERE id = ?")
     .run(new Date(Date.now() - 1000).toISOString(), expiredInvite.id);
@@ -651,6 +673,18 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   assert.ok(docAudit);
   const provisioned = adminDb.prepare("SELECT id, active FROM users WHERE email = ?").get("applicant@example.test");
   assert.equal(provisioned.active, 1);
+  const approvedEmpRow = adminDb.prepare("SELECT id FROM employees WHERE user_id = ?").get(provisioned.id);
+  const ceoEmpDocs = await request(`/api/employees/${approvedEmpRow.id}/documents`, { jar: adminJar });
+  assert.equal(ceoEmpDocs.status, 200);
+  assert.equal(ceoEmpDocs.payload.documents.length, 7);
+  assert.equal("dataUrl" in ceoEmpDocs.payload.documents[0], false);
+  const ceoViewedEmpDoc = await request(`/api/employees/${approvedEmpRow.id}/documents/panFront`, { jar: adminJar });
+  assert.equal(ceoViewedEmpDoc.status, 200);
+  assert.equal(ceoViewedEmpDoc.payload.dataUrl, SAMPLE_PNG_DATA_URL);
+  assert.ok(adminDb.prepare("SELECT action FROM audit_logs WHERE action = 'employee.document_viewed'").get());
+  const ceoAttendanceDetail = await request(`/api/employees/${approvedEmpRow.id}/attendance`, { jar: adminJar });
+  assert.equal(ceoAttendanceDetail.status, 200);
+  assert.equal(ceoAttendanceDetail.payload.canViewDocuments, true);
   assert.equal(adminDb.prepare("SELECT COUNT(*) AS count FROM salary_structures WHERE employee_id = (SELECT id FROM employees WHERE user_id = ?)").get(provisioned.id).count, 0);
   assert.equal(adminDb.prepare("SELECT COUNT(*) AS count FROM leave_balances WHERE employee_id = (SELECT id FROM employees WHERE user_id = ?)").get(provisioned.id).count, 0);
   const duplicateApproval = await request(`/api/applications/${application.payload.id}/approve`, {
@@ -954,6 +988,8 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   assert.equal(teamLeadDashboard.payload.role, "team_lead");
   assert.equal((await request("/api/applications", { jar: teamLeadJar })).status, 403);
   assert.equal((await request(`/api/applications/${application.payload.id}/documents/panFront`, { jar: teamLeadJar })).status, 403);
+  assert.equal((await request(`/api/employees/${approvedEmpRow.id}/documents`, { jar: teamLeadJar })).status, 403);
+  assert.equal((await request(`/api/employees/${approvedEmpRow.id}/documents/panFront`, { jar: teamLeadJar })).status, 403);
   assert.equal((await request("/api/settings", { jar: teamLeadJar })).status, 403);
   assert.equal(teamLeadDashboard.payload.teamMembers, 2);
   const teamLeadDirectory = await request("/api/employees", { jar: teamLeadJar });
@@ -1675,14 +1711,36 @@ test("EmailJS uses the fixed support sender, placeholder inboxes are rejected, a
   assert.equal(savedLeadPrefs.payload.preferences.notifyLateArrivals, false);
   assert.equal(savedLeadPrefs.payload.preferences.defaultChartPeriod, "weekly");
 
-  // Team Lead can also update password securely via /api/auth/change-password
-  const pwChange = await request("/api/auth/change-password", {
+  // Team Lead can also update password securely via /api/auth/change-password with 4-digit email verification code
+  const pwCodeReq = await request("/api/auth/change-password", {
     jar: localLeadJar,
     csrf: localLeadCsrf,
     method: "POST",
     body: { currentPassword: "Lead-Test-Pass-9876!", newPassword: "Lead-New-Pass-9876!" },
   });
-  assert.equal(pwChange.status, 200);
+  assert.equal(pwCodeReq.status, 200, JSON.stringify(pwCodeReq.payload));
+  assert.equal(pwCodeReq.payload.verificationRequired, true);
+
+  const leadCodeOutbox = adminDb.prepare("SELECT encrypted_payload FROM email_outbox WHERE recipient = ? ORDER BY id DESC LIMIT 1").get(leadUserRow.email);
+  assert.ok(leadCodeOutbox, "Expected password change verification code email in outbox.");
+  const [leadIv, leadTag, leadCipher] = leadCodeOutbox.encrypted_payload.split(".").map((v) => Buffer.from(v, "base64url"));
+  const leadDecipher = createDecipheriv("aes-256-gcm", readFileSync(join(dataDir, ".application-key")), leadIv);
+  leadDecipher.setAuthTag(leadTag);
+  const leadMail = JSON.parse(Buffer.concat([leadDecipher.update(leadCipher), leadDecipher.final()]).toString("utf8"));
+  const leadVerificationCode = leadMail.text.match(/\b(\d{4})\b/)?.[1];
+  assert.ok(leadVerificationCode, "Expected 4-digit verification code in Team Lead email.");
+
+  const pwChange = await request("/api/auth/change-password", {
+    jar: localLeadJar,
+    csrf: localLeadCsrf,
+    method: "POST",
+    body: {
+      currentPassword: "Lead-Test-Pass-9876!",
+      newPassword: "Lead-New-Pass-9876!",
+      verificationCode: leadVerificationCode,
+    },
+  });
+  assert.equal(pwChange.status, 200, JSON.stringify(pwChange.payload));
   localLeadCsrf = pwChange.payload.csrfToken;
   assert.equal((await request("/api/auth/me", { jar: localLeadJar })).payload.user.email, leadUserRow.email);
   assert.equal((await request("/api/auth/me", { jar: previousLeadSessionJar })).payload.user, null);
@@ -2129,6 +2187,18 @@ test("Task/event notifications, strict application validation, approved Authenti
 });
 
 test("ADMIN_BOOTSTRAP_PASSWORD creates the initial CEO once and clears mustChangePassword on password rotation", async () => {
+  const sentEmails = [];
+  const mockMail = createHttpServer((req, res) => {
+    let raw = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => { raw += chunk; });
+    req.on("end", () => {
+      sentEmails.push(JSON.parse(raw));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: `boot_mail_${sentEmails.length}` }));
+    });
+  });
+  const mockMailPort = await listen(mockMail);
   const bootDir = mkdtempSync(join(tmpdir(), "meta-minds-admin-bootstrap-"));
   const bootPort = await freePort();
   const bootUrl = `http://127.0.0.1:${bootPort}`;
@@ -2146,6 +2216,9 @@ test("ADMIN_BOOTSTRAP_PASSWORD creates the initial CEO once and clears mustChang
       DATA_DIR: bootDir,
       ADMIN_BOOTSTRAP_EMAIL: "support.metaminds@gmail.com",
       ADMIN_BOOTSTRAP_PASSWORD: bootPassword,
+      RESEND_API_KEY: "re_boot_mock_123",
+      RESEND_FROM_EMAIL: "support@metamindspvtltd.in",
+      RESEND_API_BASE_URL: `http://127.0.0.1:${mockMailPort}`,
       SMTP_HOST: "",
       SMTP_USER: "",
       SMTP_PASSWORD: "",
@@ -2193,19 +2266,60 @@ test("ADMIN_BOOTSTRAP_PASSWORD creates the initial CEO once and clears mustChang
     assert.equal(loginRes.payload.user.role, "ceo");
     assert.equal(loginRes.payload.user.mustChangePassword, true);
 
-    const changeRes = await request("/api/auth/change-password", {
+    const requestCodeRes = await request("/api/auth/change-password", {
       method: "POST",
       jar,
       csrf: loginRes.payload.csrfToken,
       url: bootUrl,
       body: { currentPassword: bootPassword, newPassword: rotatedPassword },
     });
+    assert.equal(requestCodeRes.status, 200, JSON.stringify(requestCodeRes.payload));
+    assert.equal(requestCodeRes.payload.verificationRequired, true);
+    assert.equal(sentEmails.length, 1);
+    const codeMatch = sentEmails[0].text.match(/\b(\d{4})\b/);
+    assert.ok(codeMatch, `Expected 4-digit code in email text: ${sentEmails[0].text}`);
+    const verificationCode = codeMatch[1];
+    const wrongCode = verificationCode === "0000" ? "1111" : "0000";
+
+    const wrongCodeRes = await request("/api/auth/change-password", {
+      method: "POST",
+      jar,
+      csrf: loginRes.payload.csrfToken,
+      url: bootUrl,
+      body: { currentPassword: bootPassword, newPassword: rotatedPassword, verificationCode: wrongCode },
+    });
+    assert.equal(wrongCodeRes.status, 401);
+
+    const changeRes = await request("/api/auth/change-password", {
+      method: "POST",
+      jar,
+      csrf: loginRes.payload.csrfToken,
+      url: bootUrl,
+      body: { currentPassword: bootPassword, newPassword: rotatedPassword, verificationCode },
+    });
     assert.equal(changeRes.status, 200, JSON.stringify(changeRes.payload));
     assert.equal(changeRes.payload.mustChangePassword, false);
 
-    // Ensure subsequent session fetch preserves rotated state and restart does not overwrite rotated password
+    // Admin can update personal display name, executive title, and contact details via /api/me/profile
+    const profileSaveRes = await request("/api/me/profile", {
+      method: "POST",
+      jar,
+      csrf: changeRes.payload.csrfToken,
+      url: bootUrl,
+      body: {
+        fullName: "Vijay Kumar Executive",
+        position: "Founder & CEO",
+        phone: "+91 94948 90262",
+        address: "Mangalagiri, Andhra Pradesh",
+      },
+    });
+    assert.equal(profileSaveRes.status, 200, JSON.stringify(profileSaveRes.payload));
+
+    // Ensure subsequent session fetch preserves rotated state, updated admin name, and restart does not overwrite rotated password
     const meAfter = await request("/api/auth/me", { jar, url: bootUrl });
     assert.equal(meAfter.payload.user.mustChangePassword, false);
+    assert.equal(meAfter.payload.user.name, "Vijay Kumar Executive");
+    assert.equal(meAfter.payload.user.position, "Founder & CEO");
 
     bootDb.close();
     bootDb = null;
@@ -2261,6 +2375,7 @@ test("ADMIN_BOOTSTRAP_PASSWORD creates the initial CEO once and clears mustChang
   } finally {
     bootDb?.close();
     await stopBoot();
+    await new Promise((resolve) => mockMail.close(resolve));
     rmSync(bootDir, { recursive: true, force: true });
     if (bootStderr && bootStderr.includes("Error")) {
       // allow expected negative login attempt noise without failure
@@ -2418,4 +2533,85 @@ test("Public POST /api/contact validates fields, records audit log, and notifies
       && notificationsRes.payload.some((item) => item.title.includes("Website inquiry from Ananya Sharma")),
     "Expected active CEO notification for incoming website inquiry.",
   );
+});
+
+test("CEO can restrict resigned employees with polite email notice, blocking login until restored", async () => {
+  const resignedEmail = "resigned.employee@example.test";
+  const resignedPassword = "Resigned-Pass-9876!";
+  const createdUser = adminDb.prepare(
+    "INSERT INTO users (email, password_hash, role, active) VALUES (?, ?, 'employee', 1) RETURNING id",
+  ).get(resignedEmail, hashPassword(resignedPassword));
+  const createdEmp = adminDb.prepare(`
+    INSERT INTO employees (user_id, employee_id, full_name, employment_type, position, proposed_joining_date)
+    VALUES (?, 'MM-2026-9901', 'Rohan Kulkarni', 'employee', 'Backend Engineer', '2026-10-01')
+    RETURNING id
+  `).get(createdUser.id);
+
+  const empSessionJar = {};
+  const empMe = await request("/api/auth/me", { jar: empSessionJar });
+  const empLogin = await loginWithAuthenticator({
+    jar: empSessionJar,
+    csrf: empMe.payload.csrfToken,
+    method: "POST",
+    body: { identifier: resignedEmail, password: resignedPassword },
+  });
+  assert.equal(empLogin.status, 200);
+
+  // CEO account cannot be restricted
+  const ceoRow = adminDb.prepare("SELECT e.id FROM employees e JOIN users u ON u.id = e.user_id WHERE u.role = 'ceo' LIMIT 1").get();
+  if (ceoRow) {
+    const blockedCeoRestrict = await request(`/api/employees/${ceoRow.id}/restrict`, {
+      jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
+    });
+    assert.equal(blockedCeoRestrict.status, 403);
+  }
+
+  // Restrict resigned employee -> invalidates active sessions, queues polite email, blocks login
+  const restrictRes = await request(`/api/employees/${createdEmp.id}/restrict`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {},
+  });
+  assert.equal(restrictRes.status, 200, JSON.stringify(restrictRes.payload));
+  assert.equal(restrictRes.payload.active, 0);
+  assert.ok(restrictRes.payload.restrictedAt);
+
+  // Active session must be invalidated immediately
+  assert.equal((await request("/api/auth/me", { jar: empSessionJar })).payload.user, null);
+
+  // Logging in with valid credentials fails cleanly with 403 restricted message
+  const blockedLoginJar = {};
+  const blockedMe = await request("/api/auth/me", { jar: blockedLoginJar });
+  const blockedLogin = await loginWithAuthenticator({
+    jar: blockedLoginJar,
+    csrf: blockedMe.payload.csrfToken,
+    method: "POST",
+    body: { identifier: resignedEmail, password: resignedPassword },
+  });
+  assert.equal(blockedLogin.status, 403);
+  assert.match(blockedLogin.payload.error, /restricted/i);
+
+  // Polite notice email must be queued/delivered for the employee
+  const outboxNotice = adminDb.prepare("SELECT subject, encrypted_payload FROM email_outbox WHERE recipient = ? ORDER BY id DESC LIMIT 1").get(resignedEmail);
+  assert.ok(outboxNotice, "Expected polite portal restriction email in outbox.");
+  assert.match(outboxNotice.subject, /Portal Access Restricted/i);
+
+  // Restoring access enables login again
+  const restoreRes = await request(`/api/employees/${createdEmp.id}/restore`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {},
+  });
+  assert.equal(restoreRes.status, 200);
+  assert.equal(restoreRes.payload.active, 1);
+
+  const restoredLogin = await loginWithAuthenticator({
+    jar: blockedLoginJar,
+    csrf: blockedMe.payload.csrfToken,
+    method: "POST",
+    body: { identifier: resignedEmail, password: resignedPassword },
+  });
+  assert.equal(restoredLogin.status, 200);
 });
