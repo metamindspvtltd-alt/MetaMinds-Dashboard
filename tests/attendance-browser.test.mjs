@@ -2164,3 +2164,128 @@ test("Scenario 27 — Logout returns to sign in without reloading the page", asy
     await logoutContext.close();
   }
 });
+
+test("Scenario 28 — Marketing About timeline scroll animation & Home Testimonials light-mode contrast", async () => {
+  const siteContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  try {
+    const sitePage = await siteContext.newPage();
+    // 1. Check Testimonials text, white arrow SVGs & footer contact/social tooltips in Light Mode
+    await sitePage.addInitScript(() => {
+      window.localStorage.setItem("meta-minds-theme", "light");
+    });
+    await sitePage.goto(`${baseUrl}/MetaMinds/index.html?page=home`);
+    const testimonialsHeading = sitePage.locator("h2:has-text('What Our Clients Say')");
+    await testimonialsHeading.waitFor({ state: "visible" });
+    await testimonialsHeading.scrollIntoViewIfNeeded();
+    await sitePage.waitForTimeout(250);
+    const contrast = await sitePage.evaluate(() => {
+      const h2 = [...document.querySelectorAll("h2")].find((el) => el.textContent?.includes("What Our Clients Say"));
+      const section = h2?.closest("section");
+      const quote = section?.querySelector("p.italic");
+      const name = section?.querySelector(".text-center.max-w-3xl p.font-semibold");
+      const arrow = section?.querySelector('button[aria-label="Previous testimonial"], .site-testimonial-arrow');
+      const arrowSvg = arrow?.querySelector("svg");
+      return {
+        isDarkClass: document.documentElement.classList.contains("dark"),
+        quoteColor: quote ? getComputedStyle(quote).color : "",
+        nameColor: name ? getComputedStyle(name).color : "",
+        arrowColor: arrow ? getComputedStyle(arrow).color : "",
+        arrowSvgColor: arrowSvg ? getComputedStyle(arrowSvg).color : "",
+      };
+    });
+    assert.equal(contrast.isDarkClass, false, "Expected Light Mode enabled for contrast verification.");
+    assert.equal(contrast.quoteColor, "rgb(226, 232, 240)", `Expected light quote color in light mode, got ${contrast.quoteColor}`);
+    assert.equal(contrast.nameColor, "rgb(249, 250, 251)", `Expected light author name in light mode, got ${contrast.nameColor}`);
+    assert.equal(contrast.arrowColor, "rgb(255, 255, 255)", `Expected white arrow button in light mode, got ${contrast.arrowColor}`);
+    assert.equal(contrast.arrowSvgColor, "rgb(255, 255, 255)", `Expected white arrow SVG in light mode, got ${contrast.arrowSvgColor}`);
+    mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "41_home_testimonials_light_mode.png") });
+
+    // Verify testimonial carousel controls & active indicator dot update smoothly
+    assert.equal(
+      await sitePage.locator('button[aria-label="Go to testimonial 1"]').getAttribute("aria-current"),
+      "true",
+      "Expected first testimonial indicator dot to be active initially.",
+    );
+    await sitePage.locator('button[aria-label="Next testimonial"]').click();
+    await sitePage.waitForTimeout(200);
+    const secondAuthor = await sitePage.locator(".text-center.max-w-3xl p.font-semibold").textContent();
+    assert.notEqual(secondAuthor?.trim(), "David Thompson", "Expected Next arrow to switch to the second testimonial.");
+    assert.equal(
+      await sitePage.locator('button[aria-label="Go to testimonial 2"]').getAttribute("aria-current"),
+      "true",
+      "Expected second testimonial indicator dot to become active after clicking Next.",
+    );
+    await sitePage.locator('button[aria-label="Go to testimonial 4"]').click();
+    await sitePage.waitForTimeout(150);
+    assert.equal(
+      await sitePage.locator('button[aria-label="Go to testimonial 4"]').getAttribute("aria-current"),
+      "true",
+      "Expected clicking dot 4 to switch to fourth testimonial.",
+    );
+    await sitePage.locator('button[aria-label="Previous testimonial"]').click();
+    await sitePage.waitForTimeout(150);
+    assert.equal(
+      await sitePage.locator('button[aria-label="Go to testimonial 3"]').getAttribute("aria-current"),
+      "true",
+      "Expected Previous arrow to step back to the third testimonial.",
+    );
+
+    // Check clickable Footer contact links & smooth animated social tooltip
+    const footerEmailHref = await sitePage.locator("#site-footer a[href='mailto:support.metaminds@gmail.com']").getAttribute("href");
+    const footerMapsHref = await sitePage.locator("#site-footer a:has-text('Mangalagiri, AP')").getAttribute("href");
+    assert.equal(footerEmailHref, "mailto:support.metaminds@gmail.com");
+    assert.ok(footerMapsHref?.includes("google.com/maps") && footerMapsHref?.includes("Mangalagiri"), `Expected Maps URL on Mangalagiri link, got ${footerMapsHref}`);
+    const linkedInBtn = sitePage.locator("#site-footer .site-social-link[data-social='linkedin']");
+    await linkedInBtn.scrollIntoViewIfNeeded();
+    await linkedInBtn.hover();
+    await sitePage.waitForTimeout(320);
+    const tooltipOpacity = await linkedInBtn.locator(".site-social-tooltip").evaluate((el) => getComputedStyle(el).opacity);
+    assert.equal(tooltipOpacity, "1", "Expected animated footer social tooltip to fade in on hover.");
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "43_footer_contact_social_tooltip.png") });
+
+    // 2. Navigate to About page and confirm bidirectional scroll-driven timeline & Values SVG icons
+    await sitePage.goto(`${baseUrl}/MetaMinds/index.html?page=about`);
+    await sitePage.locator("h1:has-text('Technology.')").waitFor({ state: "visible" });
+    await sitePage.waitForFunction(() => document.querySelectorAll(".site-timeline-beam, .site-timeline-card, .site-value-card").length >= 10);
+
+    const initialActive = await sitePage.locator(".site-timeline-row.is-active-milestone").count();
+    assert.equal(initialActive, 0, "Expected timeline cards to stay hidden before scroll beacon reaches them.");
+
+    await sitePage.locator(".site-timeline-row").nth(2).scrollIntoViewIfNeeded();
+    await sitePage.waitForTimeout(550);
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "42_about_timeline_scroll_motion.png") });
+    const midBeamState = await sitePage.evaluate(() => {
+      const line = document.querySelector(".site-about-line");
+      const firstCard = document.querySelectorAll(".site-timeline-card")[0];
+      const lastCard = document.querySelectorAll(".site-timeline-card")[4];
+      return {
+        progress: Number(line?.style.getPropertyValue("--timeline-progress") || "0"),
+        activeMilestones: document.querySelectorAll(".site-timeline-row.is-active-milestone").length,
+        firstCardOpacity: firstCard ? getComputedStyle(firstCard).opacity : "",
+        lastCardOpacity: lastCard ? getComputedStyle(lastCard).opacity : "",
+      };
+    });
+    assert.ok(midBeamState.progress > 0.15, `Expected timeline scroll beam progress > 0.15, got ${JSON.stringify(midBeamState)}`);
+    assert.ok(midBeamState.activeMilestones >= 2 && midBeamState.activeMilestones < 5, `Expected sequential partial milestone activation at mid-scroll, got ${JSON.stringify(midBeamState)}`);
+    assert.equal(midBeamState.firstCardOpacity, "1", "Expected reached milestone card to appear.");
+
+    await sitePage.locator(".site-value-card").first().scrollIntoViewIfNeeded();
+    await sitePage.waitForTimeout(550);
+    const bottomActiveCount = await sitePage.locator(".site-timeline-row.is-active-milestone").count();
+    assert.equal(bottomActiveCount, 5, "Expected all 5 milestones to appear once scroll dot passes the timeline.");
+    await sitePage.waitForFunction(() => document.querySelectorAll(".site-value-card.is-visible").length === 5);
+    const valuesSvgCount = await sitePage.locator(".site-value-card svg").count();
+    assert.equal(valuesSvgCount, 5, "Expected each of the 5 Values cards to display a themed SVG icon.");
+    await sitePage.waitForTimeout(350);
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "44_about_values_icons.png") });
+
+    // Scroll back up ("vice versa") and verify milestones hide cleanly as the dot retreats
+    await sitePage.evaluate(() => window.scrollTo(0, 0));
+    await sitePage.waitForTimeout(550);
+    const resetActiveCount = await sitePage.locator(".site-timeline-row.is-active-milestone").count();
+    assert.equal(resetActiveCount, 0, "Expected milestones to retract/disappear when scrolling back above the timeline.");
+  } finally {
+    await siteContext.close();
+  }
+});

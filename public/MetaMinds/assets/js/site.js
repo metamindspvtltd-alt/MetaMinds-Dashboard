@@ -33,6 +33,7 @@ let testimonialIndex = 0;
 let testimonialTimer;
 let toastTimeout;
 let renderNumber = 0;
+let aboutScrollCleanup;
 
 const themeIcon = `
   <svg class="site-theme-icon site-theme-icon-sun" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -275,10 +276,17 @@ function installGlobalListeners() {
     }
 
     if (target.closest("#back-to-top")) window.scrollTo({ top: 0, behavior: "smooth" });
+    const socialLink = target.closest(".site-social-link");
+    if (socialLink?.getAttribute("href") === "#") event.preventDefault();
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") toggleMenu(false);
+    if (event.key === "Escape") {
+      toggleMenu(false);
+      document.querySelectorAll(".site-social-link").forEach((link) => {
+        if (link.matches(":hover, :focus-visible")) link.classList.add("is-tooltip-dismissed");
+      });
+    }
   });
 
   window.addEventListener("popstate", () => {
@@ -305,6 +313,11 @@ async function loadFooter() {
   if (!response.ok) throw new Error(`Footer request failed with HTTP ${response.status}`);
   footerRoot.innerHTML = await response.text();
   normalizeLinks(footerRoot);
+  footerRoot.querySelectorAll(".site-social-link").forEach((link) => {
+    const restoreTooltip = () => link.classList.remove("is-tooltip-dismissed");
+    link.addEventListener("pointerleave", restoreTooltip);
+    link.addEventListener("blur", restoreTooltip);
+  });
 }
 
 async function renderPage(route) {
@@ -318,6 +331,8 @@ async function renderPage(route) {
   const parsedPage = new DOMParser().parseFromString(html, "text/html").querySelector("main");
   if (!parsedPage) throw new Error(`The ${page} page does not contain a main content element`);
   main.innerHTML = parsedPage.innerHTML;
+  main.className = parsedPage.className ? parsedPage.className : "";
+  void main.offsetWidth;
   main.className = `site-main ${parsedPage.className || ""}`.trim();
   normalizeLinks(main);
   setActiveNavigation(page);
@@ -331,8 +346,13 @@ function initializePage(page) {
   if (counterObserver) counterObserver.disconnect();
   if (testimonialObserver) testimonialObserver.disconnect();
   if (testimonialTimer) window.clearInterval(testimonialTimer);
+  if (aboutScrollCleanup) {
+    aboutScrollCleanup();
+    aboutScrollCleanup = undefined;
+  }
   testimonialObserver = undefined;
   testimonialTimer = undefined;
+  if (page === "about") initializeAboutMotion();
   initializeReveals();
   if (page === "home") initializeHeroMotion();
   initializeTiltCards();
@@ -349,15 +369,163 @@ function initializePage(page) {
   updateScrollControls();
 }
 
+function initializeAboutMotion() {
+  const sections = [...main.querySelectorAll("section")];
+  const hero = sections[0];
+  if (hero) {
+    const heroGlow = [...hero.querySelectorAll("div")].find((el) => el.className.includes("blur-"));
+    heroGlow?.classList.add("site-about-glow");
+    const heroItems = hero.querySelectorAll(".relative.max-w-7xl > span, .relative.max-w-7xl > h1, .relative.max-w-7xl > p");
+    heroItems.forEach((item, index) => {
+      item.classList.add("site-reveal");
+      item.style.setProperty("--site-reveal-delay", `${index * 110}ms`);
+      item.dataset.delay = "";
+    });
+  }
+
+  const whoSection = sections[1];
+  let parallaxPhotoImg = null;
+  if (whoSection) {
+    const photoCard = whoSection.querySelector(".h-80");
+    photoCard?.classList.add("site-about-photo");
+    parallaxPhotoImg = photoCard?.querySelector("img") ?? null;
+    const watermark = whoSection.querySelector(".text-8xl");
+    watermark?.classList.add("site-float");
+  }
+
+  const storySection = sections[2];
+  let timelineWrap = null;
+  let timelineLine = null;
+  let milestones = [];
+  if (storySection) {
+    const storyHeader = storySection.querySelector(".mb-16");
+    storyHeader?.classList.add("site-reveal");
+    timelineWrap = storySection.querySelector(".max-w-7xl > .relative");
+    timelineLine = timelineWrap?.querySelector(":scope > .w-px") ?? null;
+    if (timelineLine) {
+      timelineLine.classList.add("site-about-line");
+      if (!timelineLine.querySelector(".site-timeline-beam")) {
+        const beam = document.createElement("div");
+        beam.className = "site-timeline-beam";
+        beam.setAttribute("aria-hidden", "true");
+        timelineLine.appendChild(beam);
+        const beacon = document.createElement("div");
+        beacon.className = "site-timeline-beacon";
+        beacon.setAttribute("aria-hidden", "true");
+        timelineLine.appendChild(beacon);
+      }
+    }
+    milestones = timelineWrap ? [...timelineWrap.querySelectorAll(":scope > .mb-12")] : [];
+    milestones.forEach((row, index) => {
+      row.classList.add("site-timeline-row", index % 2 === 0 ? "site-timeline-row--left" : "site-timeline-row--right");
+      const contentBox = row.firstElementChild;
+      if (contentBox && !contentBox.classList.contains("site-timeline-card-wrapped")) {
+        contentBox.classList.add("site-timeline-card-wrapped", "site-timeline-slot");
+        const card = document.createElement("div");
+        card.className = "site-timeline-card";
+        while (contentBox.firstChild) {
+          card.appendChild(contentBox.firstChild);
+        }
+        contentBox.appendChild(card);
+        const yearSpan = card.querySelector("span");
+        yearSpan?.classList.add("site-timeline-year");
+      }
+      const dot = [...row.querySelectorAll("div")].find((el) => el.className.includes("rounded-full") && el.className.includes("bg-brand-500"));
+      dot?.classList.add("site-timeline-dot");
+    });
+  }
+
+  const missionSection = sections[3];
+  if (missionSection) {
+    missionSection.querySelectorAll(".grid > div").forEach((card) => {
+      card.classList.add("site-mission-card");
+    });
+  }
+
+  const valuesSection = sections[4];
+  if (valuesSection) {
+    valuesSection.querySelector(".mb-16")?.classList.add("site-reveal");
+    valuesSection.querySelectorAll(".grid > div").forEach((card) => {
+      card.classList.add("site-value-card");
+    });
+  }
+
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    timelineLine?.style.setProperty("--timeline-progress", "1");
+    timelineLine?.style.setProperty("--timeline-beacon-opacity", "0");
+    milestones.forEach((row) => row.classList.add("is-active-milestone"));
+    return;
+  }
+
+  let rafPending = false;
+  const syncAboutScrollMotion = () => {
+    rafPending = false;
+    const vh = window.innerHeight || 800;
+
+    if (timelineWrap && timelineLine) {
+      const rect = timelineWrap.getBoundingClientRect();
+      const triggerY = vh * 0.62;
+      const total = Math.max(rect.height, 1);
+      const rawProgress = (triggerY - rect.top) / total;
+      const clamped = Math.max(0, Math.min(1, rawProgress));
+      const beaconY = rect.top + total * clamped;
+      timelineLine.style.setProperty("--timeline-progress", clamped.toFixed(4));
+      timelineLine.style.setProperty("--timeline-beacon-opacity", clamped > 0.01 && clamped < 0.995 ? "1" : "0");
+
+      milestones.forEach((row) => {
+        const dot = row.querySelector(".site-timeline-dot");
+        const dotRect = (dot || row).getBoundingClientRect();
+        const dotCenterY = dotRect.top + dotRect.height / 2;
+        const reached = clamped > 0.01 && beaconY >= dotCenterY - 10;
+        row.classList.toggle("is-active-milestone", reached);
+      });
+    }
+
+    if (parallaxPhotoImg && whoSection) {
+      const whoRect = whoSection.getBoundingClientRect();
+      const centerDelta = (whoRect.top + whoRect.height / 2 - vh / 2) / vh;
+      const shift = Math.max(-14, Math.min(14, centerDelta * -22));
+      parallaxPhotoImg.style.transform = `scale(1.06) translateY(${shift.toFixed(1)}px)`;
+    }
+  };
+
+  const onScrollOrResize = () => {
+    if (rafPending) return;
+    rafPending = true;
+    window.requestAnimationFrame(syncAboutScrollMotion);
+  };
+
+  window.addEventListener("scroll", onScrollOrResize, { passive: true });
+  window.addEventListener("resize", onScrollOrResize, { passive: true });
+  syncAboutScrollMotion();
+
+  aboutScrollCleanup = () => {
+    window.removeEventListener("scroll", onScrollOrResize);
+    window.removeEventListener("resize", onScrollOrResize);
+  };
+}
+
 function initializeReveals() {
+  const aboutStoryWrapper = main.querySelector("section:nth-of-type(3) > .max-w-7xl");
   const revealTargets = new Set(
-    main.querySelectorAll("section > .max-w-7xl, section > .relative.max-w-7xl, section .grid > div"),
+    main.querySelectorAll(
+      "section > .max-w-7xl, section > .relative.max-w-7xl, section > .max-w-4xl, section .grid > div, .site-reveal, .site-about-line",
+    ),
   );
+  if (aboutStoryWrapper && main.querySelector(".site-about-line")) {
+    // Let individual About timeline milestones & heading reveal smoothly instead of the whole story container at once.
+    revealTargets.delete(aboutStoryWrapper);
+  }
   revealTargets.forEach((element, index) => {
-    if (element.classList.contains("absolute")) return;
-    element.classList.add("site-reveal");
-    element.style.setProperty("--site-reveal-delay", `${Math.min(index % 5, 3) * 90}ms`);
-    element.dataset.delay = "";
+    if (element.classList.contains("site-timeline-row")) return;
+    if (element.classList.contains("absolute") && !element.classList.contains("site-about-line")) return;
+    if (!element.classList.contains("site-about-line")) {
+      element.classList.add("site-reveal");
+      if (!element.style.getPropertyValue("--site-reveal-delay")) {
+        element.style.setProperty("--site-reveal-delay", `${Math.min(index % 5, 3) * 90}ms`);
+      }
+      element.dataset.delay = "";
+    }
   });
 
   if (
@@ -379,7 +547,9 @@ function initializeReveals() {
     },
     { threshold: 0.08, rootMargin: "0px 0px -24px 0px" },
   );
-  revealTargets.forEach((element) => revealObserver.observe(element));
+  window.requestAnimationFrame(() => {
+    revealTargets.forEach((element) => revealObserver?.observe(element));
+  });
 }
 
 function initializeHeroMotion() {
@@ -562,17 +732,7 @@ function initializeTestimonials() {
   const section = [...main.querySelectorAll("section")].find((item) =>
     item.textContent.includes("What Our Clients Say"),
   );
-  if (!section || testimonials.length === 0) return;
-  const quote = section.querySelector("p.italic");
-  const details = section.querySelector(".text-center.max-w-3xl");
-  if (!quote || !details) return;
-
-  const name = [...details.querySelectorAll("p")].find((element) =>
-    testimonials.some((testimonial) => testimonial.name === element.textContent.trim()),
-  );
-  const position = name?.nextElementSibling;
-  if (!name || !position) return;
-
+  if (!section) return;
   const controls = section.querySelectorAll("button");
   const previous = [...controls].find((button) => button.getAttribute("aria-label") === "Previous testimonial");
   const next = [...controls].find((button) => button.getAttribute("aria-label") === "Next testimonial");
@@ -580,16 +740,33 @@ function initializeTestimonials() {
   previous?.classList.add("site-testimonial-arrow");
   next?.classList.add("site-testimonial-arrow");
   dots.forEach((dot) => dot.classList.add("site-testimonial-dot"));
+  if (testimonials.length === 0) return;
 
-  const showTestimonial = (index) => {
+  const quote = section.querySelector("p.italic");
+  const details = section.querySelector(".text-center.max-w-3xl");
+  if (!quote || !details) return;
+
+  const name =
+    details.querySelector("p.font-semibold") ||
+    [...details.querySelectorAll("p")].find((element) =>
+      testimonials.some((testimonial) => testimonial.name === element.textContent.trim()),
+    );
+  const position = name?.nextElementSibling;
+  if (!name || !position) return;
+
+  const showTestimonial = (index, animate = true) => {
     testimonialIndex = (index + testimonials.length) % testimonials.length;
     const testimonial = testimonials[testimonialIndex];
     quote.textContent = `“${testimonial.quote}”`;
     name.textContent = testimonial.name;
     position.textContent = `${testimonial.position}, ${testimonial.company}`;
-    details.classList.remove("site-testimonial");
-    void details.offsetWidth;
-    details.classList.add("site-testimonial");
+    if (animate) {
+      details.classList.remove("site-testimonial");
+      void details.offsetWidth;
+      details.classList.add("site-testimonial");
+    } else {
+      details.classList.remove("site-testimonial");
+    }
     dots.forEach((dot, dotIndex) => {
       dot.classList.toggle("bg-brand-500", dotIndex === testimonialIndex);
       dot.classList.toggle("bg-gray-300", dotIndex !== testimonialIndex);
@@ -597,7 +774,7 @@ function initializeTestimonials() {
     });
   };
 
-  showTestimonial(0);
+  showTestimonial(0, false);
   let sectionVisible = false;
   const stopTimer = () => {
     if (testimonialTimer) window.clearInterval(testimonialTimer);
