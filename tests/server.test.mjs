@@ -275,7 +275,7 @@ before(async () => {
       ADMIN_BOOTSTRAP_EMAIL: "",
       ADMIN_BOOTSTRAP_PASSWORD: "",
       RESEND_API_KEY: "",
-      MAIL_PROVIDER: "auto",
+      MAIL_PROVIDER: "",
       EMAILJS_SERVICE_ID: "",
       EMAILJS_TEMPLATE_ID: "",
       EMAILJS_PUBLIC_KEY: "",
@@ -1785,7 +1785,7 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
   cleanEnv.ADMIN_BOOTSTRAP_EMAIL = "";
   cleanEnv.ADMIN_BOOTSTRAP_PASSWORD = "";
   cleanEnv.RESEND_API_KEY = "";
-  cleanEnv.MAIL_PROVIDER = "auto";
+  cleanEnv.MAIL_PROVIDER = "";
 
   const startIsolatedServer = async (dir, extraEnv = {}) => {
     const port = await freePort();
@@ -2443,7 +2443,7 @@ test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_
       ADMIN_BOOTSTRAP_EMAIL: "support.metaminds@gmail.com",
       ADMIN_BOOTSTRAP_PASSWORD: "ResendCeoPass!2025",
       RESEND_API_KEY: "re_mock_secret_123",
-      MAIL_PROVIDER: "emailjs",
+      MAIL_PROVIDER: "resend",
       RESEND_FROM_EMAIL: "support@metamindspvtltd.in",
       RESEND_FROM_NAME: "MetaMinds Pvt. Ltd.",
       RESEND_API_BASE_URL: `http://127.0.0.1:${mockPort}`,
@@ -2475,7 +2475,7 @@ test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_
     }
     const health = await (await fetch(`${resendUrl}/api/health`)).json();
     assert.equal(health.emailConfigured, true);
-    assert.equal(health.mailProvider, "emailjs");
+    assert.equal(health.mailProvider, "resend");
 
     resendDb = new DatabaseSync(join(resendDir, "portal.sqlite"));
     const jar = {};
@@ -2494,7 +2494,7 @@ test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_
     );
     assert.equal(loginRes.status, 200, JSON.stringify(loginRes.payload));
 
-    const switchedEmailJs = await request("/api/settings/email/provider", {
+    const rejectedProviderOverride = await request("/api/settings/email/provider", {
       method: "POST",
       jar,
       csrf: loginRes.payload.csrfToken,
@@ -2502,21 +2502,7 @@ test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_
       url: resendUrl,
       body: { provider: "emailjs" },
     });
-    assert.equal(switchedEmailJs.status, 200, JSON.stringify(switchedEmailJs.payload));
-    assert.equal(switchedEmailJs.payload.mailProvider, "emailjs");
-    const emailJsHealth = await (await fetch(`${resendUrl}/api/health`)).json();
-    assert.equal(emailJsHealth.mailProvider, "emailjs");
-
-    const resetToAutomatic = await request("/api/settings/email/provider", {
-      method: "POST",
-      jar,
-      csrf: loginRes.payload.csrfToken,
-      headers: originHeaders,
-      url: resendUrl,
-      body: { provider: "auto" },
-    });
-    assert.equal(resetToAutomatic.status, 200, JSON.stringify(resetToAutomatic.payload));
-    assert.equal(resetToAutomatic.payload.mailProvider, "resend");
+    assert.equal(rejectedProviderOverride.status, 409);
 
     const testMailRes = await request("/api/settings/email/test", {
       method: "POST",
@@ -2531,7 +2517,7 @@ test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_
     assert.equal(receivedEmails.length, 1);
     assert.equal(receivedEmails[0].from, "MetaMinds Pvt. Ltd. <support@metamindspvtltd.in>");
     assert.deepEqual(receivedEmails[0].to, ["candidate.verify@metamindspvtltd.in"]);
-    assert.equal(receivedEmails[0].reply_to, "support@metamindspvtltd.in");
+    assert.equal(receivedEmails[0].reply_to, "support.metaminds@gmail.com");
     assert.match(receivedEmails[0].html, /https:\/\/metamindspvtltd\.in\/MetaMinds\/METAMINDS\.png/);
   } finally {
     resendDb?.close();

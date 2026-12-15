@@ -218,7 +218,21 @@ function mailProviderConfiguration() {
   const resend = resendConfiguration();
   const smtp = smtpConfiguration();
   const emailjs = emailJsConfiguration();
-  const preference = (getSetting("mail_provider") || process.env.MAIL_PROVIDER || "").trim().toLowerCase();
+  const environmentPreference = (process.env.MAIL_PROVIDER || "").trim().toLowerCase();
+  const preference = environmentPreference || (getSetting("mail_provider") || "").trim().toLowerCase();
+
+  if (environmentPreference && !["resend", "emailjs", "smtp", "auto"].includes(environmentPreference)) {
+    return {
+      provider: "resend",
+      configured: false,
+      source: "none",
+      message: "MAIL_PROVIDER must be resend, emailjs, smtp, or auto.",
+      from: resend.fromEmail,
+      resend,
+      smtp,
+      emailjs,
+    };
+  }
 
   const localSmtpTest = !isProduction
     && process.env.SMTP_ALLOW_INSECURE_LOCALHOST === "true"
@@ -5187,6 +5201,10 @@ async function route(req, res, context, body, url) {
     const requested = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
     if (!["smtp", "emailjs", "resend", "auto"].includes(requested)) {
       fail(400, "Select a valid email provider: Resend, EmailJS, Official Company SMTP, or Automatic.");
+    }
+    const environmentPreference = (process.env.MAIL_PROVIDER || "").trim().toLowerCase();
+    if (environmentPreference && requested !== environmentPreference) {
+      fail(409, `Mail delivery is controlled by MAIL_PROVIDER=${environmentPreference} in the server environment.`);
     }
     if (requested === "emailjs" && !emailJsConfiguration().configured) {
       fail(400, "Configure EmailJS Service ID, Template ID, Public Key, and Private Key before activating mail delivery.");
