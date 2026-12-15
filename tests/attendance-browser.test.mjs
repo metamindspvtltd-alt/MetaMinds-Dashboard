@@ -846,6 +846,10 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await panCard.getByRole("button", { name: "View" }).click();
   const inspectorImg = page.locator(".doc-inspector-img");
   await inspectorImg.waitFor({ state: "visible" });
+  await page.waitForFunction(() => {
+    const img = document.querySelector(".doc-inspector-img");
+    return img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0;
+  });
   assert.match((await inspectorImg.getAttribute("src")) || "", /^data:image\/png;base64,/);
   assert.equal(await inspectorImg.getAttribute("draggable"), "false");
   assert.equal(await page.locator(".doc-inspector-card a[download], .doc-inspector-card button:has-text('Download')").count(), 0);
@@ -892,34 +896,53 @@ test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, 
 
   // Open an employee attendance detail panel by clicking ANY cell in the directory row (not only Name)
   await page.locator("tbody tr.table-row-interactive td").nth(1).click();
-  const topbar = page.locator(".img4-topbar");
-  await topbar.waitFor({ state: "visible" });
-  const statusSelectBtn = page.locator(".att-status-select .mm-select-trigger");
-  await statusSelectBtn.waitFor({ state: "visible" });
-  const statusBox = await statusSelectBtn.boundingBox();
-  assert.ok(statusBox && statusBox.height <= 40, `Expected single-pill compact All Status select height <= 40, got ${statusBox?.height}`);
-  assert.equal(await page.locator(".att-filter-pill select").count(), 0);
-  const scrollBody = page.locator(".img4-scroll-body");
-  await scrollBody.evaluate((el) => { el.scrollTop = 450; });
-  const topbarBox = await topbar.boundingBox();
-  assert.ok(topbarBox && Math.abs(topbarBox.y) <= 1, `Expected img4-topbar to sit flush at y=0, got y=${topbarBox?.y}`);
-  await page.getByRole("button", { name: "Close attendance detail" }).click();
+  try {
+    const topbar = page.locator(".img4-topbar");
+    await topbar.waitFor({ state: "visible" });
+    const statusSelectBtn = page.locator(".att-status-select .mm-select-trigger");
+    await statusSelectBtn.waitFor({ state: "visible" });
+    const statusBox = await statusSelectBtn.boundingBox();
+    assert.ok(statusBox && statusBox.height <= 40, `Expected single-pill compact All Status select height <= 40, got ${statusBox?.height}`);
+    assert.equal(await page.locator(".att-filter-pill select").count(), 0);
+    const scrollBody = page.locator(".img4-scroll-body");
+    await scrollBody.evaluate((el) => { el.scrollTop = 450; });
+    const topbarBox = await topbar.boundingBox();
+    assert.ok(topbarBox && Math.abs(topbarBox.y) <= 1, `Expected img4-topbar to sit flush at y=0, got y=${topbarBox?.y}`);
+  } finally {
+    const closeBtn = page.getByRole("button", { name: "Close attendance detail" });
+    if (await closeBtn.isVisible().catch(() => false)) {
+      await closeBtn.click();
+      await page.locator(".employee-attendance-backdrop").waitFor({ state: "hidden" });
+    }
+  }
 
   // Admin can view every approved employee's encrypted documents from People Directory without download or giant image lightbox
   await page.locator("tbody tr.table-row-interactive", { hasText: "Priya Nair" }).click();
-  await page.locator(".img4-topbar").waitFor({ state: "visible" });
-  await page.getByRole("button", { name: "Documents", exact: true }).click();
-  await page.locator(".emp-docs-drawer").waitFor({ state: "visible" });
-  assert.equal(await page.locator(".emp-doc-item").count(), 7);
-  await page.locator(".emp-doc-item", { hasText: "PAN Card (Front)" }).getByRole("button", { name: "View" }).click();
-  const inlineImg = page.locator(".emp-doc-inline-preview .doc-inspector-img");
-  await inlineImg.waitFor({ state: "visible" });
-  assert.match((await inlineImg.getAttribute("src")) || "", /^data:image\/png;base64,/);
-  assert.equal(await inlineImg.getAttribute("draggable"), "false");
-  assert.equal(await page.locator(".emp-docs-drawer a[download], .emp-docs-drawer button:has-text('Download')").count(), 0);
-  const inlineBox = await inlineImg.boundingBox();
-  assert.ok(inlineBox && inlineBox.width <= 460 && inlineBox.height <= 290, `Expected compact inline document preview, got ${JSON.stringify(inlineBox)}`);
-  await page.getByRole("button", { name: "Close attendance detail" }).click();
+  try {
+    await page.locator(".img4-topbar").waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Documents", exact: true }).click();
+    await page.locator(".emp-docs-drawer").waitFor({ state: "visible" });
+    await page.locator(".emp-doc-item").first().waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await page.locator(".emp-doc-item").count(), 7);
+    await page.locator(".emp-doc-item", { hasText: "PAN Card (Front)" }).getByRole("button", { name: "View" }).click();
+    const inlineImg = page.locator(".emp-doc-inline-preview .doc-inspector-img");
+    await inlineImg.waitFor({ state: "visible" });
+    await page.waitForFunction(() => {
+      const img = document.querySelector(".emp-doc-inline-preview .doc-inspector-img");
+      return img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0;
+    });
+    assert.match((await inlineImg.getAttribute("src")) || "", /^data:image\/png;base64,/);
+    assert.equal(await inlineImg.getAttribute("draggable"), "false");
+    assert.equal(await page.locator(".emp-docs-drawer a[download], .emp-docs-drawer button:has-text('Download')").count(), 0);
+    const inlineBox = await inlineImg.boundingBox();
+    assert.ok(inlineBox && inlineBox.width <= 460 && inlineBox.height <= 290, `Expected compact inline document preview, got ${JSON.stringify(inlineBox)}`);
+  } finally {
+    const closeBtn = page.getByRole("button", { name: "Close attendance detail" });
+    if (await closeBtn.isVisible().catch(() => false)) {
+      await closeBtn.click();
+      await page.locator(".employee-attendance-backdrop").waitFor({ state: "hidden" });
+    }
+  }
 });
 test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance, leave hub, date lookup, and manual Employee ID", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -2100,6 +2123,7 @@ test("Scenario 26 — Browser restart requires sign-in while attendance and brea
     // While employee's browser is completely closed, confirm Team Lead still sees Riya active
     await page.reload();
     await page.locator(".topbar-avatar-stack").waitFor({ state: "visible" });
+    await page.locator(".topbar-stack-ring[title*='Riya Continuity']").waitFor({ state: "visible", timeout: 10000 });
     const teamLeadHasRiya = await page.locator(".topbar-stack-ring[title*='Riya Continuity']").count();
     assert.equal(teamLeadHasRiya, 1, "Expected employee check-in to stay active on Team Lead topbar while browser is closed.");
 
