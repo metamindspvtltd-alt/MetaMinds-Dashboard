@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COMPANY_SUPPORT_EMAIL, getEmailJsConfiguration, getSmtpConfiguration } from "../src/smtp-config.mjs";
+import { COMPANY_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "../src/smtp-config.mjs";
 
 test("EmailJS has one fixed support sender and requires server credentials", () => {
   const incomplete = getEmailJsConfiguration({
@@ -98,4 +98,28 @@ test("SMTP setup rejects invalid ports and partial credentials", () => {
   assert.equal(configuration.configured, false);
   assert.match(configuration.message, /SMTP_PORT must be a valid port/);
   assert.match(configuration.message, /SMTP_USER and SMTP_PASSWORD must both be set/);
+});
+
+test("Resend HTTPS mail configuration validates key, verified sender, and defaults", () => {
+  const missing = getResendConfiguration({});
+  assert.equal(missing.configured, false);
+  assert.match(missing.message, /RESEND_API_KEY/);
+
+  const invalidSender = getResendConfiguration({
+    RESEND_API_KEY: "re_test_12345",
+    RESEND_FROM_EMAIL: "not-an-email",
+  });
+  assert.equal(invalidSender.configured, false);
+  assert.match(invalidSender.message, /RESEND_FROM_EMAIL/);
+
+  const ready = getResendConfiguration({
+    RESEND_API_KEY: "re_live_example_key",
+    RESEND_FROM_EMAIL: "support@metamindspvtltd.in",
+    RESEND_FROM_NAME: "MetaMinds HR",
+  });
+  assert.equal(ready.configured, true);
+  assert.equal(ready.fromEmail, "support@metamindspvtltd.in");
+  assert.equal(ready.fromHeader, "MetaMinds HR <support@metamindspvtltd.in>");
+  assert.equal(ready.replyTo, COMPANY_SUPPORT_EMAIL);
+  assert.equal(ready.apiBaseUrl, "https://api.resend.com");
 });

@@ -38,6 +38,7 @@ test("CEO approval assigns an ID and activates a verified application without SM
   }
   env.ADMIN_BOOTSTRAP_EMAIL = "";
   env.ADMIN_BOOTSTRAP_PASSWORD = "";
+  env.RESEND_API_KEY = "";
   const server = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
     cwd: process.cwd(),
     env,

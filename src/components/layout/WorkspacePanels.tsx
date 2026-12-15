@@ -342,13 +342,19 @@ export function HelpPanel({ onClose }: { onClose: () => void }) {
 }
 
 export function EmailStatusPanel({ onClose, notify }: { onClose: () => void; notify: NotifyFn }) {
-  const [status, setStatus] = useState<{ emailConfigured: boolean } | null>(null);
+  const [status, setStatus] = useState<{ emailConfigured: boolean; mailProvider?: string } | null>(null);
 
   useEffect(() => {
-    api<{ emailConfigured: boolean }>("/api/health")
+    api<{ emailConfigured: boolean; mailProvider?: string }>("/api/health")
       .then(setStatus)
       .catch((error) => notify(error instanceof Error ? error.message : "Could not load delivery status.", "error"));
   }, [notify]);
+
+  const providerName = status?.mailProvider === "resend"
+    ? "Resend HTTPS API"
+    : status?.mailProvider === "smtp"
+      ? "Company SMTP"
+      : "EmailJS";
 
   return (
     <WorkspacePanel title="Messages" description="Email verification and notification delivery" onClose={onClose}>
@@ -357,13 +363,13 @@ export function EmailStatusPanel({ onClose, notify }: { onClose: () => void; not
           <div className="delivery-status-row">
             <span>Email service</span>
             <strong className={status.emailConfigured ? "delivery-ready" : "delivery-unavailable"}>
-              {status.emailConfigured ? "Configured" : "Not configured"}
+              {status.emailConfigured ? `Configured (${providerName})` : "Not configured"}
             </strong>
           </div>
           <p className="workspace-panel-note">
             {status.emailConfigured
-              ? "Email messages are submitted to the configured mail service; queueing does not guarantee inbox delivery."
-              : "Email verification is unavailable until an administrator configures SMTP in the server environment. The portal does not expose or store mail credentials in this page."}
+              ? `Transactional emails are routed automatically through ${providerName}.`
+              : "Email verification is unavailable until an administrator configures Resend, EmailJS, or SMTP in the server environment."}
           </p>
         </>
       ) : (

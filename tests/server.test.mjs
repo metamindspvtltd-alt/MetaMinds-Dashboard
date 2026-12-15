@@ -1,6 +1,7 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createTcpServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { createDecipheriv } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -296,6 +297,7 @@ before(async () => {
       NODE_ENV: "development",
       ADMIN_BOOTSTRAP_EMAIL: "",
       ADMIN_BOOTSTRAP_PASSWORD: "",
+      RESEND_API_KEY: "",
       EMAILJS_SERVICE_ID: "",
       EMAILJS_TEMPLATE_ID: "",
       EMAILJS_PUBLIC_KEY: "",
@@ -1722,6 +1724,7 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
   cleanEnv.EMAILJS_PRIVATE_KEY = "";
   cleanEnv.ADMIN_BOOTSTRAP_EMAIL = "";
   cleanEnv.ADMIN_BOOTSTRAP_PASSWORD = "";
+  cleanEnv.RESEND_API_KEY = "";
 
   const startIsolatedServer = async (dir, extraEnv = {}) => {
     const port = await freePort();
@@ -1922,6 +1925,7 @@ test("Task/event notifications, strict application validation, approved Authenti
       NODE_ENV: "development",
       ADMIN_BOOTSTRAP_EMAIL: "",
       ADMIN_BOOTSTRAP_PASSWORD: "",
+      RESEND_API_KEY: "",
       EMAILJS_SERVICE_ID: "",
       EMAILJS_TEMPLATE_ID: "",
       EMAILJS_PUBLIC_KEY: "",
@@ -2361,5 +2365,110 @@ test("ADMIN_BOOTSTRAP_PASSWORD creates the initial CEO once and clears mustChang
     if (bootStderr && bootStderr.includes("Error")) {
       // allow expected negative login attempt noise without failure
     }
+  }
+});
+
+test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_API_KEY is configured", async () => {
+  const receivedEmails = [];
+  const mockResend = createHttpServer((req, res) => {
+    let raw = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => { raw += chunk; });
+    req.on("end", () => {
+      assert.equal(req.method, "POST");
+      assert.equal(req.url, "/emails");
+      assert.equal(req.headers.authorization, "Bearer re_mock_secret_123");
+      receivedEmails.push(JSON.parse(raw));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: `email_mock_${receivedEmails.length}` }));
+    });
+  });
+  const mockPort = await listen(mockResend);
+  const resendDir = mkdtempSync(join(tmpdir(), "meta-minds-resend-"));
+  const resendPort = await freePort();
+  const resendUrl = `http://127.0.0.1:${resendPort}`;
+  let resendDb;
+  const resendProc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.mjs"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: "development",
+      PORT: String(resendPort),
+      HOST: "127.0.0.1",
+      APP_URL: "https://metamindspvtltd.in",
+      DATA_DIR: resendDir,
+      ADMIN_BOOTSTRAP_EMAIL: "support.metaminds@gmail.com",
+      ADMIN_BOOTSTRAP_PASSWORD: "ResendCeoPass!2025",
+      RESEND_API_KEY: "re_mock_secret_123",
+      RESEND_FROM_EMAIL: "support@metamindspvtltd.in",
+      RESEND_FROM_NAME: "MetaMinds Pvt. Ltd.",
+      RESEND_API_BASE_URL: `http://127.0.0.1:${mockPort}`,
+      EMAILJS_SERVICE_ID: "unused",
+      EMAILJS_TEMPLATE_ID: "unused",
+      EMAILJS_PUBLIC_KEY: "unused",
+      EMAILJS_PRIVATE_KEY: "unused",
+      SMTP_HOST: "",
+      SMTP_USER: "",
+      SMTP_PASSWORD: "",
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+
+  const stopResend = async () => {
+    if (resendProc.exitCode === null) {
+      resendProc.kill("SIGTERM");
+      await new Promise((resolve) => resendProc.once("exit", resolve));
+    }
+  };
+
+  try {
+    for (let i = 0; i < 60; i++) {
+      try {
+        const res = await fetch(`${resendUrl}/api/health`);
+        if (res.ok) break;
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const health = await (await fetch(`${resendUrl}/api/health`)).json();
+    assert.equal(health.emailConfigured, true);
+    assert.equal(health.mailProvider, "resend");
+
+    resendDb = new DatabaseSync(join(resendDir, "portal.sqlite"));
+    const jar = {};
+    const originHeaders = { Origin: "https://metamindspvtltd.in" };
+    const me = await request("/api/auth/me", { jar, url: resendUrl, headers: originHeaders });
+    const loginRes = await loginWithAuthenticator(
+      {
+        url: resendUrl,
+        jar,
+        csrf: me.payload.csrfToken,
+        headers: originHeaders,
+        method: "POST",
+        body: { identifier: "support.metaminds@gmail.com", password: "ResendCeoPass!2025" },
+      },
+      { database: resendDb, directory: resendDir },
+    );
+    assert.equal(loginRes.status, 200, JSON.stringify(loginRes.payload));
+
+    const testMailRes = await request("/api/settings/email/test", {
+      method: "POST",
+      jar,
+      csrf: loginRes.payload.csrfToken,
+      headers: originHeaders,
+      url: resendUrl,
+      body: { recipient: "candidate.verify@metamindspvtltd.in" },
+    });
+    assert.equal(testMailRes.status, 200, JSON.stringify(testMailRes.payload));
+    assert.equal(testMailRes.payload.mailProvider, "resend");
+    assert.equal(receivedEmails.length, 1);
+    assert.equal(receivedEmails[0].from, "MetaMinds Pvt. Ltd. <support@metamindspvtltd.in>");
+    assert.deepEqual(receivedEmails[0].to, ["candidate.verify@metamindspvtltd.in"]);
+    assert.equal(receivedEmails[0].reply_to, "support.metaminds@gmail.com");
+    assert.match(receivedEmails[0].html, /https:\/\/metamindspvtltd\.in\/MetaMinds\/METAMINDS\.png/);
+  } finally {
+    resendDb?.close();
+    await stopResend();
+    await new Promise((resolve) => mockResend.close(resolve));
+    rmSync(resendDir, { recursive: true, force: true });
   }
 });

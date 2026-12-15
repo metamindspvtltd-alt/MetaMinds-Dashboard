@@ -5,7 +5,7 @@ import { extname, resolve, sep } from "node:path";
 import { createHash, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import nodemailer from "nodemailer";
-import { COMPANY_SUPPORT_EMAIL, getEmailJsConfiguration, getSmtpConfiguration } from "./smtp-config.mjs";
+import { COMPANY_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "./smtp-config.mjs";
 import {
   buildEmailJsTemplateParams,
   emailJsTemplateParamsByteLength,
@@ -205,13 +205,34 @@ function emailJsConfiguration() {
   return { ...envConfig, logoUrl: envConfig.logoUrl || resolvedCompanyLogoUrl(), source: "none" };
 }
 
+function resendConfiguration() {
+  const envConfig = getResendConfiguration(process.env);
+  return { ...envConfig, source: envConfig.configured ? "env" : "none" };
+}
+
 /**
- * Resolves EmailJS for company mail; SMTP is permitted only for explicit local test runs.
+ * Resolves active mail transport in priority order:
+ * 1) Resend HTTPS API (recommended production provider)
+ * 2) EmailJS REST API
+ * 3) Authenticated TLS SMTP or local test SMTP
  */
 function mailProviderConfiguration() {
+  const resend = resendConfiguration();
   const smtp = smtpConfiguration();
   const emailjs = emailJsConfiguration();
 
+  if (resend.configured) {
+    return {
+      provider: "resend",
+      configured: true,
+      source: resend.source,
+      message: "",
+      from: resend.fromEmail,
+      resend,
+      smtp,
+      emailjs,
+    };
+  }
   if (emailjs.configured) {
     return {
       provider: "emailjs",
@@ -219,6 +240,7 @@ function mailProviderConfiguration() {
       source: emailjs.source,
       message: "",
       from: COMPANY_SUPPORT_EMAIL,
+      resend,
       smtp,
       emailjs,
     };
@@ -226,15 +248,19 @@ function mailProviderConfiguration() {
   const localSmtpTest = !isProduction
     && process.env.SMTP_ALLOW_INSECURE_LOCALHOST === "true"
     && ["localhost", "127.0.0.1", "::1"].includes(smtp.transport.host.toLowerCase());
-  if (localSmtpTest && smtp.configured) {
-    return { provider: "smtp", configured: true, source: smtp.source, message: "", from: smtp.from, smtp, emailjs };
+  const authenticatedTlsSmtp = smtp.configured
+    && Boolean(smtp.transport.auth?.user)
+    && getSetting("mail_provider") !== "legacy-disabled";
+  if (smtp.configured && (localSmtpTest || authenticatedTlsSmtp)) {
+    return { provider: "smtp", configured: true, source: smtp.source, message: "", from: smtp.from, resend, smtp, emailjs };
   }
   return {
-    provider: "emailjs",
+    provider: "resend",
     configured: false,
     source: "none",
-    message: emailjs.message,
+    message: `${resend.message} ${emailjs.message}`.trim(),
     from: COMPANY_SUPPORT_EMAIL,
+    resend,
     smtp,
     emailjs,
   };
@@ -598,18 +624,44 @@ function isPrivateLanHost(hostname) {
   );
 }
 
+function isAllowedRequestOrigin(requestOrigin, req) {
+  if (requestOrigin.origin === appUrl.origin) return true;
+  if (
+    !isProduction &&
+    requestOrigin.protocol === "http:" &&
+    appUrl.protocol === "http:" &&
+    isPrivateLanHost(requestOrigin.hostname) &&
+    isPrivateLanHost(appUrl.hostname)
+  ) {
+    return true;
+  }
+  if (isProduction && requestOrigin.protocol === "https:") {
+    const incomingHost = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    const originHost = requestOrigin.host.toLowerCase();
+    if (incomingHost && originHost === incomingHost) {
+      const bareAppHost = appUrl.hostname.replace(/^www\./i, "").toLowerCase();
+      const originHostname = requestOrigin.hostname.toLowerCase();
+      if (
+        originHostname === bareAppHost ||
+        originHostname === `www.${bareAppHost}` ||
+        originHostname.endsWith(".hostingersite.com")
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function checkCsrf(req, context) {
   const origin = req.headers.origin;
   if (origin) {
     try {
       const requestOrigin = new URL(origin);
-      const sameLocalDevOrigin =
-        !isProduction &&
-        requestOrigin.protocol === "http:" &&
-        appUrl.protocol === "http:" &&
-        isPrivateLanHost(requestOrigin.hostname) &&
-        isPrivateLanHost(appUrl.hostname);
-      if (requestOrigin.origin !== appUrl.origin && !sameLocalDevOrigin) {
+      if (!isAllowedRequestOrigin(requestOrigin, req)) {
         fail(403, "Request origin is not allowed.");
       }
     } catch {
@@ -919,6 +971,48 @@ async function sendViaEmailJs(emailjsConfig, { to, toName, subject, text, html, 
   }
 }
 
+/**
+ * Dispatches full HTML & plain-text transactional email via Resend HTTPS API.
+ */
+async function sendViaResend(resendConfig, { to, subject, text, html }) {
+  const logoSrc = resolveEmailLogoSrc(appUrl.origin, resolvedCompanyLogoUrl());
+  const normalizedHtml = html && html.includes(COMPANY_LOGO_DATA_URI)
+    ? html.replaceAll(COMPANY_LOGO_DATA_URI, logoSrc)
+    : html;
+  try {
+    const response = await fetch(`${resendConfig.apiBaseUrl}/emails`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${resendConfig.apiKey}`,
+      },
+      body: JSON.stringify({
+        from: resendConfig.fromHeader,
+        to: [to],
+        reply_to: resendConfig.replyTo,
+        subject,
+        ...(normalizedHtml ? { html: normalizedHtml } : {}),
+        ...(text ? { text } : {}),
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      return { ok: true, id: payload.id || null };
+    }
+    const bodyText = (await response.text().catch(() => "")).trim().slice(0, 240);
+    return {
+      ok: false,
+      userMessage: `Resend rejected delivery (${response.status}): ${bodyText || "Verify RESEND_API_KEY and sender domain."}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      userMessage: `Could not reach Resend API (${error instanceof Error ? error.message : "network error"}).`,
+    };
+  }
+}
+
 function companionSmtpTransportConfig(baseTransport) {
   if (!baseTransport.requireTLS) return null;
   if (Number(baseTransport.port) === 465) {
@@ -974,6 +1068,22 @@ async function deliverOutboxMessage(message, transport, mailConfig) {
   } catch (error) {
     db.prepare("UPDATE email_outbox SET status = 'pending', last_error = ? WHERE id = ?")
       .run(`Outbox payload could not be decrypted (${error.code ?? "DECRYPTION_FAILED"})`, message.id);
+    return { sent: false, browserRequired: false };
+  }
+
+  if (mailConfig.provider === "resend") {
+    const res = await sendViaResend(mailConfig.resend, {
+      to: message.recipient,
+      subject: message.subject,
+      text: payload.text,
+      html: payload.html,
+    });
+    if (res.ok) {
+      db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
+      return { sent: true, browserRequired: false };
+    }
+    db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = ? WHERE id = ?")
+      .run(res.userMessage, message.id);
     return { sent: false, browserRequired: false };
   }
 
@@ -1893,6 +2003,23 @@ async function sendApplicationOtp(body, context) {
     logoUrl: resolvedCompanyLogoUrl(),
   });
   if (mailConfiguration.configured) {
+    if (mailConfiguration.provider === "resend") {
+      const sent = await sendViaResend(mailConfiguration.resend, {
+        to: targetRecipient,
+        subject: testSubject,
+        text: testMail.text,
+        html: testMail.html,
+      });
+      if (sent.ok) {
+        audit(user.user_id, "email.test_sent", "email_outbox", user.user_id);
+        return {
+          status: 200,
+          body: { ok: true, mailProvider: "resend", recipient: targetRecipient, message: `Resend test email sent successfully to ${targetRecipient}.` },
+        };
+      }
+      fail(502, sent.userMessage);
+    }
+
     if (mailConfiguration.provider === "emailjs") {
       const sent = await sendViaEmailJs(mailConfiguration.emailjs, {
         to: contact,
@@ -4592,6 +4719,12 @@ async function route(req, res, context, body, url) {
         hasPassword: envSmtp ? Boolean(process.env.SMTP_PASSWORD) : dbSmtp.hasPassword,
         ceoNotificationEmail: ceoNotificationEmailAddress(),
       },
+      resendConfig: {
+        source: activeMail.resend.source || "none",
+        configured: activeMail.resend.configured,
+        fromEmail: activeMail.resend.fromEmail,
+        fromName: activeMail.resend.fromName,
+      },
       emailjsConfig: {
         source: activeMail.emailjs.source || "none",
         configured: activeMail.emailjs.configured,
@@ -4784,6 +4917,23 @@ async function route(req, res, context, body, url) {
       appUrl: appUrl.origin,
       logoUrl: resolvedCompanyLogoUrl(),
     });
+
+    if (mailConfiguration.provider === "resend") {
+      const sent = await sendViaResend(mailConfiguration.resend, {
+        to: targetRecipient,
+        subject: testSubject,
+        text: testMail.text,
+        html: testMail.html,
+      });
+      if (sent.ok) {
+        audit(user.user_id, "email.test_sent", "email_outbox", user.user_id);
+        return {
+          status: 200,
+          body: { ok: true, mailProvider: "resend", recipient: targetRecipient, message: `Resend test email sent successfully to ${targetRecipient}.` },
+        };
+      }
+      fail(502, sent.userMessage);
+    }
 
     if (mailConfiguration.provider === "emailjs") {
       const sent = await sendViaEmailJs(mailConfiguration.emailjs, {
@@ -5251,7 +5401,7 @@ const server = createServer(async (req, res) => {
     }
     if (isProduction && req.headers.origin) {
       try {
-        if (new URL(req.headers.origin).origin !== appUrl.origin) fail(403, "Request origin is not allowed.");
+        if (!isAllowedRequestOrigin(new URL(req.headers.origin), req)) fail(403, "Request origin is not allowed.");
       } catch {
         fail(403, "Request origin is not allowed.");
       }
@@ -5332,7 +5482,11 @@ server.listen(port, host, () => {
   }
   const mailConfig = mailProviderConfiguration();
   if (mailConfig.configured) {
-    const providerLabel = mailConfig.provider === "emailjs" ? "EmailJS" : "Official Company SMTP";
+    const providerLabel = mailConfig.provider === "resend"
+      ? "Resend HTTPS API"
+      : mailConfig.provider === "emailjs"
+        ? "EmailJS"
+        : "Official Company SMTP";
     console.log(`Mail delivery ready via ${providerLabel} (${mailConfig.from}).`);
   } else {
     console.log(mailConfig.message);

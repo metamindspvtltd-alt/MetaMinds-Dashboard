@@ -105,127 +105,154 @@ export function Login({ onLogin, onAuthenticatorSuccess, onForgot, initialIdenti
   return (
     <main className="simple-auth-shell">
       <AuthShellBackgroundIcons />
-      <section className={`simple-auth-card ${mfaChallenge ? "simple-auth-card-mfa" : ""}`} aria-label="Sign in to MetaMinds">
-        <div className="simple-auth-brand">
-          <BrandMark />
-        </div>
-
+      <section
+        className={`simple-auth-card ${
+          mfaChallenge
+            ? mfaChallenge.setupRequired
+              ? "simple-auth-card-mfa simple-auth-card-mfa-setup"
+              : "simple-auth-card-mfa"
+            : ""
+        }`}
+        aria-label="Sign in to MetaMinds"
+      >
         {mfaChallenge ? (
-          <>
-            <div className="mfa-pill-row">
-              <span className="mfa-hours-pill">
-                <ShieldCheck size={14} /> Authenticator Verification
-              </span>
-            </div>
-            <h1 className="simple-auth-title">
-              {mfaChallenge.setupRequired ? "Connect Authenticator App" : "Verify Your Identity"}
-            </h1>
-            <p className="simple-auth-subtitle">
-              {mfaChallenge.setupRequired
-                ? "Set up an authenticator app to secure your account. You will verify with it every time you sign in."
-                : "Enter the 6-digit code from your authenticator app to finish signing in."}
-            </p>
-
-            {mfaChallenge.setupRequired && mfaChallenge.qrSvg && (
-              <div className="mfa-setup-panel">
-                <div className="mfa-qr-wrap">
-                  <img
-                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(mfaChallenge.qrSvg)}`}
-                    alt="Scan QR code in Google or Microsoft Authenticator"
-                    className="mfa-qr-img"
-                  />
+          <div className={`mfa-shell ${mfaChallenge.setupRequired ? "is-setup" : "is-verify"}`}>
+            <header className="mfa-header">
+              <div className="mfa-header-top">
+                <div className="simple-auth-brand mfa-brand-compact">
+                  <BrandMark />
                 </div>
-                <div className="mfa-setup-steps">
-                  <strong>Quick Setup (Google / Microsoft Authenticator)</strong>
-                  <ol>
-                    <li>Open <b>Google Authenticator</b> or <b>Microsoft Authenticator</b> with your company email.</li>
-                    <li>Tap <b>+ Add account</b> and scan this QR code, or enter the setup key below.</li>
-                    <li>Verify below using the 6-digit code.</li>
-                  </ol>
+                <span className="mfa-hours-pill">
+                  <ShieldCheck size={14} /> Authenticator Verification
+                </span>
+              </div>
+              <div className="mfa-header-copy">
+                <h1 className="simple-auth-title mfa-title">
+                  {mfaChallenge.setupRequired ? "Connect Authenticator App" : "Verify Your Identity"}
+                </h1>
+                <p className="simple-auth-subtitle mfa-subtitle">
+                  {mfaChallenge.setupRequired
+                    ? "Link Google or Microsoft Authenticator to protect your account on every sign-in."
+                    : "Enter the 6-digit verification code from your authenticator app to continue."}
+                </p>
+              </div>
+            </header>
+
+            <div className={`mfa-workspace ${mfaChallenge.setupRequired ? "is-two-col" : ""}`}>
+              {mfaChallenge.setupRequired && mfaChallenge.qrSvg && (
+                <div className="mfa-setup-panel">
+                  <div className="mfa-setup-top">
+                    <div className="mfa-qr-wrap">
+                      <img
+                        src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(mfaChallenge.qrSvg)}`}
+                        alt="Scan QR code in Google or Microsoft Authenticator"
+                        className="mfa-qr-img"
+                      />
+                    </div>
+                    <div className="mfa-setup-steps">
+                      <strong>Quick Setup</strong>
+                      <ol>
+                        <li>Open <b>Google</b> or <b>Microsoft Authenticator</b>.</li>
+                        <li>Tap <b>+ Add account</b> and scan this QR code.</li>
+                        <li>Enter the 6-digit code on the right to finish.</li>
+                      </ol>
+                    </div>
+                  </div>
                   {mfaChallenge.manualKey && (
-                    <div className="mfa-key-row">
-                      <code>{mfaChallenge.manualKey}</code>
-                      <button type="button" className="mfa-copy-btn" onClick={() => void copySetupKey()}>
-                        <Copy size={13} /> {keyCopied ? "Copied" : "Copy key"}
-                      </button>
+                    <div className="mfa-key-block">
+                      <span className="mfa-key-label">Manual setup key</span>
+                      <div className="mfa-key-row">
+                        <code>{mfaChallenge.manualKey}</code>
+                        <button type="button" className="mfa-copy-btn" onClick={() => void copySetupKey()}>
+                          <Copy size={13} /> {keyCopied ? "Copied" : "Copy key"}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
-              </div>
-            )}
-
-            <div className={`mfa-warning-banner ${hasEmailMismatch ? "is-danger" : ""}`} role="alert">
-              <AlertTriangle size={16} />
-              <span>
-                {hasEmailMismatch
-                  ? `Warning: Authenticator email does not match your company email! Use the exact same email given to the company (${mfaChallenge.expectedEmail}).`
-                  : `Important: Use the same email given to the company (${mfaChallenge.expectedEmail}) inside your Authenticator app.`}
-              </span>
-            </div>
-
-            <form onSubmit={submitAuthenticator} className="simple-auth-form" aria-busy={busy} autoComplete="off">
-              <div className="simple-auth-field">
-                <label htmlFor="mfa-auth-email">Authenticator Account Email</label>
-                <input
-                  id="mfa-auth-email"
-                  type="email"
-                  required
-                  value={authenticatorEmail}
-                  onChange={(e) => {
-                    setAuthenticatorEmail(e.target.value);
-                    setError("");
-                  }}
-                  placeholder={mfaChallenge.expectedEmail}
-                />
-              </div>
-
-              <div className="simple-auth-field">
-                <label htmlFor="mfa-totp-code">6-Digit Authenticator Code</label>
-                <div className="simple-auth-password-wrap">
-                  <input
-                    id="mfa-totp-code"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    pattern="\d{6}"
-                    maxLength={6}
-                    required
-                    value={totpCode}
-                    onChange={(e) => {
-                      setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6));
-                      setError("");
-                    }}
-                    placeholder="Enter 6-digit code"
-                  />
-                </div>
-              </div>
-
-              {error && (
-                <div className="simple-auth-error" role="alert">
-                  {error}
-                </div>
               )}
 
-              <button type="submit" className="simple-auth-submit" disabled={busy || totpCode.length !== 6}>
-                <KeyRound size={17} aria-hidden="true" />
-                <span>{busy ? "Verifying code..." : "Verify & Sign in"}</span>
-              </button>
+              <div className="mfa-verify-panel">
+                <div className={`mfa-warning-banner ${hasEmailMismatch ? "is-danger" : ""}`} role="alert">
+                  <AlertTriangle size={15} />
+                  <span>
+                    {hasEmailMismatch
+                      ? `Warning: Authenticator email does not match your company email (${mfaChallenge.expectedEmail}).`
+                      : `Important: Use your company email (${mfaChallenge.expectedEmail}) inside your Authenticator app.`}
+                  </span>
+                </div>
 
-              <button
-                type="button"
-                className="mfa-back-btn"
-                onClick={() => {
-                  setMfaChallenge(null);
-                  setError("");
-                  setTotpCode("");
-                }}
-              >
-                <ArrowLeft size={14} /> Use a different account
-              </button>
-            </form>
-          </>
+                <form onSubmit={submitAuthenticator} className="simple-auth-form mfa-form" aria-busy={busy} autoComplete="off">
+                  <div className="simple-auth-field">
+                    <label htmlFor="mfa-auth-email">Authenticator Account Email</label>
+                    <input
+                      id="mfa-auth-email"
+                      type="email"
+                      required
+                      value={authenticatorEmail}
+                      onChange={(e) => {
+                        setAuthenticatorEmail(e.target.value);
+                        setError("");
+                      }}
+                      placeholder={mfaChallenge.expectedEmail}
+                    />
+                  </div>
+
+                  <div className="simple-auth-field">
+                    <label htmlFor="mfa-totp-code">6-Digit Authenticator Code</label>
+                    <div className="simple-auth-password-wrap">
+                      <input
+                        id="mfa-totp-code"
+                        className="mfa-code-input"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        pattern="\d{6}"
+                        maxLength={6}
+                        required
+                        value={totpCode}
+                        onChange={(e) => {
+                          setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                          setError("");
+                        }}
+                        placeholder="000000"
+                      />
+                    </div>
+                  </div>
+
+                  {error && (
+                    <div className="simple-auth-error" role="alert">
+                      {error}
+                    </div>
+                  )}
+
+                  <div className="mfa-actions">
+                    <button type="submit" className="simple-auth-submit mfa-submit-btn" disabled={busy || totpCode.length !== 6}>
+                      <KeyRound size={17} aria-hidden="true" />
+                      <span>{busy ? "Verifying code..." : "Verify & Sign in"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="mfa-back-btn"
+                      onClick={() => {
+                        setMfaChallenge(null);
+                        setError("");
+                        setTotpCode("");
+                      }}
+                    >
+                      <ArrowLeft size={14} /> Use a different account
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
         ) : (
           <>
+            <div className="simple-auth-brand">
+              <BrandMark />
+            </div>
             <h1 className="simple-auth-title">Sign in</h1>
             <p className="simple-auth-subtitle">
               Enter your Email ID or Employee ID and password to continue.
