@@ -1367,10 +1367,22 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
   // Open invitation in registration view: verify Upload photograph is absent, Open camera exists, and Legal Name vs Emergency conflict blocks step 1
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+  });
   await page.goto(inviteUrl);
   await page.getByRole("heading", { name: "Employee Application", exact: true }).waitFor({ state: "visible" });
   assert.equal(await page.getByRole("button", { name: /Upload photograph/i }).count(), 0);
   await page.locator(".photo-upload-btn", { hasText: "Open camera" }).waitFor({ state: "visible" });
+  const cameraFileChooserPromise = page.waitForEvent("filechooser");
+  await page.locator(".photo-upload-btn", { hasText: "Open camera" }).click();
+  const cameraFileChooser = await cameraFileChooserPromise;
+  await cameraFileChooser.setFiles({
+    name: "registration-headshot.png",
+    mimeType: "image/png",
+    buffer: readFileSync(join(process.cwd(), "public", "Company_Logo.png")),
+  });
+  await page.getByAltText("Applicant headshot preview").waitFor({ state: "visible" });
 
   await page.getByLabel(/Legal First Name/i).fill("Neha");
   await page.getByLabel(/Legal Last Name/i).fill("Kulkarni");
@@ -2560,7 +2572,7 @@ test("Scenario 30 — Invitation Revoke-then-Delete and Directory Employee Restr
 
     const inviteRow = adminPage.locator("table tbody tr", { hasText: "revoke.delete.ui@example.test" });
     await inviteRow.waitFor({ state: "visible" });
-    await inviteRow.getByRole("button", { name: "Revoke" }).click();
+    await inviteRow.locator(".invite-revoke-button").click();
     await inviteRow.locator(".status-revoked").waitFor({ state: "visible" });
     await inviteRow.getByRole("button", { name: /Delete/i }).waitFor({ state: "visible" });
 

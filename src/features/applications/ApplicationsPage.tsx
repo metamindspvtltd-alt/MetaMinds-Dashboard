@@ -433,8 +433,14 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                           <button type="button" className="inline-link" onClick={() => void resendInvitation(row.id)}>
                             Resend email
                           </button>
-                          <button type="button" className="inline-link is-danger-link" onClick={() => void revokeInvitation(row.id)}>
-                            Revoke
+                          <button
+                            type="button"
+                            className="inline-link is-danger-link invite-revoke-button"
+                            aria-label={`Revoke invitation for ${row.fullName}`}
+                            title={`Revoke invitation for ${row.fullName}`}
+                            onClick={() => void revokeInvitation(row.id)}
+                          >
+                            <Trash2 size={19} aria-hidden="true" />
                           </button>
                         </div>
                       ) : (row.status === "revoked" || row.status === "expired") ? (

@@ -29,7 +29,7 @@ function brandLogoCell(appUrl, logoUrl = "", useCidLogo = false) {
       <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background:#ffffff;border:1px solid #d5e4f7;border-radius:11px;">
         <tr>
           <td style="padding:4px 6px;vertical-align:middle;text-align:center;">
-            <img src="${escapeHtml(logoSrc)}" width="68" height="44" border="0" alt="MetaMinds Pvt. Ltd. Logo" style="display:block;width:68px;height:44px;border:0;outline:none;text-decoration:none;font-size:11px;line-height:1.2;color:#1d4ed8;" />
+            <img data-company-logo="true" src="${escapeHtml(logoSrc)}" width="68" height="44" border="0" alt="MetaMinds logo" style="display:block;width:68px;height:44px;border:0;outline:none;text-decoration:none;font-size:11px;line-height:1.2;color:#1d4ed8;" />
           </td>
         </tr>
       </table>
@@ -40,10 +40,10 @@ function emailLayout({ preheader, heading, content, appUrl = "", logoUrl = "", u
   return `<!doctype html>
 <html lang="en">
   <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(heading)}</title></head>
-  <body style="margin:0;padding:28px 12px;background:#f3f6fb;font-family:'Poppins','Segoe UI',Arial,Helvetica,sans-serif;color:#243247;">
+  <body style="margin:0;padding:16px 8px;background:#f3f6fb;font-family:'Poppins','Segoe UI',Arial,Helvetica,sans-serif;color:#243247;">
     <span style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;color:transparent">${escapeHtml(preheader)}</span>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #e4eaf2;border-radius:18px;overflow:hidden;">
-      <tr><td style="padding:22px 32px;background:#eef5ff;border-bottom:1px solid #e1eaf5;">
+      <tr><td style="padding:18px 22px;background:#eef5ff;border-bottom:1px solid #e1eaf5;">
         <table role="presentation" cellspacing="0" cellpadding="0" border="0">
           <tr>
             ${brandLogoCell(appUrl, logoUrl, useCidLogo)}
@@ -54,11 +54,11 @@ function emailLayout({ preheader, heading, content, appUrl = "", logoUrl = "", u
           </tr>
         </table>
       </td></tr>
-      <tr><td style="padding:34px 32px 30px;">
+      <tr><td style="padding:28px 22px 26px;">
         <h1 style="margin:0 0 16px;font-size:24px;line-height:1.3;letter-spacing:-.4px;color:#193452;">${escapeHtml(heading)}</h1>
         ${content}
       </td></tr>
-      <tr><td style="padding:18px 32px;border-top:1px solid #edf0f4;color:#718198;font-size:12px;line-height:1.6;">
+      <tr><td style="padding:16px 22px;border-top:1px solid #edf0f4;color:#718198;font-size:12px;line-height:1.6;">
         MetaMinds Pvt. Ltd. &middot; Mangalagiri, Andhra Pradesh, India &middot; Support: support@metamindspvtltd.in<br/>
         Official company portal notification. Do not forward private links or verification codes.
       </td></tr>
