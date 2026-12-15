@@ -4,7 +4,8 @@ export const isProduction = process.env.NODE_ENV === "production";
 const configuredPort = process.env.PORT?.trim();
 export const port = Number(configuredPort || 3001);
 export const host = process.env.HOST?.trim() || (isProduction ? "" : "0.0.0.0");
-export const appUrl = new URL(process.env.APP_URL || "http://localhost:5173");
+const rawAppUrl = process.env.APP_URL?.trim() || (isProduction ? "https://metamindspvtltd.in" : "http://localhost:5173");
+export const appUrl = new URL(rawAppUrl);
 
 if (isProduction && (!configuredPort || !/^\d+$/.test(configuredPort))) {
   throw new Error("Production PORT must be provided by the hosting platform.");

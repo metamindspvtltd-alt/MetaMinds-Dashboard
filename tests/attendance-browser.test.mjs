@@ -133,6 +133,7 @@ before(async () => {
       NODE_ENV: "development",
       ADMIN_BOOTSTRAP_EMAIL: "",
       ADMIN_BOOTSTRAP_PASSWORD: "",
+      RESEND_API_KEY: "",
       EMAILJS_SERVICE_ID: "",
       EMAILJS_TEMPLATE_ID: "",
       EMAILJS_PUBLIC_KEY: "",
@@ -1341,9 +1342,18 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.fill("#login-password", "Employee@SecurePassword123!");
   await page.click("button[type='submit']");
 
-  // Authenticator setup challenge renders QR, warning banner, and blocks wrong email
+  // Authenticator setup challenge renders QR, warning banner, and fits cleanly on desktop without scrolling
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByRole("heading", { name: "Connect Authenticator App" }).waitFor({ state: "visible" });
   await page.locator(".mfa-qr-img").waitFor({ state: "visible" });
+  await capture("29b_mfa_setup_zero_scroll.png");
+  const mfaFit = await page.evaluate(() => ({
+    scrollHeight: document.documentElement.scrollHeight,
+    viewportHeight: window.innerHeight,
+  }));
+  assert.ok(mfaFit.scrollHeight <= mfaFit.viewportHeight + 2, `Expected MFA setup card to fit without vertical scroll: ${JSON.stringify(mfaFit)}`);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
   const secretKey = (await page.locator(".mfa-key-row code").innerText()).trim();
   assert.match(secretKey, /^[A-Z2-7]{32}$/);
 

@@ -14870,7 +14870,8 @@ dialog::backdrop {
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   background:
     radial-gradient(circle at 15% 20%, rgba(37, 99, 235, 0.14) 0%, transparent 45%),
     radial-gradient(circle at 85% 80%, rgba(14, 165, 233, 0.14) 0%, transparent 45%),
@@ -17349,121 +17350,277 @@ pre,
   gap: 8px;
 }
 
-/* Authenticator login verification UI */
-.simple-auth-card-mfa {
-  max-width: 520px;
+/* Authenticator login verification UI (Poppins typography, spacious zero-scroll layout) */
+.simple-auth-card.simple-auth-card-mfa {
+  font-family: var(--font-sans);
+  max-width: 480px !important;
+  min-height: auto !important;
+  padding: 30px 34px 28px !important;
+  justify-content: flex-start;
 }
-.mfa-pill-row {
+.simple-auth-card.simple-auth-card-mfa.simple-auth-card-mfa-setup {
+  max-width: 960px !important;
+  padding: 28px 36px 26px !important;
+}
+.mfa-shell {
   display: flex;
-  justify-content: center;
-  margin-bottom: 10px;
+  flex-direction: column;
+  gap: 20px;
+}
+.mfa-header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.mfa-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.mfa-shell.is-verify .mfa-header {
+  align-items: center;
+  text-align: center;
+  border-bottom: 0;
+  padding-bottom: 4px;
+  gap: 12px;
+}
+.mfa-shell.is-verify .mfa-header-top {
+  flex-direction: column;
+  gap: 10px;
+}
+.mfa-brand-compact {
+  margin-bottom: 0 !important;
+  flex-shrink: 0;
+}
+.mfa-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
 }
 .mfa-hours-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 11px;
+  gap: 7px;
+  padding: 6px 13px;
   border-radius: 999px;
   background: #eff6ff;
   border: 1px solid #bfdbfe;
   color: #1d4ed8;
-  font-size: 11.5px;
-  font-weight: 700;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.mfa-title {
+  font-family: var(--font-sans);
+  font-size: 24px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+  margin: 0 !important;
+  line-height: 1.25;
+}
+.mfa-subtitle {
+  font-family: var(--font-sans);
+  margin: 0 !important;
+  font-size: 13.75px !important;
+  font-weight: 400;
+  line-height: 1.5;
+  color: #64748b;
+}
+.mfa-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.mfa-workspace.is-two-col {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 28px;
+  align-items: stretch;
 }
 .mfa-setup-panel {
   display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px;
+  margin: 0;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  background: linear-gradient(180deg, #f8fbff 0%, #f1f5f9 100%);
+}
+.mfa-setup-top {
+  display: flex;
   align-items: center;
-  padding: 14px;
-  margin: 12px 0;
-  border-radius: 13px;
-  border: 1px solid #dbeafe;
-  background: #f8fafc;
+  gap: 20px;
 }
 .mfa-qr-wrap {
   flex-shrink: 0;
-  padding: 6px;
-  border-radius: 10px;
+  padding: 10px;
+  border-radius: 14px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
+  box-shadow: 0 8px 20px -6px rgba(15, 23, 42, 0.1);
 }
 .mfa-qr-img {
   display: block;
-  width: 148px;
-  height: 148px;
+  width: 144px;
+  height: 144px;
 }
 .mfa-setup-steps {
-  flex: 1 1 210px;
+  flex: 1 1 0%;
   min-width: 0;
-  font-size: 12px;
-  color: #334155;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: #475569;
 }
 .mfa-setup-steps strong {
   display: block;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   color: #0f172a;
-  font-size: 12.5px;
+  font-size: 14px;
+  font-weight: 600;
 }
 .mfa-setup-steps ol {
   margin: 0;
-  padding-left: 16px;
+  padding-left: 18px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  line-height: 1.45;
+  gap: 6px;
+  line-height: 1.55;
+}
+.mfa-setup-steps ol b {
+  color: #0f172a;
+  font-weight: 600;
+}
+.mfa-key-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mfa-key-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #64748b;
 }
 .mfa-key-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 6px 8px;
-  border-radius: 8px;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 11px;
   background: #ffffff;
   border: 1px solid #cbd5e1;
 }
 .mfa-key-row code {
-  font-size: 11px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   color: #0f172a;
   word-break: break-all;
+  line-height: 1.4;
 }
 .mfa-copy-btn {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: 6px;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 8px;
   border: 1px solid #bfdbfe;
   background: #eff6ff;
   color: #1d4ed8;
-  font-size: 11px;
+  font-family: var(--font-sans);
+  font-size: 12px;
   font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.mfa-copy-btn:hover {
+  background: #dbeafe;
+}
+.mfa-verify-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
 }
 .mfa-warning-banner {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  border-radius: 10px;
-  border: 1px solid #fcd34d;
+  gap: 10px;
+  padding: 12px 14px;
+  margin: 0;
+  border-radius: 12px;
+  border: 1px solid #fde68a;
+  border-left: 4px solid #f59e0b;
   background: #fffbeb;
-  color: #92400e;
-  font-size: 12px;
-  line-height: 1.45;
+  color: #78350f;
+  font-family: var(--font-sans);
+  font-size: 12.75px;
+  font-weight: 500;
+  line-height: 1.5;
 }
 .mfa-warning-banner.is-danger {
-  border-color: #fca5a5;
+  border-color: #fecaca;
+  border-left-color: #ef4444;
   background: #fef2f2;
-  color: #b91c1c;
+  color: #991b1b;
   font-weight: 600;
 }
 .mfa-warning-banner svg {
   flex-shrink: 0;
   margin-top: 2px;
+}
+.simple-auth-form.mfa-form {
+  gap: 14px !important;
+}
+.simple-auth-form.mfa-form .simple-auth-field label {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+}
+.simple-auth-form.mfa-form .simple-auth-field input {
+  font-family: var(--font-sans);
+  height: 46px !important;
+  font-size: 14px;
+  font-weight: 500;
+}
+.mfa-code-input {
+  font-family: var(--font-sans) !important;
+  font-variant-numeric: tabular-nums;
+  height: 48px !important;
+  font-size: 19px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.32em;
+  text-align: center;
+  color: #0f172a;
+}
+.mfa-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.mfa-submit-btn {
+  font-family: var(--font-sans);
+  height: 48px !important;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  margin-top: 2px !important;
 }
 .mfa-back-btn {
   display: inline-flex;
@@ -17471,16 +17628,40 @@ pre,
   justify-content: center;
   gap: 6px;
   width: 100%;
-  margin-top: 8px;
-  padding: 8px;
+  margin-top: 4px;
+  padding: 6px;
   border: 0;
   background: transparent;
   color: #64748b;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
 }
 .mfa-back-btn:hover {
   color: #0f172a;
+}
+@media (max-width: 860px) {
+  .simple-auth-card.simple-auth-card-mfa.simple-auth-card-mfa-setup {
+    max-width: 500px !important;
+    padding: 24px 22px 22px !important;
+  }
+  .mfa-header-top {
+    flex-direction: column;
+    align-items: center;
+  }
+  .mfa-header-copy {
+    text-align: center;
+    align-items: center;
+  }
+  .mfa-workspace.is-two-col {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .mfa-setup-top {
+    flex-direction: column;
+    text-align: left;
+  }
 }
 
 .intern-agreement-card,

@@ -110,6 +110,7 @@ before(async () => {
       NODE_ENV: "development",
       ADMIN_BOOTSTRAP_EMAIL: "",
       ADMIN_BOOTSTRAP_PASSWORD: "",
+      RESEND_API_KEY: "",
       COMPANY_TIMEZONE: "Asia/Kolkata",
       TEST_CURRENT_TIME: "08:30",
     },

@@ -84,3 +84,31 @@ export function getEmailJsConfiguration(env = process.env) {
     logoUrl,
   };
 }
+
+/**
+ * Parses Resend HTTPS transactional email API configuration.
+ */
+export function getResendConfiguration(env = process.env) {
+  const apiKey = env.RESEND_API_KEY?.trim() ?? "";
+  const rawFromEmail = env.RESEND_FROM_EMAIL?.trim() ?? "";
+  const fromEmail = rawFromEmail || COMPANY_SUPPORT_EMAIL;
+  const fromName = env.RESEND_FROM_NAME?.trim() || "MetaMinds Pvt. Ltd.";
+  const replyTo = env.RESEND_REPLY_TO?.trim() || COMPANY_SUPPORT_EMAIL;
+  const rawBaseUrl = env.RESEND_API_BASE_URL?.trim() || "https://api.resend.com";
+  const apiBaseUrl = rawBaseUrl.replace(/\/+$/, "");
+  const missing = [];
+
+  if (!apiKey) missing.push("RESEND_API_KEY");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)) missing.push("RESEND_FROM_EMAIL must be a valid email address");
+
+  return {
+    configured: missing.length === 0,
+    message: missing.length ? `Resend setup incomplete: ${missing.join(", ")}.` : "",
+    apiKey,
+    fromEmail,
+    fromName,
+    fromHeader: `${fromName} <${fromEmail}>`,
+    replyTo,
+    apiBaseUrl,
+  };
+}

@@ -15,7 +15,10 @@ Configure production variables in Hostinger's app environment. Never commit `.en
 | `EXPECTED_WORKING_HOURS` | `8` | Optional; annual paid leave is a separate approved policy. |
 | `ABSENCE_WARNING_HOURS` | `3` | Optional attendance warning threshold. |
 | `ANNUAL_PAID_LEAVE_DAYS` | Leave blank until approved | Do not invent a company entitlement. |
-| `EMAILJS_SERVICE_ID` | Company EmailJS service ID | Required for configured EmailJS mail delivery. |
+| `RESEND_API_KEY` | Resend API key (`re_...`) | **Recommended** primary transactional email transport (HTTPS port 443, full HTML templates, no blocked SMTP ports). |
+| `RESEND_FROM_EMAIL` | Verified sender email (e.g. `support@metamindspvtltd.in`) | Must belong to a domain verified in Resend (defaults to `support.metaminds@gmail.com`). |
+| `RESEND_FROM_NAME` | `MetaMinds Pvt. Ltd.` | Optional display name shown in recipient inboxes. |
+| `EMAILJS_SERVICE_ID` | Company EmailJS service ID | Fallback provider used when `RESEND_API_KEY` is not set. |
 | `EMAILJS_TEMPLATE_ID` | Company EmailJS template ID | Required for configured EmailJS mail delivery. |
 | `EMAILJS_PUBLIC_KEY` | Company EmailJS public key | Required for configured EmailJS mail delivery. |
 | `EMAILJS_PRIVATE_KEY` | Company EmailJS private key | Secret. Set only in Hostinger's protected environment. |
