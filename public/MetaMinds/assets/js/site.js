@@ -352,9 +352,10 @@ function initializePage(page) {
   }
   testimonialObserver = undefined;
   testimonialTimer = undefined;
-  if (page === "about") initializeAboutMotion();
-  initializeReveals();
-  if (page === "home") initializeHeroMotion();
+  if (page === "home") {
+    initializeHomeEnhancements();
+    initializeHeroMotion();
+  }
   initializeTiltCards();
   initializeMagneticLinks();
   initializeCounters(page);
@@ -362,6 +363,8 @@ function initializePage(page) {
     initializeHomeServices();
     initializeTestimonials();
   }
+  if (page === "about") initializeAboutMotion();
+  initializeReveals();
   if (page === "careers") initializeCareers();
   if (page === "services") initializeServiceSections();
   if (page === "contact") initializeContactForm();
@@ -629,23 +632,89 @@ function initializeHeroMotion() {
   scrollIndicator?.classList.add("site-scroll-indicator");
 }
 
+function initializeHomeEnhancements() {
+  const sections = [...main.querySelectorAll("section")];
+  sections.forEach((section) => {
+    const isDarkOverlaySection = [...section.children].some((el) => el.className?.includes("from-slate-950"));
+    if (!isDarkOverlaySection) return;
+    if (section.textContent?.includes("What Our Clients Say")) {
+      section.classList.add("site-testimonials-section");
+    } else {
+      section.classList.add("site-photo-section");
+    }
+  });
+
+  const purposeSection = sections.find((section) => section.textContent?.includes("Technology with a purpose."));
+  if (purposeSection) {
+    purposeSection.classList.add("site-purpose-section", "site-reveal");
+    const gridCols = purposeSection.querySelectorAll(".grid.lg\\:grid-cols-2 > div");
+    gridCols[0]?.classList.add("site-purpose-left");
+    gridCols[1]?.classList.add("site-purpose-right");
+    purposeSection.querySelectorAll(".site-purpose-item").forEach((item, index) => {
+      item.style.setProperty("--purpose-delay", `${index * 110}ms`);
+    });
+  }
+
+  const techSection = sections.find((section) => section.textContent?.includes("Our Technology Ecosystem"));
+  if (techSection) {
+    techSection.querySelectorAll(".grid > div").forEach((card) => {
+      card.classList.add("site-tech-card");
+      card.querySelectorAll(".flex.flex-wrap > span").forEach((pill) => pill.classList.add("site-tech-pill"));
+    });
+  }
+
+  const insightsSection = sections.find((section) => section.textContent?.includes("Latest From Meta Minds"));
+  if (insightsSection) {
+    insightsSection.querySelectorAll("article").forEach((card) => {
+      card.classList.add("site-insight-card");
+      card.setAttribute("role", "button");
+      card.setAttribute("tabindex", "0");
+      const title = card.querySelector("h3")?.textContent?.trim() || "Insight";
+      const category = card.querySelector("span.uppercase")?.textContent?.trim() || "Insights";
+      const dateText = card.querySelector("div span:last-child")?.textContent?.trim() || "";
+      const summary = card.querySelector("p")?.textContent?.trim() || "";
+      const openArticle = () =>
+        openDialog(
+          title,
+          `<div class="mb-4 flex items-center gap-3 text-xs font-semibold uppercase text-brand-500"><span>${escapeHTML(category)}</span><span class="text-gray-400">· ${escapeHTML(dateText)}</span></div><p class="leading-relaxed text-gray-600 dark:text-gray-300">${escapeHTML(summary)}</p><div class="mt-8"><a class="site-cta-btn site-cta-primary inline-flex rounded-lg bg-brand-600 px-5 py-3 font-semibold text-white transition-all hover:bg-brand-500" href="${routeUrl("contact")}" data-site-route="contact">Discuss This Topic With Our Team <span>→</span></a></div>`,
+        );
+      card.addEventListener("click", openArticle);
+      card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openArticle();
+        }
+      });
+    });
+  }
+}
+
 function initializeMagneticLinks() {
   main.querySelectorAll('[data-magnetic="true"]').forEach((element) => {
     let bounds;
     element.classList.add("site-magnetic");
+    const ctaLink = element.querySelector("a, button");
+    if (ctaLink) {
+      ctaLink.classList.add(
+        "site-cta-btn",
+        ctaLink.className.includes("bg-brand-600") ? "site-cta-primary" : "site-cta-secondary",
+      );
+    }
     element.addEventListener("pointerenter", (event) => {
       if (event.pointerType === "touch" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       bounds = element.getBoundingClientRect();
+      element.classList.add("is-magnetic-active");
     });
     element.addEventListener("pointermove", (event) => {
       if (event.pointerType === "touch" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       bounds ||= element.getBoundingClientRect();
-      const x = Math.max(-8, Math.min(8, (event.clientX - bounds.left - bounds.width / 2) * 0.08));
-      const y = Math.max(-6, Math.min(6, (event.clientY - bounds.top - bounds.height / 2) * 0.08));
-      element.style.transform = `translate(${x}px, ${y}px)`;
+      const x = Math.max(-7, Math.min(7, (event.clientX - bounds.left - bounds.width / 2) * 0.06));
+      const y = Math.max(-5, Math.min(5, (event.clientY - bounds.top - bounds.height / 2) * 0.06));
+      element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     });
     element.addEventListener("pointerleave", () => {
       bounds = undefined;
+      element.classList.remove("is-magnetic-active");
       element.style.transform = "";
     });
   });
@@ -659,26 +728,34 @@ function initializeServiceSections() {
 }
 
 function initializeTiltCards() {
-  const cards = main.querySelectorAll(
-    ".group.relative.cursor-pointer, .group.p-6.cursor-pointer, .group.relative.overflow-hidden.rounded-2xl",
+  const serviceAndPortfolioCards = main.querySelectorAll(
+    ".group.relative.cursor-pointer, .group.relative.overflow-hidden.rounded-2xl",
   );
-  cards.forEach((card) => {
+  serviceAndPortfolioCards.forEach((card) => {
     const projectOverlay = [...card.querySelectorAll("div")].find((element) =>
       element.className.includes("bg-black/60"),
     );
+    const projectCaption = [...card.querySelectorAll("div")].find((element) =>
+      element.className.includes("from-black/80"),
+    );
+    if (projectOverlay) {
+      card.classList.add("site-portfolio-card");
+      projectOverlay.classList.add("site-portfolio-overlay");
+      projectCaption?.classList.add("site-portfolio-caption");
+      card.style.transition = "";
+      return;
+    }
+    card.classList.add("site-service-card");
+    card.style.transition = "";
     card.addEventListener("pointermove", (event) => {
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || event.pointerType === "touch") return;
       const bounds = card.getBoundingClientRect();
-      const rotateX = (event.clientY - bounds.top - bounds.height / 2) / 25;
-      const rotateY = -(event.clientX - bounds.left - bounds.width / 2) / 25;
-      card.style.transform = `perspective(1000px) rotateX(${rotateX}deg) rotateY(${rotateY}deg)`;
-    });
-    card.addEventListener("pointerenter", () => {
-      if (projectOverlay) projectOverlay.style.opacity = "1";
+      const rotateX = (event.clientY - bounds.top - bounds.height / 2) / 32;
+      const rotateY = -(event.clientX - bounds.left - bounds.width / 2) / 32;
+      card.style.transform = `perspective(1000px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) translateY(-4px)`;
     });
     card.addEventListener("pointerleave", () => {
       card.style.transform = "";
-      if (projectOverlay) projectOverlay.style.opacity = "0";
     });
   });
 }
@@ -859,7 +936,12 @@ function closeDialog() {
 }
 
 function initializeCareers() {
+  main.querySelectorAll(".lg\\:grid-cols-5 > div").forEach((perkCard) => {
+    perkCard.classList.add("site-perk-card");
+  });
   main.querySelectorAll(".group.p-6.cursor-pointer").forEach((card) => {
+    card.classList.add("site-job-card");
+    card.style.transition = "";
     const title = card.querySelector("h3")?.textContent?.trim();
     const job = jobs.find((item) => item.title === title);
     if (!job) return;

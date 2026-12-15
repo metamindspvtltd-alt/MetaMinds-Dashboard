@@ -2258,11 +2258,71 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await sitePage.goto(`${baseUrl}/`);
     await sitePage.locator("h1:has-text('Digital Experiences')").waitFor({ state: "visible" });
 
-    // Theme toggle persistence (Dark default -> Light -> Dark)
+    // Theme toggle persistence (Dark default -> Light) and Light Mode home section polish checks
     const initialDark = await sitePage.evaluate(() => document.documentElement.classList.contains("dark"));
     assert.equal(initialDark, true);
     await sitePage.locator("[data-theme-toggle]:visible").click();
     assert.equal(await sitePage.evaluate(() => localStorage.getItem("meta-minds-theme")), "light");
+
+    // Verify Purpose section SVG ticks & left/right choreography
+    await sitePage.locator(".site-purpose-section").scrollIntoViewIfNeeded();
+    await sitePage.waitForFunction(() => document.querySelector(".site-purpose-section")?.classList.contains("is-visible"));
+    await sitePage.waitForFunction(() => Number(getComputedStyle(document.querySelector(".site-purpose-left")).opacity) >= 0.99);
+    const purposeState = await sitePage.evaluate(() => ({
+      ticksCount: document.querySelectorAll(".site-purpose-section .site-tick-svg").length,
+      leftOpacity: Number(getComputedStyle(document.querySelector(".site-purpose-left")).opacity),
+      h2Color: getComputedStyle(document.querySelector(".site-purpose-section h2")).color,
+    }));
+    assert.equal(purposeState.ticksCount, 5);
+    assert.ok(purposeState.leftOpacity >= 0.99);
+    assert.equal(purposeState.h2Color, "rgb(15, 23, 42)", `Expected light-mode dark heading in Purpose section, got ${purposeState.h2Color}`);
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "48_home_purpose_light.png") });
+
+    // Verify Tech Ecosystem & Insights Light Mode visualization + card hover wiring
+    await sitePage.locator(".site-insight-card").first().scrollIntoViewIfNeeded();
+    await sitePage.waitForTimeout(400);
+    assert.equal(await sitePage.locator(".site-tech-card").count(), 4);
+    assert.equal(await sitePage.locator(".site-insight-card").count(), 3);
+    const insightsTitleColor = await sitePage.locator("h2:has-text('Latest From Meta Minds')").evaluate((el) => getComputedStyle(el).color);
+    assert.equal(insightsTitleColor, "rgb(15, 23, 42)", `Expected crisp dark heading on Insights in Light Mode, got ${insightsTitleColor}`);
+    await sitePage.locator(".site-insight-card").first().hover();
+    await sitePage.waitForTimeout(300);
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "46_home_light_insights_and_purpose.png") });
+
+    // Verify Portfolio cards no longer overlap captions at rest, and cleanly swap on hover
+    await sitePage.mouse.move(0, 0);
+    const firstPortfolio = sitePage.locator(".site-portfolio-card").first();
+    await firstPortfolio.scrollIntoViewIfNeeded();
+    await sitePage.waitForFunction(() => {
+      const card = document.querySelector(".site-portfolio-card");
+      if (!card) return false;
+      const overlay = Number(getComputedStyle(card.querySelector(".site-portfolio-overlay")).opacity);
+      const caption = Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity);
+      return overlay <= 0.01 && caption >= 0.99;
+    });
+    const restPortfolio = await firstPortfolio.evaluate((card) => ({
+      overlayOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-overlay")).opacity),
+      captionOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity),
+    }));
+    assert.ok(restPortfolio.overlayOpacity <= 0.01, `Portfolio detail overlay must stay hidden at rest: ${restPortfolio.overlayOpacity}`);
+    assert.ok(restPortfolio.captionOpacity >= 0.99, `Portfolio caption must stay visible at rest: ${restPortfolio.captionOpacity}`);
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "45_home_portfolio_clean_light.png") });
+    await firstPortfolio.hover();
+    await sitePage.waitForFunction(() => {
+      const card = document.querySelector(".site-portfolio-card");
+      if (!card) return false;
+      const overlay = Number(getComputedStyle(card.querySelector(".site-portfolio-overlay")).opacity);
+      const caption = Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity);
+      return overlay >= 0.99 && caption <= 0.01;
+    });
+    const hoveredPortfolio = await firstPortfolio.evaluate((card) => ({
+      overlayOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-overlay")).opacity),
+      captionOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity),
+    }));
+    assert.ok(hoveredPortfolio.overlayOpacity >= 0.99, `Hovered overlay should be visible: ${hoveredPortfolio.overlayOpacity}`);
+    assert.ok(hoveredPortfolio.captionOpacity <= 0.01, `Hovered caption should hide: ${hoveredPortfolio.captionOpacity}`);
+
+    await sitePage.evaluate(() => window.scrollTo(0, 0));
     await sitePage.locator("[data-theme-toggle]:visible").click();
     assert.equal(await sitePage.evaluate(() => localStorage.getItem("meta-minds-theme")), "dark");
 
@@ -2270,9 +2330,15 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await sitePage.locator(".group.relative.cursor-pointer h3:has-text('Web Development')").click();
     await sitePage.locator("h1:has-text('Technology Solutions')").waitFor({ state: "visible" });
 
-    // Careers page: open job modal, dismiss on Escape, navigate to Contact via Apply CTA
+    // Careers page: culture & open position hover classes, modal, dismiss on Escape, Apply CTA
     await sitePage.locator("#site-header-inner a[data-site-route='careers']").click();
     await sitePage.locator("h1:has-text('Build Your Future')").waitFor({ state: "visible" });
+    assert.equal(await sitePage.locator(".site-perk-card").count(), 5);
+    assert.equal(await sitePage.locator(".site-job-card").count(), 4);
+    await sitePage.locator(".site-job-card").first().scrollIntoViewIfNeeded();
+    await sitePage.locator(".site-job-card").first().hover();
+    await sitePage.waitForTimeout(350);
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "47_careers_cards_hover.png") });
     await sitePage.locator(".group.p-6.cursor-pointer h3:has-text('Frontend Developer')").click();
     const jobDialog = sitePage.getByRole("dialog", { name: "Frontend Developer" });
     await jobDialog.waitFor({ state: "visible" });
