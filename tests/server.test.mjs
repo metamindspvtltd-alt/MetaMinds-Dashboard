@@ -325,7 +325,11 @@ before(async () => {
     .run("ceo@example.test", hashPassword("Test-only CEO password 9876!"));
 assert.deepEqual(
   adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version),
-  [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 30, 31, 32, 33, 34, 35, 36, 37],
+  [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+    14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+  ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("test@example.test").status, "sending");
@@ -1631,7 +1635,7 @@ test("EmailJS uses the fixed support sender, placeholder inboxes are rejected, a
   assert.equal(missingPrivateKey.status, 400);
   assert.match(missingPrivateKey.payload.error, /Private Key is required/);
 
-  // The submitted sender is ignored; the support mailbox is fixed for all mail.
+  // The configured sender and reply-to are saved for EmailJS delivery.
   const savedEmailJs = await request("/api/settings/email/emailjs", {
     jar: adminJar,
     csrf: adminCsrf,
@@ -1642,7 +1646,8 @@ test("EmailJS uses the fixed support sender, placeholder inboxes are rejected, a
       publicKey: "pub_test789",
       privateKey: "private_test_key",
       fromName: "MetaMinds Pvt. Ltd.",
-      fromEmail: "attacker@example.test",
+      fromEmail: "onboarding@metamindspvtltd.in",
+      replyTo: "support@metamindspvtltd.in",
     },
   });
   assert.equal(savedEmailJs.status, 200, JSON.stringify(savedEmailJs.payload));
@@ -1666,7 +1671,8 @@ test("EmailJS uses the fixed support sender, placeholder inboxes are rejected, a
   assert.equal(switchedSmtp.status, 200);
   assert.equal(switchedSmtp.payload.mailProvider, "emailjs");
   const emailSettings = await request("/api/settings", { jar: adminJar });
-  assert.equal(emailSettings.payload.emailjsConfig.fromEmail, "support.metaminds@gmail.com");
+  assert.equal(emailSettings.payload.emailjsConfig.fromEmail, "onboarding@metamindspvtltd.in");
+  assert.equal(emailSettings.payload.emailjsConfig.replyTo, "support@metamindspvtltd.in");
   const clearedEmailJs = await request("/api/settings/email/emailjs", {
     jar: adminJar,
     csrf: adminCsrf,
@@ -1869,7 +1875,8 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
         publicKey: "pub_official1234",
         privateKey: "private_official1234",
         fromName: "MetaMinds Pvt. Ltd.",
-        fromEmail: "someone-else@example.test",
+        fromEmail: "onboarding@metamindspvtltd.in",
+        replyTo: "support@metamindspvtltd.in",
       }),
     });
     assert.equal(saveEmailJsRes.status, 200);
@@ -1887,7 +1894,8 @@ test("Server restarts invalidate sessions; EmailJS activates with official sende
     assert.equal(settingsRes.status, 200);
     assert.equal(settingsJson.emailConfigured, true);
     assert.equal(settingsJson.mailProvider, "emailjs");
-    assert.equal(settingsJson.emailjsConfig.fromEmail, "support.metaminds@gmail.com");
+    assert.equal(settingsJson.emailjsConfig.fromEmail, "onboarding@metamindspvtltd.in");
+    assert.equal(settingsJson.emailjsConfig.replyTo, "support@metamindspvtltd.in");
 
     await stopProc(procRef);
     procRef = null;
@@ -2488,7 +2496,7 @@ test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_
     assert.equal(receivedEmails.length, 1);
     assert.equal(receivedEmails[0].from, "MetaMinds Pvt. Ltd. <support@metamindspvtltd.in>");
     assert.deepEqual(receivedEmails[0].to, ["candidate.verify@metamindspvtltd.in"]);
-    assert.equal(receivedEmails[0].reply_to, "support.metaminds@gmail.com");
+    assert.equal(receivedEmails[0].reply_to, "support@metamindspvtltd.in");
     assert.match(receivedEmails[0].html, /https:\/\/metamindspvtltd\.in\/MetaMinds\/METAMINDS\.png/);
   } finally {
     resendDb?.close();

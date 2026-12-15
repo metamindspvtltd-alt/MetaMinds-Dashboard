@@ -29,8 +29,6 @@ import { LoadingState } from "../../components/ui/LoadingState";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 import { WorkHoursLollipopChart, type WorkHoursDateDetail, type WorkHoursItem } from "../../WorkHoursLollipopChart";
-// AttendanceReportCard removed from Employee Overview — metrics are unified inside Avg. Work Hours & Recent attendance.
-// import { AttendanceReportCard, type AttendanceDayItem, type AttendanceReportStatus } from "../../AttendanceReportCard";
 import { classifyIndianCalendarDay } from "../../utils/indianCalendar";
 import { CheckOutModal } from "../attendance/CheckOutModal";
 import { PendingAutoReport } from "../attendance/PendingAutoReport";

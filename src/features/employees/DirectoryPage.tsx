@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from "react";
-import { Check, Pencil, RotateCcw, Search, ShieldAlert, ShieldCheck, UserPlus, Users, X } from "lucide-react";
+import { Archive, Check, Pencil, RotateCcw, Search, ShieldAlert, ShieldCheck, UserPlus, Users, X } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
 import { api, shortEmployeeId } from "../../services/api";
 import { sendEmailJsFromBrowser, type EmailJsBrowserRelay } from "../../services/emailjsRelay";
@@ -30,6 +30,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       team: string | null;
       active: number;
       restrictedAt?: string | null;
+      archivedAt?: string | null;
       photoUrl?: string | null;
     }>
   >([]);
@@ -48,6 +49,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const [savingPositionEmployeeId, setSavingPositionEmployeeId] = useState<number | null>(null);
   const [confirmRestrictEmployeeId, setConfirmRestrictEmployeeId] = useState<number | null>(null);
   const [restrictBusyEmployeeId, setRestrictBusyEmployeeId] = useState<number | null>(null);
+  const [confirmArchiveEmployeeId, setConfirmArchiveEmployeeId] = useState<number | null>(null);
+  const [directorySection, setDirectorySection] = useState<"current" | "restricted" | "archived">("current");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -74,16 +77,24 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       .toLowerCase()
       .includes(query.toLowerCase())
   );
+  const sectionRows = filtered.filter((row) => {
+    if (directorySection === "archived") return Boolean(row.archivedAt);
+    if (directorySection === "restricted") return !row.archivedAt && Boolean(row.restrictedAt);
+    return !row.archivedAt && !row.restrictedAt;
+  });
+  const currentCount = rows.filter((row) => !row.archivedAt && !row.restrictedAt).length;
+  const restrictedCount = rows.filter((row) => !row.archivedAt && row.restrictedAt).length;
+  const archivedCount = rows.filter((row) => Boolean(row.archivedAt)).length;
 
   const assignablePeople = useMemo(
-    () => rows.filter((person) => person.role !== "ceo"),
+    () => rows.filter((person) => person.role !== "ceo" && !person.restrictedAt && !person.archivedAt),
     [rows],
   );
 
   const teamMemberCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const person of rows) {
-      if (person.team) {
+      if (person.team && !person.restrictedAt && !person.archivedAt) {
         counts.set(person.team, (counts.get(person.team) ?? 0) + 1);
       }
     }
@@ -207,6 +218,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
         ),
       );
       setConfirmRestrictEmployeeId(null);
+      setDirectorySection("restricted");
       window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
       notify(
         sent
@@ -235,10 +247,54 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
             : row,
         ),
       );
+      setDirectorySection("current");
       window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
       notify(`${person.name}'s portal login access has been restored.`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to restore portal access.", "error");
+    } finally {
+      setRestrictBusyEmployeeId(null);
+    }
+  }
+
+  async function archiveEmployee(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
+    event.stopPropagation();
+    setRestrictBusyEmployeeId(person.id);
+    try {
+      const result = await api<{ ok: boolean; archivedAt: string }>(
+        `/api/employees/${person.id}/archive`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setRows((current) =>
+        current.map((row) => row.id === person.id ? { ...row, archivedAt: result.archivedAt } : row),
+      );
+      setConfirmArchiveEmployeeId(null);
+      setDirectorySection("archived");
+      window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
+      notify(`${person.name} was archived. Their profile and history were retained.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to archive this employee.", "error");
+    } finally {
+      setRestrictBusyEmployeeId(null);
+    }
+  }
+
+  async function unarchiveEmployee(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
+    event.stopPropagation();
+    setRestrictBusyEmployeeId(person.id);
+    try {
+      await api(`/api/employees/${person.id}/unarchive`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setRows((current) =>
+        current.map((row) => row.id === person.id ? { ...row, archivedAt: null } : row),
+      );
+      setDirectorySection("restricted");
+      window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
+      notify(`${person.name} was returned to the restricted employees section.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to restore this employee to the directory.", "error");
     } finally {
       setRestrictBusyEmployeeId(null);
     }
@@ -257,7 +313,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
         }
         action={
           <span className="count-chip">
-            {rows.length} {rows.length === 1 ? "person" : "people"}
+            {currentCount} {currentCount === 1 ? "current employee" : "current employees"}
           </span>
         }
       />
@@ -270,6 +326,34 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
             placeholder="Search by name, ID, or department"
           />
         </label>
+      </div>
+      <div className="directory-sections" role="group" aria-label="Employee sections">
+        <button
+          type="button"
+          className={directorySection === "current" ? "is-selected" : ""}
+          aria-pressed={directorySection === "current"}
+          onClick={() => setDirectorySection("current")}
+        >
+          Current employees <span>{currentCount}</span>
+        </button>
+        <button
+          type="button"
+          className={directorySection === "restricted" ? "is-selected" : ""}
+          aria-pressed={directorySection === "restricted"}
+          onClick={() => setDirectorySection("restricted")}
+        >
+          Restricted / former <span>{restrictedCount}</span>
+        </button>
+        {(user.role === "ceo" || user.role === "hr") && (
+          <button
+            type="button"
+            className={directorySection === "archived" ? "is-selected" : ""}
+            aria-pressed={directorySection === "archived"}
+            onClick={() => setDirectorySection("archived")}
+          >
+            Archived employees <span>{archivedCount}</span>
+          </button>
+        )}
       </div>
       {user.role === "ceo" && (
         <div className="dir-admin-grid">
@@ -439,7 +523,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       <section className="panel table-panel">
         {loading ? (
           <LoadingState />
-        ) : filtered.length ? (
+        ) : sectionRows.length ? (
           <div className="table-scroll">
             <table>
               <thead>
@@ -455,7 +539,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((person) => (
+                {sectionRows.map((person) => (
                   <tr
                     key={person.id}
                     className="table-row-interactive"
@@ -543,7 +627,9 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                       <div className="directory-account-cell">
                         <StatusPill
                           status={
-                            person.restrictedAt
+                            person.archivedAt
+                              ? "archived"
+                              : person.restrictedAt
                               ? "restricted"
                               : person.active
                               ? "active"
@@ -551,7 +637,19 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                           }
                         />
                         {user.role === "ceo" && person.role !== "ceo" && (
-                          person.restrictedAt ? (
+                          person.archivedAt ? (
+                            <button
+                              type="button"
+                              className="inline-link"
+                              disabled={restrictBusyEmployeeId === person.id}
+                              aria-label={`Return ${person.name} to restricted employees`}
+                              onClick={(event) => { void unarchiveEmployee(event, person); }}
+                            >
+                              <RotateCcw size={13} />
+                              {restrictBusyEmployeeId === person.id ? "Restoring…" : "Return to restricted"}
+                            </button>
+                          ) : person.restrictedAt ? (
+                            <span className="directory-restrict-confirm">
                             <button
                               type="button"
                               className="inline-link"
@@ -562,6 +660,45 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                               <RotateCcw size={13} />
                               {restrictBusyEmployeeId === person.id ? "Restoring…" : "Restore"}
                             </button>
+                            {confirmArchiveEmployeeId === person.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="inline-link is-danger-link directory-restrict-confirm-btn"
+                                  disabled={restrictBusyEmployeeId === person.id}
+                                  aria-label={`Confirm archive employee ${person.name}`}
+                                  onClick={(event) => { void archiveEmployee(event, person); }}
+                                >
+                                  {restrictBusyEmployeeId === person.id ? "Archiving…" : "Confirm archive"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="inline-link"
+                                  disabled={restrictBusyEmployeeId === person.id}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setConfirmArchiveEmployeeId(null);
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="inline-link is-danger-link"
+                                disabled={restrictBusyEmployeeId !== null}
+                                aria-label={`Archive employee ${person.name}`}
+                                title="Remove from the directory while retaining profile and history"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setConfirmArchiveEmployeeId(person.id);
+                                }}
+                              >
+                                <Archive size={13} /> Archive
+                              </button>
+                            )}
+                            </span>
                           ) : confirmRestrictEmployeeId === person.id ? (
                             <span className="directory-restrict-confirm">
                               <button
@@ -610,8 +747,20 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
           </div>
         ) : (
           <EmptyState
-            title="No matching employee records"
-            detail="Applications create employee records only after authorized approval."
+            title={
+              directorySection === "current"
+                ? "No matching current employees"
+                : directorySection === "restricted"
+                ? "No restricted employees"
+                : "No archived employees"
+            }
+            detail={
+              directorySection === "current"
+                ? "Applications create employee records only after authorized approval."
+                : directorySection === "restricted"
+                ? "Employees with restricted portal access will appear here until they are restored or archived."
+                : "Archived profiles remain available here for historical records."
+            }
             icon={<Users size={22} />}
           />
         )}

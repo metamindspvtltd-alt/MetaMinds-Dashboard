@@ -37,6 +37,7 @@ type DetailEmployee = {
   phone: string | null;
   active?: number;
   restrictedAt?: string | null;
+  archivedAt?: string | null;
 };
 
 type DetailStats = {
@@ -515,7 +516,11 @@ export function EmployeeAttendanceDetail({
             <div className="img4-identity-copy">
               <div className="img4-identity-title-row">
                 <h2 id="employee-attendance-title">{detail?.employee.name ?? "Loading employee…"}</h2>
-                {detail?.employee.restrictedAt && <StatusPill status="restricted" />}
+                {detail?.employee.archivedAt ? (
+                  <StatusPill status="archived" />
+                ) : detail?.employee.restrictedAt ? (
+                  <StatusPill status="restricted" />
+                ) : null}
               </div>
               <div className="img4-meta-grid">
                 <div>

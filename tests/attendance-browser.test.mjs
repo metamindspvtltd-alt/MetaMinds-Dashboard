@@ -1372,6 +1372,24 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   });
   await page.goto(inviteUrl);
   await page.getByRole("heading", { name: "Employee Application", exact: true }).waitFor({ state: "visible" });
+  for (const width of [320, 375, 650]) {
+    await page.setViewportSize({ width, height: 812 });
+    const mobileStepper = await page.locator(".step-indicator").evaluate((stepper) => {
+      const bounds = stepper.getBoundingClientRect();
+      return Array.from(stepper.querySelectorAll(".step-number"), (marker) => {
+        const rect = marker.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, stepperLeft: bounds.left, stepperRight: bounds.right };
+      });
+    });
+    assert.equal(mobileStepper.length, 4);
+    assert.ok(
+      mobileStepper.every((item) => item.left >= item.stepperLeft - 1 && item.right <= item.stepperRight + 1),
+      `Step markers overflow at ${width}px: ${JSON.stringify(mobileStepper)}`,
+    );
+    assert.match(await page.locator(".step-mobile-caption").innerText(), /STEP 01 \/ 04\s+Personal Profile/);
+    assert.equal(await page.locator(".step-item[aria-current='step']").count(), 1);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
   assert.equal(await page.getByRole("button", { name: /Upload photograph/i }).count(), 0);
   await page.locator(".photo-upload-btn", { hasText: "Open camera" }).waitFor({ state: "visible" });
   const cameraFileChooserPromise = page.waitForEvent("filechooser");
@@ -2550,7 +2568,7 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
   }
 });
 
-test("Scenario 30 — Invitation Revoke-then-Delete and Directory Employee Restrict/Restore work cleanly in browser", async () => {
+test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore work cleanly in browser", async () => {
   const adminContext = await browser.newContext({ viewport: { width: 1366, height: 860 } });
   const candidateContext = await browser.newContext({ viewport: { width: 1280, height: 780 } });
   try {
@@ -2572,29 +2590,41 @@ test("Scenario 30 — Invitation Revoke-then-Delete and Directory Employee Restr
 
     const inviteRow = adminPage.locator("table tbody tr", { hasText: "revoke.delete.ui@example.test" });
     await inviteRow.waitFor({ state: "visible" });
-    await inviteRow.locator(".invite-revoke-button").click();
+    await inviteRow.getByRole("button", { name: "Revoke" }).click();
     await inviteRow.locator(".status-revoked").waitFor({ state: "visible" });
-    await inviteRow.getByRole("button", { name: /Delete/i }).waitFor({ state: "visible" });
+    const deleteInviteButton = inviteRow.locator(".invite-delete-button");
+    await deleteInviteButton.waitFor({ state: "visible" });
+    assert.equal(await deleteInviteButton.innerText(), "");
+    assert.equal(await deleteInviteButton.getAttribute("title"), "Delete invitation for Revoke Delete Flow");
+    assert.equal(await deleteInviteButton.locator("svg").getAttribute("width"), "16");
+    assert.equal(await deleteInviteButton.evaluate((button) => getComputedStyle(button).borderTopWidth), "0px");
 
     // Opening revoked invitation link in candidate browser must fail clearly
     const candPage = await candidateContext.newPage();
     await candPage.goto(inviteUrl);
-    await candPage.getByText(/invalid, expired, revoked, or removed/i).first().waitFor({ state: "visible" });
+    await candPage.getByRole("heading", { name: "Registration link expired or revoked" }).waitFor({ state: "visible" });
+    await candPage.getByText(/contact HR for a new invitation/i).waitFor({ state: "visible" });
+    assert.equal(await candPage.locator("form").count(), 0);
+    assert.equal(await candPage.locator(".step-indicator").count(), 0);
 
     // Clicking Delete removes the row from UI and SQLite permanently
-    await inviteRow.getByRole("button", { name: /Delete/i }).click();
+    await deleteInviteButton.click();
     await inviteRow.waitFor({ state: "hidden" });
     assert.equal(
       db.prepare("SELECT COUNT(*) AS count FROM application_invitations WHERE email = ?").get("revoke.delete.ui@example.test").count,
       0,
     );
 
-    // 2. People Directory: Restrict employee -> blocked login + email queued -> Restore -> login works
+    // 2. People Directory: Restrict employee -> archive while retaining data -> return and restore
     await adminPage.locator(".side-nav button:has-text('People directory')").click();
     const empRow = adminPage.locator("table tbody tr", { hasText: "Arjun Sharma" });
     await empRow.waitFor({ state: "visible" });
     await empRow.getByRole("button", { name: "Restrict login for Arjun Sharma" }).click();
     await empRow.getByRole("button", { name: "Confirm restrict login for Arjun Sharma" }).click();
+    await empRow.locator(".status-restricted").waitFor({ state: "visible" });
+    await adminPage.getByRole("button", { name: /Current employees/ }).click();
+    await empRow.waitFor({ state: "hidden" });
+    await adminPage.getByRole("button", { name: /Restricted \/ former/ }).click();
     await empRow.locator(".status-restricted").waitFor({ state: "visible" });
 
     // Attempt login as restricted Arjun Sharma -> rejected politely with restricted message
@@ -2610,7 +2640,25 @@ test("Scenario 30 — Invitation Revoke-then-Delete and Directory Employee Restr
       "Expected polite restriction email in outbox for Arjun Sharma.",
     );
 
-    // Restore access so worker@metaminds.local returns to active state
+    const employeeRecord = db.prepare("SELECT id FROM employees WHERE full_name = ?").get("Arjun Sharma");
+    assert.ok(employeeRecord, "Expected Arjun Sharma's employee profile to remain in the database.");
+    await empRow.getByRole("button", { name: "Archive employee Arjun Sharma" }).click();
+    await empRow.getByRole("button", { name: "Confirm archive employee Arjun Sharma" }).click();
+    await empRow.locator(".status-archived").waitFor({ state: "visible" });
+    assert.ok(
+      db.prepare("SELECT archived_at FROM employees WHERE id = ?").get(employeeRecord.id)?.archived_at,
+      "Expected archival to retain and mark the employee profile.",
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM users WHERE email = ?").get("worker@metaminds.local").count,
+      1,
+      "Archiving must retain the employee's user record.",
+    );
+
+    await empRow.getByRole("button", { name: "Return Arjun Sharma to restricted employees" }).click();
+    await empRow.locator(".status-restricted").waitFor({ state: "visible" });
+
+    // Restore access so worker@metaminds.local returns to the current employee section
     await empRow.getByRole("button", { name: "Restore login access for Arjun Sharma" }).click();
     await empRow.locator(".status-active").waitFor({ state: "visible" });
   } finally {
