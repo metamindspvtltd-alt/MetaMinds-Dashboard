@@ -94,19 +94,7 @@ function edgeAlertSubtitle(alert: PortalNotificationItem, isMeetingAlarm: boolea
   return alert.message;
 }
 
-export type AuthenticatorChallenge = {
-  authenticatorRequired: true;
-  challengeToken: string;
-  setupRequired: boolean;
-  expectedEmail: string;
-  manualKey?: string;
-  otpauthUri?: string;
-  qrSvg?: string;
-};
-
-export type LoginResult =
-  | { authenticated: true; user: User }
-  | AuthenticatorChallenge;
+export type LoginResult = { authenticated: true; user: User };
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -365,22 +353,13 @@ export function App() {
   }, []);
 
   async function login(identifier: string, password: string): Promise<LoginResult> {
-    const result = await api<({ user: User; csrfToken: string } & { authenticatorRequired?: false }) | AuthenticatorChallenge>("/api/auth/login", {
+    const result = await api<{ user: User; csrfToken: string }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ identifier, password }),
     });
-    if ("authenticatorRequired" in result && result.authenticatorRequired) {
-      return result;
-    }
-    const loggedInUser = (result as { user: User }).user;
-    setUser(loggedInUser);
+    setUser(result.user);
     setSection("overview");
-    return { authenticated: true, user: loggedInUser };
-  }
-
-  function completeAuthenticatorLogin(verifiedUser: User) {
-    setUser(verifiedUser);
-    setSection("overview");
+    return { authenticated: true, user: result.user };
   }
 
   async function openEdgeNotification(item: PortalNotificationItem) {
@@ -505,7 +484,6 @@ export function App() {
       <>
         <Login
           onLogin={login}
-          onAuthenticatorSuccess={completeAuthenticatorLogin}
           onForgot={() => setResetMode(true)}
           onRegister={(token) => {
             if (token) setCandidateInviteToken(token);

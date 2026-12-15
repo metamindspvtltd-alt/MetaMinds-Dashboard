@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium } from "@playwright/test";
 import { hashPassword } from "../src/domain.mjs";
-import { computeTotpCode } from "../src/authenticator.mjs";
 
 const SCREENSHOTS_DIR = join(process.cwd(), "test-results", "screenshots");
 
@@ -95,26 +94,8 @@ async function capture(name) {
   console.log(`[Screenshot captured] ${dest}`);
 }
 
-function storedTotpSecret(email) {
-  const encrypted = db.prepare("SELECT totp_secret_enc FROM users WHERE email = ?").get(email)?.totp_secret_enc;
-  assert.ok(encrypted, `Expected an authenticator secret for ${email}.`);
-  const [iv, tag, ciphertext] = encrypted.split(".").map((value) => Buffer.from(value, "base64url"));
-  const decipher = createDecipheriv("aes-256-gcm", readFileSync(join(dataDir, ".application-key")), iv);
-  decipher.setAuthTag(tag);
-  return JSON.parse(Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")).secret;
-}
-
 async function completeAuthenticatorChallenge(targetPage = page) {
-  const codeInput = targetPage.locator("#mfa-totp-code");
-  await codeInput.waitFor({ state: "visible", timeout: 10000 });
-  const email = await targetPage.locator("#mfa-auth-email").inputValue();
-  const setupKey = targetPage.locator(".mfa-key-row code");
-  const secret = (await setupKey.count()) > 0
-    ? (await setupKey.innerText()).trim()
-    : storedTotpSecret(email);
-  await targetPage.fill("#mfa-totp-code", computeTotpCode(secret));
-  await targetPage.getByRole("button", { name: /Verify & Sign in/i }).click();
-  await codeInput.waitFor({ state: "detached", timeout: 10000 });
+  await targetPage.locator(".app-shell").waitFor({ state: "visible", timeout: 10000 });
 }
 
 before(async () => {
@@ -1330,9 +1311,8 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.getByRole("button", { name: "Back to sign in" }).click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
-  // Seed an unread event notification for the worker and set deterministic test time headers.
+  // Seed an unread event notification for the worker and verify direct sign-in goes straight to dashboard.
   const workerUser = db.prepare("SELECT id, email FROM users WHERE email = 'worker@metaminds.local'").get();
-  db.prepare("UPDATE users SET totp_confirmed = 0, totp_verified_date = NULL, totp_secret_enc = NULL WHERE id = ?").run(workerUser.id);
   db.prepare("DELETE FROM notifications WHERE user_id = ?").run(workerUser.id);
   db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (?, 'event', 'Townhall Sync', 'Scheduled today at 15:00.')")
     .run(workerUser.id);
@@ -1342,52 +1322,23 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.fill("#login-password", "Employee@SecurePassword123!");
   await page.click("button[type='submit']");
 
-  // Authenticator setup challenge renders QR, warning banner, and fits cleanly on desktop without scrolling
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.getByRole("heading", { name: "Connect Authenticator App" }).waitFor({ state: "visible" });
-  await page.locator(".mfa-qr-img").waitFor({ state: "visible" });
-  await capture("29b_mfa_setup_zero_scroll.png");
-  const mfaFit = await page.evaluate(() => ({
-    scrollHeight: document.documentElement.scrollHeight,
-    viewportHeight: window.innerHeight,
-  }));
-  assert.ok(mfaFit.scrollHeight <= mfaFit.viewportHeight + 2, `Expected MFA setup card to fit without vertical scroll: ${JSON.stringify(mfaFit)}`);
-
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const secretKey = (await page.locator(".mfa-key-row code").innerText()).trim();
-  assert.match(secretKey, /^[A-Z2-7]{32}$/);
-
-  await page.fill("#mfa-auth-email", "mismatch@gmail.com");
-  await page.getByText(/Warning: Authenticator email does not match/i).waitFor({ state: "visible" });
-  await page.fill("#mfa-auth-email", "worker@metaminds.local");
-  await page.fill("#mfa-totp-code", computeTotpCode(secretKey));
-  await page.getByRole("button", { name: /Verify & Sign in/i }).click();
-
-  // Verifies edge notification popup card, bell unread badge, and chime timestamp on dashboard
+  // Verifies edge notification popup card, bell unread badge, and chime timestamp on dashboard directly (no MFA step)
+  assert.equal(await page.locator("#mfa-totp-code").count(), 0);
   await page.locator(".notification-edge-card:has-text('Townhall Sync')").waitFor({ state: "visible" });
   await page.locator(".notification-badge-count").waitFor({ state: "visible" });
   const chimeTs = await page.evaluate(() => document.documentElement.dataset.lastNotificationChime || "");
   assert.ok(chimeTs.length > 0, "Expected Web Audio notification chime trigger timestamp");
-  await capture("29_edge_notification_and_mfa.png");
+  await capture("29_edge_notification_direct_login.png");
 
-  // A new sign-in requires Authenticator verification even on the same day.
-  await page.locator(".sidebar-logout").click();
-  await page.locator("#login-identifier").waitFor({ state: "visible" });
-  await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "16:00" });
-  await page.fill("#login-identifier", "worker@metaminds.local");
-  await page.fill("#login-password", "Employee@SecurePassword123!");
-  await page.click("button[type='submit']");
-  await completeAuthenticatorChallenge();
-  await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
-
+  // Re-login across different hours and days goes straight to dashboard without Authenticator prompts.
   await page.locator(".sidebar-logout").click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });
   await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-05", "x-test-time": "10:30" });
   await page.fill("#login-identifier", "worker@metaminds.local");
   await page.fill("#login-password", "Employee@SecurePassword123!");
   await page.click("button[type='submit']");
-  await page.getByRole("heading", { name: "Verify Your Identity" }).waitFor({ state: "visible" });
-  await completeAuthenticatorChallenge();
+  await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
+  assert.equal(await page.locator("#mfa-totp-code").count(), 0);
   await page.setExtraHTTPHeaders({});
   await page.locator(".sidebar-logout").click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });

@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hashPassword } from "../src/domain.mjs";
-import { computeTotpCode } from "../src/authenticator.mjs";
 
 async function freePort() {
   const listener = createTcpServer();
@@ -93,22 +92,12 @@ test("CEO approval assigns an ID and activates a verified application without SM
     database.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
       .run("ceo@example.test", hashPassword("Synthetic CEO test password 5432!"));
     const anonymous = await request("/api/auth/me");
-    const loginChallenge = await request("/api/auth/login", {
+    const login = await request("/api/auth/login", {
       method: "POST", csrf: anonymous.payload.csrfToken,
       body: { identifier: "ceo@example.test", password: "Synthetic CEO test password 5432!" },
     });
-    assert.equal(loginChallenge.status, 200);
-    assert.equal(loginChallenge.payload.authenticatorRequired, true);
-    const login = await request("/api/auth/login/authenticator", {
-      method: "POST",
-      csrf: anonymous.payload.csrfToken,
-      body: {
-        challengeToken: loginChallenge.payload.challengeToken,
-        authenticatorEmail: loginChallenge.payload.expectedEmail,
-        code: computeTotpCode(loginChallenge.payload.manualKey),
-      },
-    });
     assert.equal(login.status, 200);
+    assert.equal(login.payload.authenticatorRequired, undefined);
     assert.equal(login.payload.user.role, "ceo");
     const invitation = await request("/api/application-invitations", {
       method: "POST", csrf: login.payload.csrfToken,
