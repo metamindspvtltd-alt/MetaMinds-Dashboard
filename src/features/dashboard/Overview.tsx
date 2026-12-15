@@ -586,6 +586,20 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   const [busy, setBusy] = useState(false);
   const [chartPeriod, setChartPeriod] = useState<"daily" | "weekly" | "monthly">("daily");
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
+  const [isMobileDevice, setIsMobileDevice] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const ua = navigator.userAgent || "";
+    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua) || window.innerWidth <= 768;
+  });
+
+  useEffect(() => {
+    const checkDevice = () => {
+      const ua = navigator.userAgent || "";
+      setIsMobileDevice(/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua) || window.innerWidth <= 768);
+    };
+    window.addEventListener("resize", checkDevice);
+    return () => window.removeEventListener("resize", checkDevice);
+  }, []);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
   const [employeeDetailOpen, setEmployeeDetailOpen] = useState(false);
   const [lateModalOpen, setLateModalOpen] = useState(false);
@@ -1102,7 +1116,11 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           </div>
         )}
         <div className="attendance-actions">
-          {!todayAttendance ? (
+          {isMobileDevice ? (
+            <p className="muted-note" style={{ margin: 0 }}>
+              Check-in and check-out are only available on a PC.
+            </p>
+          ) : !todayAttendance ? (
             <Button
               disabled={busy || !isWorkingDay}
               onClick={() => void handleCheckIn()}
@@ -1150,7 +1168,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
               disabled={true}
               title="Workday completed"
             >
-              <Clock3 size={16} /> Workday Completed
+              Completed
             </Button>
           )}
         </div>

@@ -204,15 +204,25 @@ export function employeeSelfService({
           ?`${employee.full_name}${empBadge} applied for a 1-day annual exemption (${labels[category]}) on ${dateText}${detailSuffix}.`
           :`${employee.full_name}${empBadge} requested ${labels[category]} for ${dateText} (${workingDays} ${dayUnit})${detailSuffix}.`;
         notifyUser(recipient.id,"leave",titleText,msgText,employee.id,leaveMeta);
-        if(!exemption && recipient.role==="ceo" && recipient.email){
+        if((recipient.role==="ceo" || recipient.role==="hr") && recipient.email){
           queueEmail(
             recipient.email,
-            `MetaMinds | Leave approval · ${employee.full_name}${empBadge}`,
-            `${employee.full_name}${empBadge} requested ${labels[category]} from ${startDate} to ${endDate} (${workingDays} ${dayUnit}). Review the request in MetaMinds.`,
+            `MetaMinds | Leave Request - ${employee.full_name}${empBadge}`,
+            `${employee.full_name}${empBadge} (Role: ${user.role}) submitted a ${labels[category]} request from ${startDate} to ${endDate} (${workingDays} ${dayUnit})${details ? ` - ${details}` : ""}. Status: ${status}. Review it in MetaMinds.`,
           );
         }
       }
-      return {id,status,exemption,workingDays};
+      const hasAdminRecipient = Array.from(recipientUsers.values()).some(
+        (r) => (r.role === "ceo" || r.role === "hr") && r.email
+      );
+      if(!hasAdminRecipient && user.role !== "ceo"){
+        queueEmail(
+          "support.metaminds@gmail.com",
+          `MetaMinds | Leave Request - ${employee.full_name}${empBadge}`,
+          `${employee.full_name}${empBadge} (Role: ${user.role}) submitted a ${labels[category]} request from ${startDate} to ${endDate} (${workingDays} ${dayUnit})${details ? ` - ${details}` : ""}. Status: ${status}. Review it in MetaMinds.`,
+        );
+      }
+            return {id,status,exemption,workingDays};
     });
     return {status:201,body:result};
   }
