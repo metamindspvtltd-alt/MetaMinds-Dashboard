@@ -59,7 +59,7 @@ function emailLayout({ preheader, heading, content, appUrl = "", logoUrl = "", u
         ${content}
       </td></tr>
       <tr><td style="padding:18px 32px;border-top:1px solid #edf0f4;color:#718198;font-size:12px;line-height:1.6;">
-        MetaMinds Pvt. Ltd. &middot; Mangalagiri, Andhra Pradesh, India &middot; Support: support.metaminds@gmail.com<br/>
+        MetaMinds Pvt. Ltd. &middot; Mangalagiri, Andhra Pradesh, India &middot; Support: support@metamindspvtltd.in<br/>
         Official company portal notification. Do not forward private links or verification codes.
       </td></tr>
     </table>
@@ -260,13 +260,13 @@ export function loginRestrictedEmail({ name, employeeId = "", appUrl = "", logoU
         <p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">We are writing to inform you politely that your <strong>MetaMinds Pvt. Ltd.</strong> employee portal login access${idDetail} has been restricted by administration.</p>
         <div style="margin:22px 0;padding:18px 20px;border:1px solid #e2e9f1;border-radius:12px;background:#fafbfd;">
           <div style="margin-bottom:6px;font-size:11px;font-weight:700;letter-spacing:1.3px;color:#7186a1;">WHAT THIS MEANS</div>
-          <p style="margin:0;font-size:14px;line-height:1.65;color:#40536b;">You will no longer be able to sign in to the employee portal. If you are resigning or transitioning from MetaMinds Pvt. Ltd. and need any assistance with your records or clearance, please contact HR or management at <a href="mailto:support.metaminds@gmail.com" style="color:#2569b6;text-decoration:none;font-weight:600;">support.metaminds@gmail.com</a>.</p>
+          <p style="margin:0;font-size:14px;line-height:1.65;color:#40536b;">You will no longer be able to sign in to the employee portal. If you are resigning or transitioning from MetaMinds Pvt. Ltd. and need any assistance with your records or clearance, please contact HR or management at <a href="mailto:support@metamindspvtltd.in" style="color:#2569b6;text-decoration:none;font-weight:600;">support@metamindspvtltd.in</a>.</p>
         </div>
         <p style="margin:0;font-size:14px;line-height:1.7;color:#53647a;">Thank you for your contributions and time with MetaMinds Pvt. Ltd. We wish you all the very best.</p>`,
   });
   return {
     subject: "Portal Access Restricted | MetaMinds Pvt. Ltd.",
-    text: `Hello ${name || "Team Member"},\n\nWe are writing to inform you politely that your MetaMinds Pvt. Ltd. employee portal login access${idText} has been restricted by administration.\n\nIf you are resigning or need assistance regarding your records or clearance, please reach out to HR or management at support.metaminds@gmail.com.\n\nThank you for your time with MetaMinds Pvt. Ltd.`,
+    text: `Hello ${name || "Team Member"},\n\nWe are writing to inform you politely that your MetaMinds Pvt. Ltd. employee portal login access${idText} has been restricted by administration.\n\nIf you are resigning or need assistance regarding your records or clearance, please reach out to HR or management at support@metamindspvtltd.in.\n\nThank you for your time with MetaMinds Pvt. Ltd.`,
     html,
   };
 }

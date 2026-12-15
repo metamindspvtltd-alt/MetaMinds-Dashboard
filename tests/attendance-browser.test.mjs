@@ -2176,11 +2176,11 @@ test("Scenario 27 — Logout returns to sign in without reloading the page", asy
   }
 });
 
-test("Scenario 28 — Marketing About timeline scroll animation & Home Testimonials light-mode contrast", async () => {
+test("Scenario 28 — Marketing dark-mode enforcement, About 2024-2027 timeline scroll animation & Testimonials contrast", async () => {
   const siteContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   try {
     const sitePage = await siteContext.newPage();
-    // 1. Check Testimonials text, white arrow SVGs & footer contact/social tooltips in Light Mode
+    // 1. Dark Mode stays enforced even if localStorage had legacy "light", no theme toggle, Contact nav removed
     await sitePage.addInitScript(() => {
       window.localStorage.setItem("meta-minds-theme", "light");
     });
@@ -2198,19 +2198,25 @@ test("Scenario 28 — Marketing About timeline scroll animation & Home Testimoni
       const arrowSvg = arrow?.querySelector("svg");
       return {
         isDarkClass: document.documentElement.classList.contains("dark"),
+        themeToggleCount: document.querySelectorAll("[data-theme-toggle]").length,
+        primaryContactNavCount: document.querySelectorAll(".site-primary-nav a[data-site-route='contact']").length,
+        footerCompanyContactCount: document.querySelectorAll("#site-footer ul a[href='/contact'], #site-footer ul a[href*='page=contact']").length,
         quoteColor: quote ? getComputedStyle(quote).color : "",
         nameColor: name ? getComputedStyle(name).color : "",
         arrowColor: arrow ? getComputedStyle(arrow).color : "",
         arrowSvgColor: arrowSvg ? getComputedStyle(arrowSvg).color : "",
       };
     });
-    assert.equal(contrast.isDarkClass, false, "Expected Light Mode enabled for contrast verification.");
-    assert.equal(contrast.quoteColor, "rgb(226, 232, 240)", `Expected light quote color in light mode, got ${contrast.quoteColor}`);
-    assert.equal(contrast.nameColor, "rgb(249, 250, 251)", `Expected light author name in light mode, got ${contrast.nameColor}`);
-    assert.equal(contrast.arrowColor, "rgb(255, 255, 255)", `Expected white arrow button in light mode, got ${contrast.arrowColor}`);
-    assert.equal(contrast.arrowSvgColor, "rgb(255, 255, 255)", `Expected white arrow SVG in light mode, got ${contrast.arrowSvgColor}`);
+    assert.equal(contrast.isDarkClass, true, "Expected Dark Mode permanently active.");
+    assert.equal(contrast.themeToggleCount, 0, "Expected light/dark theme toggle button removed.");
+    assert.equal(contrast.primaryContactNavCount, 0, "Expected Contact link removed from primary navigation.");
+    assert.equal(contrast.footerCompanyContactCount, 0, "Expected Contact link removed from Footer Company column.");
+    assert.equal(contrast.quoteColor, "rgb(226, 232, 240)", `Expected dark-mode quote text contrast, got ${contrast.quoteColor}`);
+    assert.equal(contrast.nameColor, "rgb(249, 250, 251)", `Expected light author name, got ${contrast.nameColor}`);
+    assert.equal(contrast.arrowColor, "rgb(255, 255, 255)", `Expected white arrow button, got ${contrast.arrowColor}`);
+    assert.equal(contrast.arrowSvgColor, "rgb(255, 255, 255)", `Expected white arrow SVG, got ${contrast.arrowSvgColor}`);
     mkdirSync(SCREENSHOTS_DIR, { recursive: true });
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "41_home_testimonials_light_mode.png") });
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "41_home_testimonials_dark_mode.png") });
 
     // Verify testimonial carousel controls & active indicator dot update smoothly
     assert.equal(
@@ -2242,10 +2248,10 @@ test("Scenario 28 — Marketing About timeline scroll animation & Home Testimoni
       "Expected Previous arrow to step back to the third testimonial.",
     );
 
-    // Check clickable Footer contact links & smooth animated social tooltip
-    const footerEmailHref = await sitePage.locator("#site-footer a[href='mailto:support.metaminds@gmail.com']").getAttribute("href");
+    // Check clickable Footer contact links & smooth animated social tooltip with updated email
+    const footerEmailHref = await sitePage.locator("#site-footer a[href='mailto:support@metamindspvtltd.in']").getAttribute("href");
     const footerMapsHref = await sitePage.locator("#site-footer a:has-text('Mangalagiri, AP')").getAttribute("href");
-    assert.equal(footerEmailHref, "mailto:support.metaminds@gmail.com");
+    assert.equal(footerEmailHref, "mailto:support@metamindspvtltd.in");
     assert.ok(footerMapsHref?.includes("google.com/maps") && footerMapsHref?.includes("Mangalagiri"), `Expected Maps URL on Mangalagiri link, got ${footerMapsHref}`);
     const linkedInBtn = sitePage.locator("#site-footer .site-social-link[data-social='linkedin']");
     await linkedInBtn.scrollIntoViewIfNeeded();
@@ -2255,21 +2261,26 @@ test("Scenario 28 — Marketing About timeline scroll animation & Home Testimoni
     assert.equal(tooltipOpacity, "1", "Expected animated footer social tooltip to fade in on hover.");
     await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "43_footer_contact_social_tooltip.png") });
 
-    // 2. Navigate to About page and confirm bidirectional scroll-driven timeline & Values SVG icons
+    // 2. Navigate to About page and confirm 2024-2027 milestones + bidirectional scroll-driven timeline & tall hero
     await sitePage.goto(`${baseUrl}/MetaMinds/index.html?page=about`);
     await sitePage.locator("h1:has-text('Technology.')").waitFor({ state: "visible" });
     await sitePage.waitForFunction(() => document.querySelectorAll(".site-timeline-beam, .site-timeline-card, .site-value-card").length >= 10);
 
+    const aboutHeroHeight = await sitePage.locator("section.site-page-hero").first().evaluate((el) => el.getBoundingClientRect().height);
+    assert.ok(aboutHeroHeight >= 450, `Expected enlarged About hero viewport height >= 450px, got ${aboutHeroHeight}`);
+    const milestoneYears = await sitePage.locator(".site-timeline-year").allTextContents();
+    assert.deepEqual(milestoneYears, ["2024", "2025", "2026", "2027"], "Expected About timeline milestones 2024-2027.");
+
     const initialActive = await sitePage.locator(".site-timeline-row.is-active-milestone").count();
     assert.equal(initialActive, 0, "Expected timeline cards to stay hidden before scroll beacon reaches them.");
 
-    await sitePage.locator(".site-timeline-row").nth(2).scrollIntoViewIfNeeded();
+    await sitePage.locator(".site-timeline-row").nth(1).scrollIntoViewIfNeeded();
     await sitePage.waitForTimeout(550);
     await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "42_about_timeline_scroll_motion.png") });
     const midBeamState = await sitePage.evaluate(() => {
       const line = document.querySelector(".site-about-line");
       const firstCard = document.querySelectorAll(".site-timeline-card")[0];
-      const lastCard = document.querySelectorAll(".site-timeline-card")[4];
+      const lastCard = document.querySelectorAll(".site-timeline-card")[3];
       return {
         progress: Number(line?.style.getPropertyValue("--timeline-progress") || "0"),
         activeMilestones: document.querySelectorAll(".site-timeline-row.is-active-milestone").length,
@@ -2278,13 +2289,13 @@ test("Scenario 28 — Marketing About timeline scroll animation & Home Testimoni
       };
     });
     assert.ok(midBeamState.progress > 0.15, `Expected timeline scroll beam progress > 0.15, got ${JSON.stringify(midBeamState)}`);
-    assert.ok(midBeamState.activeMilestones >= 2 && midBeamState.activeMilestones < 5, `Expected sequential partial milestone activation at mid-scroll, got ${JSON.stringify(midBeamState)}`);
+    assert.ok(midBeamState.activeMilestones >= 1 && midBeamState.activeMilestones < 4, `Expected sequential partial milestone activation at mid-scroll, got ${JSON.stringify(midBeamState)}`);
     assert.equal(midBeamState.firstCardOpacity, "1", "Expected reached milestone card to appear.");
 
     await sitePage.locator(".site-value-card").first().scrollIntoViewIfNeeded();
     await sitePage.waitForTimeout(550);
     const bottomActiveCount = await sitePage.locator(".site-timeline-row.is-active-milestone").count();
-    assert.equal(bottomActiveCount, 5, "Expected all 5 milestones to appear once scroll dot passes the timeline.");
+    assert.equal(bottomActiveCount, 4, "Expected all 4 milestones (2024-2027) to appear once scroll dot passes the timeline.");
     await sitePage.waitForFunction(() => document.querySelectorAll(".site-value-card.is-visible").length === 5);
     const valuesSvgCount = await sitePage.locator(".site-value-card svg").count();
     assert.equal(valuesSvgCount, 5, "Expected each of the 5 Values cards to display a themed SVG icon.");
@@ -2318,38 +2329,52 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await sitePage.goto(`${baseUrl}/`);
     await sitePage.locator("h1:has-text('Digital Experiences')").waitFor({ state: "visible" });
 
-    // Theme toggle persistence (Dark default -> Light) and Light Mode home section polish checks
-    const initialDark = await sitePage.evaluate(() => document.documentElement.classList.contains("dark"));
-    assert.equal(initialDark, true);
-    await sitePage.locator("[data-theme-toggle]:visible").click();
-    assert.equal(await sitePage.evaluate(() => localStorage.getItem("meta-minds-theme")), "light");
+    // Confirm dark mode active, hero background video is muted for immediate autoplay, and favicons exist
+    const heroCheck = await sitePage.evaluate(() => {
+      const video = document.querySelector("video.site-hero-video");
+      const iconHrefs = [...document.querySelectorAll("link[rel*='icon']")].map((el) => el.getAttribute("href"));
+      return {
+        isDark: document.documentElement.classList.contains("dark"),
+        videoMuted: video instanceof HTMLVideoElement ? video.muted : false,
+        videoLoop: video instanceof HTMLVideoElement ? video.loop : false,
+        heroAnimated: Boolean(document.querySelector(".site-hero-animate")),
+        iconHrefs,
+      };
+    });
+    assert.equal(heroCheck.isDark, true);
+    assert.equal(heroCheck.videoMuted, true, "Expected muted autoplay background hero video on initial load.");
+    assert.equal(heroCheck.videoLoop, true);
+    assert.equal(heroCheck.heroAnimated, true);
+    assert.ok(heroCheck.iconHrefs.includes("/MetaMinds/METAMINDS.png") && heroCheck.iconHrefs.includes("/favicon.ico"));
 
-    // Verify Purpose section SVG ticks & left/right choreography
+    // Verify Purpose section SVG ticks & right-to-left .site-purpose-left choreography (no .site-reveal conflict)
     await sitePage.locator(".site-purpose-section").scrollIntoViewIfNeeded();
     await sitePage.waitForFunction(() => document.querySelector(".site-purpose-section")?.classList.contains("is-visible"));
     await sitePage.waitForFunction(() => Number(getComputedStyle(document.querySelector(".site-purpose-left")).opacity) >= 0.99);
-    const purposeState = await sitePage.evaluate(() => ({
-      ticksCount: document.querySelectorAll(".site-purpose-section .site-tick-svg").length,
-      leftOpacity: Number(getComputedStyle(document.querySelector(".site-purpose-left")).opacity),
-      h2Color: getComputedStyle(document.querySelector(".site-purpose-section h2")).color,
-    }));
+    const purposeState = await sitePage.evaluate(() => {
+      const left = document.querySelector(".site-purpose-left");
+      return {
+        ticksCount: document.querySelectorAll(".site-purpose-section .site-tick-svg").length,
+        leftOpacity: Number(getComputedStyle(left).opacity),
+        leftHasRevealConflict: left?.classList.contains("site-reveal") ?? false,
+        h2Color: getComputedStyle(document.querySelector(".site-purpose-section h2")).color,
+      };
+    });
     assert.equal(purposeState.ticksCount, 5);
     assert.ok(purposeState.leftOpacity >= 0.99);
-    assert.equal(purposeState.h2Color, "rgb(15, 23, 42)", `Expected light-mode dark heading in Purpose section, got ${purposeState.h2Color}`);
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "48_home_purpose_light.png") });
+    assert.equal(purposeState.leftHasRevealConflict, false);
+    assert.equal(purposeState.h2Color, "rgb(255, 255, 255)", `Expected white dark-mode heading in Purpose section, got ${purposeState.h2Color}`);
+    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "48_home_purpose_dark.png") });
 
-    // Verify Tech Ecosystem & Insights Light Mode visualization + card hover wiring
+    // Verify Tech Ecosystem & Insights dark-mode styling + card hover wiring
     await sitePage.locator(".site-insight-card").first().scrollIntoViewIfNeeded();
     await sitePage.waitForTimeout(400);
     assert.equal(await sitePage.locator(".site-tech-card").count(), 4);
     assert.equal(await sitePage.locator(".site-insight-card").count(), 3);
-    const insightsTitleColor = await sitePage.locator("h2:has-text('Latest From Meta Minds')").evaluate((el) => getComputedStyle(el).color);
-    assert.equal(insightsTitleColor, "rgb(15, 23, 42)", `Expected crisp dark heading on Insights in Light Mode, got ${insightsTitleColor}`);
     await sitePage.locator(".site-insight-card").first().hover();
     await sitePage.waitForTimeout(300);
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "46_home_light_insights_and_purpose.png") });
 
-    // Verify Portfolio cards no longer overlap captions at rest, and cleanly swap on hover
+    // Verify Portfolio cards keep caption/overlay separated cleanly at rest and on hover
     await sitePage.mouse.move(0, 0);
     const firstPortfolio = sitePage.locator(".site-portfolio-card").first();
     await firstPortfolio.scrollIntoViewIfNeeded();
@@ -2360,13 +2385,6 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
       const caption = Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity);
       return overlay <= 0.01 && caption >= 0.99;
     });
-    const restPortfolio = await firstPortfolio.evaluate((card) => ({
-      overlayOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-overlay")).opacity),
-      captionOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity),
-    }));
-    assert.ok(restPortfolio.overlayOpacity <= 0.01, `Portfolio detail overlay must stay hidden at rest: ${restPortfolio.overlayOpacity}`);
-    assert.ok(restPortfolio.captionOpacity >= 0.99, `Portfolio caption must stay visible at rest: ${restPortfolio.captionOpacity}`);
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "45_home_portfolio_clean_light.png") });
     await firstPortfolio.hover();
     await sitePage.waitForFunction(() => {
       const card = document.querySelector(".site-portfolio-card");
@@ -2375,42 +2393,45 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
       const caption = Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity);
       return overlay >= 0.99 && caption <= 0.01;
     });
-    const hoveredPortfolio = await firstPortfolio.evaluate((card) => ({
-      overlayOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-overlay")).opacity),
-      captionOpacity: Number(getComputedStyle(card.querySelector(".site-portfolio-caption")).opacity),
-    }));
-    assert.ok(hoveredPortfolio.overlayOpacity >= 0.99, `Hovered overlay should be visible: ${hoveredPortfolio.overlayOpacity}`);
-    assert.ok(hoveredPortfolio.captionOpacity <= 0.01, `Hovered caption should hide: ${hoveredPortfolio.captionOpacity}`);
-
     await sitePage.evaluate(() => window.scrollTo(0, 0));
-    await sitePage.locator("[data-theme-toggle]:visible").click();
-    assert.equal(await sitePage.evaluate(() => localStorage.getItem("meta-minds-theme")), "dark");
 
-    // Clicking a Home "What We Do" service card navigates cleanly to Services
+    // Clicking a Home "What We Do" service card navigates cleanly to Services (enlarged hero height)
     await sitePage.locator(".group.relative.cursor-pointer h3:has-text('Web Development')").click();
     await sitePage.locator("h1:has-text('Technology Solutions')").waitFor({ state: "visible" });
+    const servicesHeroHeight = await sitePage.locator("section.site-page-hero").first().evaluate((el) => el.getBoundingClientRect().height);
+    assert.ok(servicesHeroHeight >= 450, `Expected Services hero height >= 450px, got ${servicesHeroHeight}`);
 
-    // Careers page: culture & open position hover classes, modal, dismiss on Escape, Apply CTA
+    // Careers page: culture cards preserved, Open Positions removed, Job Application form validates & submits to /api/careers/apply
     await sitePage.locator("#site-header-inner a[data-site-route='careers']").click();
     await sitePage.locator("h1:has-text('Build Your Future')").waitFor({ state: "visible" });
     assert.equal(await sitePage.locator(".site-perk-card").count(), 5);
-    assert.equal(await sitePage.locator(".site-job-card").count(), 4);
-    await sitePage.locator(".site-job-card").first().scrollIntoViewIfNeeded();
-    await sitePage.locator(".site-job-card").first().hover();
-    await sitePage.waitForTimeout(350);
-    await sitePage.screenshot({ path: join(SCREENSHOTS_DIR, "47_careers_cards_hover.png") });
-    await sitePage.locator(".group.p-6.cursor-pointer h3:has-text('Frontend Developer')").click();
-    const jobDialog = sitePage.getByRole("dialog", { name: "Frontend Developer" });
-    await jobDialog.waitFor({ state: "visible" });
-    await sitePage.keyboard.press("Escape");
-    await jobDialog.waitFor({ state: "hidden" });
+    assert.equal(await sitePage.locator(".site-job-card").count(), 0, "Expected Open Positions cards to be completely removed.");
+    assert.equal(await sitePage.locator("h2:has-text('Open Positions')").count(), 0);
+    await sitePage.locator("#careers-application-form").scrollIntoViewIfNeeded();
+    await sitePage.locator("#careers-application-form button[type='submit']").click();
+    await sitePage.locator("#career-error-name:has-text('Full name is required')").waitFor({ state: "visible" });
+    await sitePage.locator("#careers-application-form input[name='name']").fill("Siddharth Verma");
+    await sitePage.locator("#careers-application-form input[name='email']").fill("siddharth.verma@example.test");
+    await sitePage.locator("#careers-application-form input[name='phone']").fill("+91 98765 22334");
+    await sitePage.locator("#careers-application-form select[name='role']").selectOption("Full-Stack Developer");
+    await sitePage.locator("#careers-application-form select[name='experience']").selectOption("2-4 years");
+    await sitePage.locator("#careers-application-form select[name='workMode']").selectOption("Hybrid");
+    await sitePage.locator("#careers-application-form select[name='availability']").selectOption("Immediate");
+    await sitePage.locator("#careers-application-form input[name='location']").fill("Mangalagiri");
+    await sitePage.locator("#careers-application-form input[name='skills']").fill("React, TypeScript, Node.js");
+    await sitePage.locator("#careers-application-form input[name='portfolioUrl']").fill("https://github.com/siddharthverma");
+    await sitePage.locator("#careers-application-form textarea[name='message']").fill("Full-stack engineer experienced with React, Node.js, SQLite, and cloud architecture.");
+    await sitePage.locator("#careers-application-form button[type='submit']").click();
+    await sitePage.locator(".site-dialog h3:has-text('Application Submitted Successfully!')").waitFor({ state: "visible" });
+    await sitePage.locator(".site-dialog button[data-dialog-close]").first().click();
+    await sitePage.locator("#site-main h3:has-text('Application Submitted!')").waitFor({ state: "visible" });
 
-    await sitePage.locator(".group.p-6.cursor-pointer h3:has-text('React Developer')").click();
-    await sitePage.getByRole("dialog", { name: "React Developer" }).getByRole("link", { name: "Apply for this role" }).click();
+    // Contact page (via Let's Talk header button or direct URL): clickable email support@metamindspvtltd.in + submission
+    await sitePage.locator("#site-header-inner a.site-contact-link[data-site-route='contact']").click();
     await sitePage.locator("h1:has-text('Great Together')").waitFor({ state: "visible" });
 
     // Contact page: clickable email/phone/Maps links + validation + real submission via /api/contact
-    assert.equal(await sitePage.locator("#site-main a[href='mailto:support.metaminds@gmail.com']").count(), 1);
+    assert.equal(await sitePage.locator("#site-main a[href='mailto:support@metamindspvtltd.in']").count(), 1);
     assert.equal(await sitePage.locator("#site-main a[href='tel:+919494890262']").count(), 1);
     const contactMapsHref = await sitePage.locator("#site-main a:has-text('Mangalagiri, AP')").getAttribute("href");
     assert.ok(contactMapsHref?.includes("google.com/maps"));
@@ -2425,6 +2446,8 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await sitePage.locator("#site-main select[name='service']").selectOption("Cloud Solutions");
     await sitePage.locator("#site-main textarea[name='message']").fill("We need assistance migrating our workloads safely.");
     await sitePage.locator("#site-main button[type='submit']").click();
+    await sitePage.locator(".site-dialog h3:has-text('Message Sent Successfully!')").waitFor({ state: "visible" });
+    await sitePage.locator(".site-dialog button[data-dialog-close]").first().click();
     await sitePage.locator("#site-main h3:has-text('Message Sent!')").waitFor({ state: "visible" });
 
     // Employees & 404 routes render cleanly
@@ -2481,6 +2504,7 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await portalPage.locator("nav a, nav button", { hasText: /Audit/i }).first().click();
     await portalPage.getByRole("heading", { name: /Audit log/i }).waitFor({ state: "visible" });
     await portalPage.locator("table tbody tr", { hasText: "WEBSITE_CONTACT_INQUIRY" }).first().waitFor({ state: "visible" });
+    await portalPage.locator("table tbody tr", { hasText: "WEBSITE_JOB_APPLICATION" }).first().waitFor({ state: "visible" });
 
     // Confirm commented-out Payroll & People Intelligence remain hidden from navigation
     const disabledNavCount = await portalPage.locator("nav a:has-text('Payroll'), nav button:has-text('Payroll'), nav a:has-text('People intelligence'), nav button:has-text('People intelligence')").count();

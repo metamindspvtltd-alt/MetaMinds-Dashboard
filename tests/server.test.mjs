@@ -2533,6 +2533,62 @@ test("Public POST /api/contact validates fields, records audit log, and notifies
       && notificationsRes.payload.some((item) => item.title.includes("Website inquiry from Ananya Sharma")),
     "Expected active CEO notification for incoming website inquiry.",
   );
+
+  const contactMail = adminDb.prepare("SELECT recipient FROM email_outbox WHERE subject LIKE '%Ananya Sharma%' ORDER BY id DESC LIMIT 1").get();
+  assert.equal(contactMail?.recipient, "support@metamindspvtltd.in");
+});
+
+test("Public POST /api/careers/apply validates fields, queues email to support@metamindspvtltd.in, and serves /favicon.ico", async () => {
+  const publicJar = {};
+  const publicMe = await request("/api/auth/me", { jar: publicJar });
+  const csrf = publicMe.payload.csrfToken;
+
+  const invalidRes = await request("/api/careers/apply", {
+    method: "POST",
+    jar: publicJar,
+    csrf,
+    body: { name: "K", email: "bad", phone: "123", role: "", experience: "", portfolioUrl: "ftp://invalid", message: "Hi" },
+  });
+  assert.equal(invalidRes.status, 400);
+
+  const validRes = await request("/api/careers/apply", {
+    method: "POST",
+    jar: publicJar,
+    csrf,
+    body: {
+      name: "Meera Nair",
+      email: "meera.applicant@example.test",
+      phone: "+91 98765 11223",
+      role: "Frontend / React Developer",
+      experience: "2-4 years",
+      location: "Mangalagiri",
+      portfolioUrl: "https://github.com/meeranair",
+      resumeFileName: "meera-resume.pdf",
+      resumeMimeType: "application/pdf",
+      resumeDataUrl: `data:application/pdf;base64,${Buffer.from("%PDF-1.4\nMeera Nair Resume\n%%EOF").toString("base64")}`,
+      message: "Built scalable React and TypeScript enterprise interfaces for the last 3 years and excited to join Meta Minds.",
+    },
+  });
+  assert.equal(validRes.status, 200, JSON.stringify(validRes.payload));
+  assert.equal(validRes.payload.success, true);
+
+  const auditRes = await request("/api/audit", { jar: adminJar });
+  assert.equal(auditRes.status, 200);
+  assert.ok(
+    auditRes.payload.some(
+      (entry) => entry.action === "WEBSITE_JOB_APPLICATION" && entry.entityId.includes("meera.applicant@example.test"),
+    ),
+    "Expected WEBSITE_JOB_APPLICATION audit entry.",
+  );
+
+  const jobMail = adminDb.prepare("SELECT recipient, subject FROM email_outbox WHERE subject LIKE '%Meera Nair%' ORDER BY id DESC LIMIT 1").get();
+  assert.equal(jobMail?.recipient, "support@metamindspvtltd.in");
+  assert.match(jobMail?.subject ?? "", /Frontend \/ React Developer/);
+
+  const favIcoRes = await fetch(`${baseUrl}/favicon.ico`);
+  assert.equal(favIcoRes.status, 200);
+  const favPngRes = await fetch(`${baseUrl}/MetaMinds/METAMINDS.png`);
+  assert.equal(favPngRes.status, 200);
 });
 
 test("CEO can restrict resigned employees with polite email notice, blocking login until restored", async () => {

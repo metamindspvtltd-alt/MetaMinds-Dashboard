@@ -71,7 +71,7 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
               enterKeyHint="next"
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="e.g. you@metaminds.local or MM-2026-0001"
+              placeholder="e.g. name@metamindspvtltd.in or MM-2026-0001"
             />
           </div>
 

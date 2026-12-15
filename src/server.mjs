@@ -1,11 +1,11 @@
 import { appUrl, host, isProduction, port } from "./runtime-config.mjs";
 import { createServer } from "node:http";
-import { createReadStream, existsSync, statSync } from "node:fs";
-import { extname, resolve, sep } from "node:path";
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, join, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomInt, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import nodemailer from "nodemailer";
-import { COMPANY_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "./smtp-config.mjs";
+import { COMPANY_SUPPORT_EMAIL, WEBSITE_SUPPORT_EMAIL, getEmailJsConfiguration, getResendConfiguration, getSmtpConfiguration } from "./smtp-config.mjs";
 import {
   buildEmailJsTemplateParams,
   emailJsTemplateParamsByteLength,
@@ -893,33 +893,42 @@ function classifySmtpFailure(error) {
   };
 }
 
-function prepareSmtpMailOptions({ from, to, subject, text, html }) {
+function prepareSmtpMailOptions({ from, to, subject, text, html, extraAttachments = [] }) {
+  const safeExtras = Array.isArray(extraAttachments) ? extraAttachments : [];
   if (!html) {
-    return { from, to, subject, text };
+    return {
+      from,
+      to,
+      subject,
+      text,
+      ...(safeExtras.length ? { attachments: safeExtras } : {}),
+    };
   }
   const normalizedHtml = html.includes(COMPANY_LOGO_DATA_URI)
     ? html.replaceAll(COMPANY_LOGO_DATA_URI, `cid:${COMPANY_LOGO_CID}`)
     : html;
   const needsCidLogo = normalizedHtml.includes(`cid:${COMPANY_LOGO_CID}`);
+  const attachments = [
+    ...(needsCidLogo
+      ? [
+          {
+            filename: "Company_Logo.png",
+            content: COMPANY_LOGO_BUFFER,
+            cid: COMPANY_LOGO_CID,
+            contentType: "image/png",
+            contentDisposition: "inline",
+          },
+        ]
+      : []),
+    ...safeExtras,
+  ];
   return {
     from,
     to,
     subject,
     text,
     html: normalizedHtml,
-    ...(needsCidLogo
-      ? {
-          attachments: [
-            {
-              filename: "Company_Logo.png",
-              content: COMPANY_LOGO_BUFFER,
-              cid: COMPANY_LOGO_CID,
-              contentType: "image/png",
-              contentDisposition: "inline",
-            },
-          ],
-        }
-      : {}),
+    ...(attachments.length ? { attachments } : {}),
   };
 }
 
@@ -987,11 +996,16 @@ async function sendViaEmailJs(emailjsConfig, { to, toName, subject, text, html, 
 /**
  * Dispatches full HTML & plain-text transactional email via Resend HTTPS API.
  */
-async function sendViaResend(resendConfig, { to, subject, text, html }) {
+async function sendViaResend(resendConfig, { to, subject, text, html, extraAttachments = [] }) {
   const logoSrc = resolveEmailLogoSrc(appUrl.origin, resolvedCompanyLogoUrl());
   const normalizedHtml = html && html.includes(COMPANY_LOGO_DATA_URI)
     ? html.replaceAll(COMPANY_LOGO_DATA_URI, logoSrc)
     : html;
+  const resendAttachments = Array.isArray(extraAttachments)
+    ? extraAttachments
+      .filter((att) => att?.filename && Buffer.isBuffer(att.content))
+      .map((att) => ({ filename: att.filename, content: att.content.toString("base64") }))
+    : [];
   try {
     const response = await fetch(`${resendConfig.apiBaseUrl}/emails`, {
       method: "POST",
@@ -1006,6 +1020,7 @@ async function sendViaResend(resendConfig, { to, subject, text, html }) {
         subject,
         ...(normalizedHtml ? { html: normalizedHtml } : {}),
         ...(text ? { text } : {}),
+        ...(resendAttachments.length ? { attachments: resendAttachments } : {}),
       }),
       signal: AbortSignal.timeout(15000),
     });
@@ -1084,12 +1099,23 @@ async function deliverOutboxMessage(message, transport, mailConfig) {
     return { sent: false, browserRequired: false };
   }
 
+  const extraAttachments = payload.meta?.resumeAttachment?.contentBase64
+    ? [
+        {
+          filename: String(payload.meta.resumeAttachment.filename || "resume.pdf"),
+          content: Buffer.from(payload.meta.resumeAttachment.contentBase64, "base64"),
+          contentType: String(payload.meta.resumeAttachment.contentType || "application/pdf"),
+        },
+      ]
+    : [];
+
   if (mailConfig.provider === "resend") {
     const res = await sendViaResend(mailConfig.resend, {
       to: message.recipient,
       subject: message.subject,
       text: payload.text,
       html: payload.html,
+      extraAttachments,
     });
     if (res.ok) {
       db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
@@ -1101,13 +1127,15 @@ async function deliverOutboxMessage(message, transport, mailConfig) {
   }
 
   if (mailConfig.provider === "emailjs") {
+    const safeMeta = payload.meta ? { ...payload.meta } : undefined;
+    if (safeMeta) delete safeMeta.resumeAttachment;
     const res = await sendViaEmailJs(mailConfig.emailjs, {
       to: message.recipient,
       toName: payload.meta?.fullName,
       subject: message.subject,
       text: payload.text,
       html: payload.html,
-      meta: payload.meta,
+      meta: safeMeta,
     });
     if (res.ok) {
       db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
@@ -1130,6 +1158,7 @@ async function deliverOutboxMessage(message, transport, mailConfig) {
       subject: message.subject,
       text: payload.text,
       html: payload.html,
+      extraAttachments,
     });
     if (transport) {
       await transport.sendMail(mailOptions);
@@ -2967,7 +2996,7 @@ async function route(req, res, context, body, url) {
     }
     audit(null, "WEBSITE_CONTACT_INQUIRY", "contact_inquiry", senderEmail);
     const messageId = queueEmailMessage(
-      COMPANY_SUPPORT_EMAIL,
+      WEBSITE_SUPPORT_EMAIL,
       `Website inquiry from ${fullName}${service ? ` (${service})` : ""}`,
       `Name: ${fullName}\nEmail: ${senderEmail}\nPhone: ${phone}\nCompany: ${company || "Not provided"}\nService: ${service || "Not specified"}\n\nMessage:\n${inquiry}`,
       null,
@@ -2977,6 +3006,73 @@ async function route(req, res, context, body, url) {
       await deliverOutboxMessageDetailed(messageId).catch(() => {});
     }
     return { status: 200, body: { success: true, message: "Thank you! Your message has been received." } };
+  }
+  if (method === "POST" && path === "/api/careers/apply") {
+    rateLimit(req, "public-careers-apply", 10, 15 * 60 * 1000);
+    const fullName = requiredString(body.name, "Full name", 120, 2);
+    const applicantEmail = requiredString(body.email, "Email", 254, 5).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(applicantEmail)) fail(400, "Please enter a valid email address.");
+    const phone = requiredString(body.phone, "Phone", 25, 7);
+    if (!/^[+\d\s()-]{7,25}$/.test(phone)) fail(400, "Please enter a valid phone number.");
+    const roleApplied = requiredString(body.role, "Preferred role", 120, 2);
+    const experience = requiredString(body.experience, "Experience", 60, 1);
+    const workMode = typeof body.workMode === "string" ? body.workMode.trim().slice(0, 60) : "";
+    const availability = typeof body.availability === "string" ? body.availability.trim().slice(0, 60) : "";
+    const skills = typeof body.skills === "string" ? body.skills.trim().slice(0, 300) : "";
+    const location = typeof body.location === "string" ? body.location.trim().slice(0, 120) : "";
+    const portfolioUrl = typeof body.portfolioUrl === "string" ? body.portfolioUrl.trim().slice(0, 300) : "";
+    if (portfolioUrl && !/^https?:\/\/\S+$/i.test(portfolioUrl)) {
+      fail(400, "Portfolio or LinkedIn URL must start with http:// or https://.");
+    }
+    const coverLetter = requiredString(body.message, "Cover note", 4000, 10);
+    let resumeAttachment = null;
+    if (typeof body.resumeDataUrl === "string" && body.resumeDataUrl.trim()) {
+      const match = /^data:(application\/(?:pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document));base64,([A-Za-z0-9+/=]+)$/i.exec(body.resumeDataUrl.trim());
+      if (!match) fail(400, "Resume must be a PDF, DOC, or DOCX file.");
+      const resumeBuffer = Buffer.from(match[2], "base64");
+      if (!resumeBuffer.length || resumeBuffer.length > 3 * 1024 * 1024) {
+        fail(400, "Resume file must be 3 MB or smaller.");
+      }
+      const rawName = typeof body.resumeFileName === "string" ? basename(body.resumeFileName.trim()) : "resume.pdf";
+      const safeFileName = (rawName.replace(/[^A-Za-z0-9._-]/g, "_") || "resume.pdf").slice(0, 120);
+      const resumesDir = join(dataDir, "career-resumes");
+      mkdirSync(resumesDir, { recursive: true, mode: 0o700 });
+      const storedName = `${Date.now()}_${randomBytes(4).toString("hex")}_${safeFileName}`;
+      writeFileSync(join(resumesDir, storedName), resumeBuffer, { mode: 0o600 });
+      resumeAttachment = {
+        filename: safeFileName,
+        contentType: match[1].toLowerCase(),
+        contentBase64: resumeBuffer.toString("base64"),
+        sizeKb: Math.max(1, Math.round(resumeBuffer.length / 1024)),
+      };
+    }
+
+    const summary = `${fullName} (${applicantEmail}, ${phone}) · Role: ${roleApplied} · Exp: ${experience}${workMode ? ` · ${workMode}` : ""}${location ? ` · ${location}` : ""}${resumeAttachment ? ` · Resume: ${resumeAttachment.filename}` : ""}`;
+    const leaders = db.prepare("SELECT id FROM users WHERE role IN ('ceo', 'hr') AND active = 1").all();
+    for (const leader of leaders) {
+      notifyUser(leader.id, "system", `Job application: ${roleApplied}`, summary, null, {
+        kind: "website_job_application",
+        applicantEmail,
+        phone,
+        roleApplied,
+        ...(resumeAttachment ? { resumeFileName: resumeAttachment.filename } : {}),
+      });
+    }
+    audit(null, "WEBSITE_JOB_APPLICATION", "career_application", `${applicantEmail} (${roleApplied})`);
+    const messageId = queueEmailMessage(
+      WEBSITE_SUPPORT_EMAIL,
+      `Job Application: ${roleApplied} — ${fullName}`,
+      `Candidate Name: ${fullName}\nEmail: ${applicantEmail}\nPhone: ${phone}\nRole / Area of Interest: ${roleApplied}\nExperience: ${experience}\nPreferred Work Mode: ${workMode || "Not specified"}\nAvailability / Notice: ${availability || "Not specified"}\nCurrent Location: ${location || "Not provided"}\nKey Skills: ${skills || "Not provided"}\nPortfolio / LinkedIn: ${portfolioUrl || "Not provided"}\nResume: ${resumeAttachment ? `${resumeAttachment.filename} (${resumeAttachment.sizeKb} KB)` : "Not attached"}\n\nCover Note:\n${coverLetter}`,
+      null,
+      {
+        kind: "website_job_application",
+        ...(resumeAttachment ? { resumeAttachment } : {}),
+      },
+    );
+    if (messageId && mailProviderConfiguration().configured) {
+      await deliverOutboxMessageDetailed(messageId).catch(() => {});
+    }
+    return { status: 200, body: { success: true, message: "Application received! Our hiring team will reach out shortly." } };
   }
   if (method === "POST" && path === "/api/application-invitations/validate") {
     rateLimit(req, "application-invitation-validation", 30, 15 * 60 * 1000);
@@ -5508,11 +5604,13 @@ function serveStatic(req, res, url) {
     ["invite", "activate", "reset"].some((key) => url.searchParams.has(key));
   const employeePortalPath = decodedPathname === "/employee" || decodedPathname.startsWith("/employee/");
   const adminPortalPath = decodedPathname === "/admin" || decodedPathname.startsWith("/admin/");
-  let target = decodedPathname === "/" && !portalActionAtRoot
-    ? marketingEntry
-    : employeePortalPath || adminPortalPath || portalActionAtRoot
-      ? portalEntry
-      : resolve(dist, `.${decodedPathname}`);
+  let target = decodedPathname === "/favicon.ico" || decodedPathname === "/MetaMinds/favicon.ico"
+    ? resolve(dist, "MetaMinds", "METAMINDS.png")
+    : decodedPathname === "/" && !portalActionAtRoot
+      ? marketingEntry
+      : employeePortalPath || adminPortalPath || portalActionAtRoot
+        ? portalEntry
+        : resolve(dist, `.${decodedPathname}`);
   if (!target.startsWith(`${dist}${sep}`) && target !== portalEntry && target !== marketingEntry) {
     res.writeHead(403).end("Forbidden");
     return;
