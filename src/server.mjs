@@ -551,7 +551,7 @@ function cookies(header = "") {
 }
 
 function cookieHeader(name, value, maxAge, httpOnly) {
-  const parts = [`${name}=${encodeURIComponent(value)}`, "Path=/", "SameSite=Strict"];
+  const parts = [`${name}=${encodeURIComponent(value)}`, "Path=/", "SameSite=Lax"];
   if (typeof maxAge === "number") parts.push(`Max-Age=${maxAge}`);
   if (httpOnly) parts.push("HttpOnly");
   if (isProduction) parts.push("Secure");
@@ -637,27 +637,27 @@ function isAllowedRequestOrigin(requestOrigin, req) {
     return true;
   }
   if (isProduction && requestOrigin.protocol === "https:") {
+    const bareAppHost = appUrl.hostname.replace(/^www\./i, "").toLowerCase();
+    const originHostname = requestOrigin.hostname.toLowerCase();
+    if (
+      originHostname === bareAppHost ||
+      originHostname === `www.${bareAppHost}`
+    ) {
+      return true;
+    }
     const incomingHost = String(req.headers["x-forwarded-host"] || req.headers.host || "")
       .split(",")[0]
       .trim()
       .toLowerCase();
     const originHost = requestOrigin.host.toLowerCase();
-    if (incomingHost && originHost === incomingHost) {
-      const bareAppHost = appUrl.hostname.replace(/^www\./i, "").toLowerCase();
-      const originHostname = requestOrigin.hostname.toLowerCase();
-      if (
-        originHostname === bareAppHost ||
-        originHostname === `www.${bareAppHost}` ||
-        originHostname.endsWith(".hostingersite.com")
-      ) {
-        return true;
-      }
+    if (incomingHost && originHost === incomingHost && originHostname.endsWith(".hostingersite.com")) {
+      return true;
     }
   }
   return false;
 }
 
-function checkCsrf(req, context) {
+function checkRequestOrigin(req) {
   const origin = req.headers.origin;
   if (origin) {
     try {
@@ -671,6 +671,10 @@ function checkCsrf(req, context) {
   } else if (isProduction) {
     fail(403, "A valid request origin is required.");
   }
+}
+
+function checkCsrf(req, context) {
+  checkRequestOrigin(req);
   const headerToken = req.headers["x-csrf-token"];
   if (typeof headerToken !== "string" || !context.jar.mm_csrf || !timingSafeStringEqual(headerToken, context.jar.mm_csrf)) {
     fail(403, "Your session expired. Refresh the page and try again.");
@@ -904,9 +908,10 @@ function prepareSmtpMailOptions({ from, to, subject, text, html, extraAttachment
       ...(safeExtras.length ? { attachments: safeExtras } : {}),
     };
   }
-  const normalizedHtml = html.includes(COMPANY_LOGO_DATA_URI)
-    ? html.replaceAll(COMPANY_LOGO_DATA_URI, `cid:${COMPANY_LOGO_CID}`)
-    : html;
+  const normalizedHtml = html.replace(
+    /(<img\b(?=[^>]*\bdata-company-logo=["']true["'])[^>]*\bsrc=["'])[^"']+(["'][^>]*>)/i,
+    `$1cid:${COMPANY_LOGO_CID}$2`,
+  );
   const needsCidLogo = normalizedHtml.includes(`cid:${COMPANY_LOGO_CID}`);
   const attachments = [
     ...(needsCidLogo
@@ -1857,8 +1862,21 @@ function getVerifiedEmail(value) {
   return email;
 }
 
+function normalizeInvitationToken(value) {
+  if (typeof value !== "string") return "";
+  let token = value.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+  if (token.includes("%")) {
+    try {
+      token = decodeURIComponent(token);
+    } catch {
+      // Keep raw trimmed token if percent-decoding fails.
+    }
+  }
+  return token.replace(/[.,;)>\]'"]+$/, "").trim();
+}
+
 function getValidInvitationByToken(value) {
-  const token = typeof value === "string" ? value.trim() : "";
+  const token = normalizeInvitationToken(value);
   if (token.length < 40 || token.length > 120) {
     fail(403, "This registration invitation is invalid, expired, or already used. Contact HR for a new link.");
   }
@@ -2958,7 +2976,13 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
 async function route(req, res, context, body, url) {
   const path = url.pathname;
   const method = req.method ?? "GET";
-  if (method !== "GET" && method !== "HEAD") checkCsrf(req, context);
+  if (method !== "GET" && method !== "HEAD") {
+    if (method === "POST" && path === "/api/application-invitations/validate") {
+      checkRequestOrigin(req);
+    } else {
+      checkCsrf(req, context);
+    }
+  }
 
   if (method === "GET" && path === "/api/health") {
     const mailConfig = mailProviderConfiguration();
@@ -3074,9 +3098,10 @@ async function route(req, res, context, body, url) {
     }
     return { status: 200, body: { success: true, message: "Application received! Our hiring team will reach out shortly." } };
   }
-  if (method === "POST" && path === "/api/application-invitations/validate") {
+  if ((method === "POST" || method === "GET") && path === "/api/application-invitations/validate") {
     rateLimit(req, "application-invitation-validation", 30, 15 * 60 * 1000);
-    const invitation = getValidInvitationByToken(body.invitationToken);
+    const token = method === "GET" ? url.searchParams.get("token") : body.invitationToken;
+    const invitation = getValidInvitationByToken(token);
     return { status: 200, body: invitation };
   }
   if (method === "GET" && path === "/api/application-invitations") {

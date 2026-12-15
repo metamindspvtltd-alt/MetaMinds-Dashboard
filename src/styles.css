@@ -18321,6 +18321,15 @@ label.consent-row input[type="checkbox"] {
   color: #9f1239;
 }
 
+.invite-revoke-button {
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+}
+
 .directory-account-cell {
   display: inline-flex;
   flex-direction: column;

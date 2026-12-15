@@ -699,7 +699,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 960 } },
+        video: { facingMode: { ideal: "user" }, width: { ideal: 1280 }, height: { ideal: 960 } },
       });
       setCameraStream(stream);
       setShowCamera(true);
@@ -744,6 +744,37 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     }
     update("photoUrl", photo);
     closeRegistrationCamera();
+  }
+
+  function loadRegistrationPhoto(file: File) {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const scale = Math.min(1, 960 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const context = canvas.getContext("2d");
+      if (!context) {
+        setCameraError("Unable to process the photo. Please try again.");
+        return;
+      }
+      context.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const photo = canvas.toDataURL("image/jpeg", 0.85);
+      if (Math.ceil((photo.length * 3) / 4) > 2 * 1024 * 1024) {
+        setCameraError("Photo is larger than 2 MB. Choose a smaller image and try again.");
+        return;
+      }
+      update("photoUrl", photo);
+      setCameraError("");
+      setShowCamera(false);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      setCameraError("Unable to read the photo. Choose another image and try again.");
+    };
+    img.src = objectUrl;
   }
 
   async function submit(event: FormEvent) {
@@ -1192,16 +1223,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                         const file = event.target.files?.[0];
                         event.target.value = "";
                         if (!file) return;
-                        const img = new Image();
-                        img.onload = () => {
-                          const scale = Math.min(1, 960 / Math.max(img.width, img.height));
-                          const canvas = document.createElement("canvas");
-                          canvas.width = Math.round(img.width * scale);
-                          canvas.height = Math.round(img.height * scale);
-                          canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
-                          update("photoUrl", canvas.toDataURL("image/jpeg", 0.85));
-                        };
-                        img.src = URL.createObjectURL(file);
+                        loadRegistrationPhoto(file);
                       }}
                     />
                     <div className="photo-action-buttons">
@@ -1228,7 +1250,16 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                     {showCamera && (
                       <div className="registration-camera-panel" style={{ marginTop: 12, width: "min(100%, 420px)" }}>
                         {cameraError ? (
-                          <p role="alert" className="field-help" style={{ color: "#b42318", marginBottom: 8 }}>{cameraError}</p>
+                          <>
+                            <p role="alert" className="field-help" style={{ color: "#b42318", marginBottom: 8 }}>{cameraError}</p>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              onClick={() => mobileCameraInputRef.current?.click()}
+                            >
+                              <Camera size={14} /> Use device camera / photo
+                            </Button>
+                          </>
                         ) : (
                           <video
                             ref={cameraVideoRef}

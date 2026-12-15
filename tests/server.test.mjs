@@ -410,6 +410,12 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(inviteValidation.status, 200);
   assert.equal(inviteValidation.payload.email, "invited@example.test");
   assert.equal(inviteValidation.payload.fullName, "Invited Candidate");
+  const mobileInviteValidation = await request("/api/application-invitations/validate", {
+    method: "POST",
+    body: { invitationToken: invite.token },
+  });
+  assert.equal(mobileInviteValidation.status, 200);
+  assert.equal(mobileInviteValidation.payload.email, "invited@example.test");
   const inviteStart = await request("/api/applications/verification/start", {
     jar: publicJar, csrf: publicCsrf, method: "POST",
     body: { fullName: "Invited Candidate", invitationToken: invite.token },
@@ -1518,6 +1524,10 @@ test("Registration invite links, resends, email OTP verification, and CEO SMTP t
   assert.equal(invite.payload.emailQueued, true, `Expected immediate invite delivery, got: ${JSON.stringify(invite.payload)}`);
   assert.equal(invite.payload.emailError, "");
   assert.ok(smtpMessages.length > beforeMsgCount, "SMTP mock should have received the invitation email immediately");
+  const invitationMessage = smtpMessages.slice(beforeMsgCount).find((message) => message.includes("mail-check@example.test"));
+  assert.ok(invitationMessage, "Expected the invitation recipient's message in SMTP.");
+  assert.match(invitationMessage, /cid:metaminds-logo/);
+  assert.match(invitationMessage, /Content-ID: <metaminds-logo>/i);
 
   // Resend invitation refreshes token and immediately emails new link
   const firstToken = new URL(invite.payload.invitationUrl).searchParams.get("invite");
@@ -2068,7 +2078,7 @@ test("Task/event notifications, strict application validation, approved Authenti
     const approvedMailObj = JSON.parse(Buffer.concat([aDecipher.update(aCipher), aDecipher.final()]).toString("utf8"));
     assert.doesNotMatch(approvedMailObj.html, /AUTHENTICATOR APP SETUP REQUIRED/i);
     assert.ok(approvedMailObj.html.includes("Proceed to Sign In"));
-    assert.ok(approvedMailObj.html.includes("MetaMinds Pvt. Ltd. Logo"));
+    assert.ok(approvedMailObj.html.includes("MetaMinds logo"));
     assert.ok(approvedMailObj.html.includes("deepak.mfa@example.test"));
 
     // 2. Direct password sign-in succeeds immediately without an Authenticator challenge.

@@ -99,12 +99,19 @@ export type LoginResult = { authenticated: true; user: User };
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [section, setSection] = useState<Section>("overview");
+function normalizeUrlToken(raw: string | null): string {
+  return (raw || "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .trim()
+    .replace(/[.,;)>\]'"]+$/, "");
+}
+
   const [candidateInviteToken, setCandidateInviteToken] = useState(() => {
     const params = new URLSearchParams(window.location.search);
-    const urlToken = params.get("invite");
+    const urlToken = normalizeUrlToken(params.get("invite"));
     if (urlToken) return urlToken;
     try {
-      return window.sessionStorage.getItem("metaminds-candidate-invite") || "";
+      return normalizeUrlToken(window.sessionStorage.getItem("metaminds-candidate-invite"));
     } catch {
       return "";
     }
@@ -156,10 +163,12 @@ export function App() {
     } catch {
       // The URL token remains in component state if browser storage is unavailable.
     }
-    const cleanUrl = new URL(window.location.href);
-    if (cleanUrl.searchParams.has("invite")) {
-      cleanUrl.searchParams.delete("invite");
-      window.history.replaceState({}, "", `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+    // Preserve `?invite=` in the URL bar so mobile in-app browsers ("Open in Chrome/Safari")
+    // and OS tab reloads during Step 2 OTP checks retain the active invitation token.
+    const currentUrl = new URL(window.location.href);
+    if (!currentUrl.searchParams.has("invite")) {
+      currentUrl.searchParams.set("invite", candidateInviteToken);
+      window.history.replaceState({}, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
     }
   }, [candidateInviteToken]);
 
