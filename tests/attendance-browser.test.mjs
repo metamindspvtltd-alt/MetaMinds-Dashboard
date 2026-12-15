@@ -373,9 +373,9 @@ test("Scenario 4 — Check-Out Modal Options & Reason Validation", async () => {
   const completedIndicator = page.locator(".attendance-indicator.indicator-complete");
   await completedIndicator.waitFor({ state: "visible", timeout: 5000 });
 
-  const completedBtn = page.locator(".attendance-actions button:has-text('Workday Completed')");
+  const completedBtn = page.locator(".attendance-actions button[title='Workday completed']:has-text('Completed')");
   await completedBtn.waitFor({ state: "visible" });
-  assert.ok(await completedBtn.isDisabled(), "Workday Completed button should be disabled.");
+  assert.ok(await completedBtn.isDisabled(), "Completed button should be disabled.");
 
   await capture("06_workday_completed.png");
 });
@@ -587,7 +587,7 @@ test("Scenario 8 — Responsive Viewports (Mobile & Tablet)", async () => {
 
 test("Scenario 9 — Accessibility and Keyboard Navigation", async () => {
   // Test modal accessibility attributes
-  const checkOutBtn = page.locator(".attendance-actions button:has-text('Workday Completed')");
+  const checkOutBtn = page.locator(".attendance-actions button[title='Workday completed']:has-text('Completed')");
   // Today's attendance is completed, so check that the button has proper accessibility
   assert.ok(await checkOutBtn.isDisabled());
 
