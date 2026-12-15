@@ -1003,9 +1003,16 @@ function initializeContactForm() {
 
     try {
       if (!config.contactApiUrl) throw new Error("Contact form is not configured. Please contact Meta Minds directly.");
+      const headers = { "Content-Type": "application/json" };
+      if (config.contactApiUrl.startsWith("/")) {
+        const sessionRes = await fetch("/api/auth/me", { credentials: "same-origin" });
+        const sessionJson = sessionRes.ok ? await sessionRes.json().catch(() => null) : null;
+        if (sessionJson?.csrfToken) headers["X-CSRF-Token"] = sessionJson.csrfToken;
+      }
       const response = await fetch(config.contactApiUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: config.contactApiUrl.startsWith("/") ? "same-origin" : "omit",
+        headers,
         body: JSON.stringify(values),
       });
       const result = await response.json();

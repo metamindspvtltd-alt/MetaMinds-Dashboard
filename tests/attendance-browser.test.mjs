@@ -2289,3 +2289,126 @@ test("Scenario 28 — Marketing About timeline scroll animation & Home Testimoni
     await siteContext.close();
   }
 });
+
+test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API, Mobile drawer, Password Reset, and CEO Audit Log", async () => {
+  // 1. Desktop Marketing Website sweep with zero JS errors or local 4xx/5xx responses
+  const desktopContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  try {
+    const sitePage = await desktopContext.newPage();
+    const pageErrors = [];
+    const failedLocal = [];
+    sitePage.on("pageerror", (err) => pageErrors.push(err.message));
+    sitePage.on("response", (res) => {
+      if (res.url().startsWith(baseUrl) && res.status() >= 400) {
+        failedLocal.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await sitePage.goto(`${baseUrl}/`);
+    await sitePage.locator("h1:has-text('Digital Experiences')").waitFor({ state: "visible" });
+
+    // Theme toggle persistence (Dark default -> Light -> Dark)
+    const initialDark = await sitePage.evaluate(() => document.documentElement.classList.contains("dark"));
+    assert.equal(initialDark, true);
+    await sitePage.locator("[data-theme-toggle]:visible").click();
+    assert.equal(await sitePage.evaluate(() => localStorage.getItem("meta-minds-theme")), "light");
+    await sitePage.locator("[data-theme-toggle]:visible").click();
+    assert.equal(await sitePage.evaluate(() => localStorage.getItem("meta-minds-theme")), "dark");
+
+    // Clicking a Home "What We Do" service card navigates cleanly to Services
+    await sitePage.locator(".group.relative.cursor-pointer h3:has-text('Web Development')").click();
+    await sitePage.locator("h1:has-text('Technology Solutions')").waitFor({ state: "visible" });
+
+    // Careers page: open job modal, dismiss on Escape, navigate to Contact via Apply CTA
+    await sitePage.locator("#site-header-inner a[data-site-route='careers']").click();
+    await sitePage.locator("h1:has-text('Build Your Future')").waitFor({ state: "visible" });
+    await sitePage.locator(".group.p-6.cursor-pointer h3:has-text('Frontend Developer')").click();
+    const jobDialog = sitePage.getByRole("dialog", { name: "Frontend Developer" });
+    await jobDialog.waitFor({ state: "visible" });
+    await sitePage.keyboard.press("Escape");
+    await jobDialog.waitFor({ state: "hidden" });
+
+    await sitePage.locator(".group.p-6.cursor-pointer h3:has-text('React Developer')").click();
+    await sitePage.getByRole("dialog", { name: "React Developer" }).getByRole("link", { name: "Apply for this role" }).click();
+    await sitePage.locator("h1:has-text('Great Together')").waitFor({ state: "visible" });
+
+    // Contact page: clickable email/phone/Maps links + validation + real submission via /api/contact
+    assert.equal(await sitePage.locator("#site-main a[href='mailto:support.metaminds@gmail.com']").count(), 1);
+    assert.equal(await sitePage.locator("#site-main a[href='tel:+919494890262']").count(), 1);
+    const contactMapsHref = await sitePage.locator("#site-main a:has-text('Mangalagiri, AP')").getAttribute("href");
+    assert.ok(contactMapsHref?.includes("google.com/maps"));
+
+    await sitePage.locator("#site-main button[type='submit']").click();
+    await sitePage.locator("#contact-error-name:has-text('Full name is required')").waitFor({ state: "visible" });
+
+    await sitePage.locator("#site-main input[name='name']").fill("Rohan Kulkarni");
+    await sitePage.locator("#site-main input[name='email']").fill("rohan.kulkarni@example.test");
+    await sitePage.locator("#site-main input[name='phone']").fill("+91 98765 44321");
+    await sitePage.locator("#site-main input[name='company']").fill("Kulkarni Digital");
+    await sitePage.locator("#site-main select[name='service']").selectOption("Cloud Solutions");
+    await sitePage.locator("#site-main textarea[name='message']").fill("We need assistance migrating our workloads safely.");
+    await sitePage.locator("#site-main button[type='submit']").click();
+    await sitePage.locator("#site-main h3:has-text('Message Sent!')").waitFor({ state: "visible" });
+
+    // Employees & 404 routes render cleanly
+    await sitePage.goto(`${baseUrl}/MetaMinds/index.html?page=employees`);
+    await sitePage.locator("#site-main h1").waitFor({ state: "visible" });
+    await sitePage.goto(`${baseUrl}/MetaMinds/index.html?page=not-found`);
+    await sitePage.locator("#site-main h1").waitFor({ state: "visible" });
+
+    assert.deepEqual(pageErrors, [], `Expected zero JS pageerrors across website routes, got ${pageErrors.join("; ")}`);
+    assert.deepEqual(failedLocal, [], `Expected zero 4xx/5xx local website requests, got ${failedLocal.join("; ")}`);
+  } finally {
+    await desktopContext.close();
+  }
+
+  // 2. Mobile website sweep: hamburger drawer, Escape close, zero horizontal overflow
+  const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const mobilePage = await mobileContext.newPage();
+    for (const route of ["home", "about", "services", "careers", "contact"]) {
+      const targetUrl = route === "home" ? `${baseUrl}/` : `${baseUrl}/MetaMinds/index.html?page=${route}`;
+      await mobilePage.goto(targetUrl);
+      await mobilePage.locator("#site-main h1").first().waitFor({ state: "visible" });
+      const overflow = await mobilePage.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      assert.ok(overflow.scrollWidth <= overflow.innerWidth + 1, `Horizontal overflow on mobile ${route}: ${JSON.stringify(overflow)}`);
+    }
+    await mobilePage.locator("[data-menu-toggle]").click();
+    await mobilePage.locator("#site-mobile-menu.is-open").waitFor({ state: "visible" });
+    await mobilePage.keyboard.press("Escape");
+    await mobilePage.waitForFunction(() => !document.querySelector("#site-mobile-menu")?.classList.contains("is-open"));
+  } finally {
+    await mobileContext.close();
+  }
+
+  // 3. React Portal untested UI screens: Forgot Password?, CEO Audit Log, and disabled features verification
+  const portalContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  try {
+    const portalPage = await portalContext.newPage();
+    await portalPage.goto(`${baseUrl}/employee/`);
+    await portalPage.getByRole("button", { name: "Forgot password?" }).click();
+    await portalPage.getByRole("heading", { name: /Reset your password/i }).waitFor({ state: "visible" });
+    await portalPage.getByRole("button", { name: /Back to sign in/i }).click();
+    await portalPage.getByRole("button", { name: "Sign in" }).waitFor({ state: "visible" });
+
+    db.prepare("INSERT OR IGNORE INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
+      .run("audit.ceo@metaminds.local", hashPassword("AuditCeo@2026!"));
+    await portalPage.goto(`${baseUrl}/admin/`);
+    await portalPage.fill("#login-identifier", "audit.ceo@metaminds.local");
+    await portalPage.fill("#login-password", "AuditCeo@2026!");
+    await portalPage.getByRole("button", { name: "Sign in" }).click();
+    await completeAuthenticatorChallenge(portalPage);
+    await portalPage.locator("nav a, nav button", { hasText: /Audit/i }).first().click();
+    await portalPage.getByRole("heading", { name: /Audit log/i }).waitFor({ state: "visible" });
+    await portalPage.locator("table tbody tr", { hasText: "WEBSITE_CONTACT_INQUIRY" }).first().waitFor({ state: "visible" });
+
+    // Confirm commented-out Payroll & People Intelligence remain hidden from navigation
+    const disabledNavCount = await portalPage.locator("nav a:has-text('Payroll'), nav button:has-text('Payroll'), nav a:has-text('People intelligence'), nav button:has-text('People intelligence')").count();
+    assert.equal(disabledNavCount, 0, "Expected Payroll and People intelligence nav items to remain commented out / hidden.");
+  } finally {
+    await portalContext.close();
+  }
+});

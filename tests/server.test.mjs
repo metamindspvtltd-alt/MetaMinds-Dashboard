@@ -2472,3 +2472,50 @@ test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_
     rmSync(resendDir, { recursive: true, force: true });
   }
 });
+
+test("Public POST /api/contact validates fields, records audit log, and notifies leadership", async () => {
+  const publicJar = {};
+  const publicMe = await request("/api/auth/me", { jar: publicJar });
+  const csrf = publicMe.payload.csrfToken;
+
+  const invalidRes = await request("/api/contact", {
+    method: "POST",
+    jar: publicJar,
+    csrf,
+    body: { name: "A", email: "not-an-email", phone: "12", message: "Hi" },
+  });
+  assert.equal(invalidRes.status, 400);
+
+  const validRes = await request("/api/contact", {
+    method: "POST",
+    jar: publicJar,
+    csrf,
+    body: {
+      name: "Ananya Sharma",
+      email: "ananya.client@example.test",
+      phone: "+91 98765 00112",
+      company: "Vertex FinTech",
+      service: "Cloud Solutions",
+      message: "Looking for an enterprise cloud modernization engagement this quarter.",
+    },
+  });
+  assert.equal(validRes.status, 200, JSON.stringify(validRes.payload));
+  assert.equal(validRes.payload.success, true);
+
+  const auditRes = await request("/api/audit", { jar: adminJar });
+  assert.equal(auditRes.status, 200);
+  assert.ok(
+    auditRes.payload.some(
+      (entry) => entry.action === "WEBSITE_CONTACT_INQUIRY" && entry.entityId === "ananya.client@example.test",
+    ),
+    "Expected WEBSITE_CONTACT_INQUIRY audit entry for submitted inquiry.",
+  );
+
+  const notificationsRes = await request("/api/notifications", { jar: adminJar });
+  assert.equal(notificationsRes.status, 200);
+  assert.ok(
+    Array.isArray(notificationsRes.payload)
+      && notificationsRes.payload.some((item) => item.title.includes("Website inquiry from Ananya Sharma")),
+    "Expected active CEO notification for incoming website inquiry.",
+  );
+});
