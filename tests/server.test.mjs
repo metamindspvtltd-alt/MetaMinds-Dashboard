@@ -2521,6 +2521,60 @@ test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_
     assert.match(receivedEmails[0].html, /src="cid:metaminds-logo"/);
     assert.equal(receivedEmails[0].attachments[0].content_id, "metaminds-logo");
     assert.equal(receivedEmails[0].attachments[0].filename, "Company_Logo.png");
+
+    const candidateEmail = "otp-candidate@metamindspvtltd.in";
+    const invitation = await request("/api/application-invitations", {
+      method: "POST",
+      jar,
+      csrf: loginRes.payload.csrfToken,
+      headers: originHeaders,
+      url: resendUrl,
+      body: { fullName: "OTP Candidate", email: candidateEmail },
+    });
+    assert.equal(invitation.status, 201, JSON.stringify(invitation.payload));
+
+    const candidateJar = {};
+    const candidateSession = await request("/api/auth/me", {
+      jar: candidateJar,
+      headers: originHeaders,
+      url: resendUrl,
+    });
+    const invitationToken = new URL(invitation.payload.invitationUrl).searchParams.get("invite");
+    const started = await request("/api/applications/verification/start", {
+      method: "POST",
+      jar: candidateJar,
+      csrf: candidateSession.payload.csrfToken,
+      headers: originHeaders,
+      url: resendUrl,
+      body: { fullName: "OTP Candidate", invitationToken },
+    });
+    assert.equal(started.status, 200, JSON.stringify(started.payload));
+
+    const otpSent = await request("/api/applications/verification/email/send", {
+      method: "POST",
+      jar: candidateJar,
+      csrf: candidateSession.payload.csrfToken,
+      headers: originHeaders,
+      url: resendUrl,
+      body: { email: candidateEmail },
+    });
+    assert.equal(otpSent.status, 200, JSON.stringify(otpSent.payload));
+    assert.equal(otpSent.payload.ok, true);
+    assert.equal(receivedEmails.length, 3, "The invitation and verification code should each be sent once.");
+    assert.deepEqual(receivedEmails[2].to, [candidateEmail]);
+    assert.equal(receivedEmails[2].subject, "Verify your email | MetaMinds Pvt. Ltd.");
+    const otpCode = receivedEmails[2].text.match(/verification code is ([A-HJ-NP-Z2-9]{6})/)?.[1];
+    assert.ok(otpCode, "The Resend message should contain the OTP for the invited candidate.");
+    const verifiedOtp = await request("/api/applications/verification/email/verify", {
+      method: "POST",
+      jar: candidateJar,
+      csrf: candidateSession.payload.csrfToken,
+      headers: originHeaders,
+      url: resendUrl,
+      body: { code: otpCode },
+    });
+    assert.equal(verifiedOtp.status, 200, JSON.stringify(verifiedOtp.payload));
+    assert.equal(verifiedOtp.payload.verified, true);
   } finally {
     resendDb?.close();
     await stopResend();
