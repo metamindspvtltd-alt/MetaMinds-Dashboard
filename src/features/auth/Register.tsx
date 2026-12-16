@@ -684,6 +684,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const [showCamera, setShowCamera] = useState(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState("");
+  const [cameraReady, setCameraReady] = useState(false);
   const cameraVideoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -700,6 +701,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
 
   async function openRegistrationCamera() {
     setCameraError("");
+    setCameraReady(false);
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError("Live camera access is not supported by this browser. Open registration in a browser with camera support.");
       setShowCamera(true);
@@ -728,6 +730,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     setCameraStream(null);
     setShowCamera(false);
     setCameraError("");
+    setCameraReady(false);
   }
 
   function captureRegistrationPhoto() {
@@ -1277,12 +1280,16 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                             muted
                             playsInline
                             aria-label="Live registration photo camera preview"
+                            onCanPlay={(event) => {
+                              const video = event.currentTarget;
+                              setCameraReady(video.videoWidth > 0 && video.videoHeight > 0);
+                            }}
                             style={{ display: "block", width: "100%", maxHeight: 320, objectFit: "cover", borderRadius: 12, background: "#111" }}
                           />
                         )}
                         <div className="photo-action-buttons" style={{ marginTop: 8 }}>
                           {cameraStream && (
-                            <Button type="button" variant="primary" onClick={captureRegistrationPhoto}>
+                            <Button type="button" variant="primary" disabled={!cameraReady} onClick={captureRegistrationPhoto}>
                               <Camera size={14} /> Capture photo
                             </Button>
                           )}

@@ -791,6 +791,10 @@ assert.match(await page.locator(".form-error[role='alert']").innerText(), /captu
 await page.locator(".photo-upload-btn", { hasText: "Open camera" }).click();
 await page.locator('video[aria-label="Live registration photo camera preview"]').waitFor({ state: "visible" });
 assert.equal(await page.locator('input[type="file"][capture]').count(), 0);
+await page.waitForFunction(() => {
+  const video = document.querySelector('video[aria-label="Live registration photo camera preview"]');
+  return video instanceof HTMLVideoElement && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+});
 await page.getByRole("button", { name: "Capture photo" }).click();
 await page.getByAltText("Applicant headshot preview").waitFor({ state: "visible" });
 await page.getByRole("button", { name: /Continue to Next Step/i }).click();
@@ -1438,6 +1442,10 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.locator(".photo-upload-btn", { hasText: "Open camera" }).click();
   await page.locator('video[aria-label="Live registration photo camera preview"]').waitFor({ state: "visible" });
   assert.equal(await page.locator('input[type="file"][capture]').count(), 0);
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video[aria-label="Live registration photo camera preview"]');
+    return video instanceof HTMLVideoElement && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+  });
   await page.getByRole("button", { name: "Capture photo" }).click();
   await page.getByAltText("Applicant headshot preview").waitFor({ state: "visible" });
 
