@@ -2153,22 +2153,16 @@ async function sendApplicationOtp(body, context) {
   if (mailConfiguration.configured) {
     if (mailConfiguration.provider === "resend") {
       const sent = await sendViaResend(mailConfiguration.resend, {
-        to: targetRecipient,
-        subject: testSubject,
-        text: testMail.text,
-        html: testMail.html,
+        to: contact,
+        subject: otpMail.subject,
+        text: otpMail.text,
+        html: otpMail.html,
       });
-      if (sent.ok) {
-        audit(user.user_id, "email.test_sent", "email_outbox", user.user_id);
-        return {
-          status: 200,
-          body: { ok: true, mailProvider: "resend", recipient: targetRecipient, message: `Resend test email sent successfully to ${targetRecipient}.` },
-        };
+      if (!sent.ok) {
+        console.error("Application Resend OTP delivery failed");
+        fail(502, `The email verification code could not be delivered. ${sent.userMessage}`);
       }
-      fail(502, sent.userMessage);
-    }
-
-    if (mailConfiguration.provider === "emailjs") {
+    } else if (mailConfiguration.provider === "emailjs") {
       const sent = await sendViaEmailJs(mailConfiguration.emailjs, {
         to: contact,
         toName: verification.full_name,
