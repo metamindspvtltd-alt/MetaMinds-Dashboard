@@ -99,10 +99,10 @@ export function ApplicationSubmittedScreen({
           <span className="success-icon success-icon-approved">
             <Check size={28} />
           </span>
-          <p className="eyebrow" style={{ color: "#059669" }}>ACCOUNT APPROVED BY CEO</p>
+          <p className="eyebrow" style={{ color: "#059669" }}>ACCOUNT APPROVED BY HR</p>
           <h1>Welcome to MetaMinds!</h1>
           <p style={{ fontSize: "13px", color: "#475569", lineHeight: 1.6, margin: "10px 0 16px" }}>
-            Your employee account has been reviewed and approved by the CEO! Your official Employee ID is displayed below and has also been sent directly to your registered email address (<strong>{submission.email}</strong>).
+            Your employee account has been reviewed and approved by HR! Your official Employee ID is displayed below and has also been sent directly to your registered email address (<strong>{submission.email}</strong>).
           </p>
 
           <div className="reference-box" style={{ background: "#f0fdf4", borderColor: "#86efac" }}>
@@ -157,15 +157,15 @@ export function ApplicationSubmittedScreen({
         <span className="success-icon">
           <Check size={28} />
         </span>
-        <p className="eyebrow">APPLICATION SUBMITTED · PENDING CEO APPROVAL</p>
+        <p className="eyebrow">APPLICATION SUBMITTED · PENDING HR APPROVAL</p>
         <h1>Employee Account Created Successfully!</h1>
         <p style={{ fontSize: "13px", color: "#475569", lineHeight: 1.6, margin: "10px 0 14px" }}>
-          Your employee account for <strong>{submission.position || "your position"}</strong> has been created and submitted for executive review.
+          Your employee account for <strong>{submission.position || "your position"}</strong> has been created and submitted for HR review.
         </p>
 
         <div className="status-live-pill">
           <span className="pulse-dot" />
-          <span>Awaiting CEO Approval</span>
+          <span>Awaiting HR Approval</span>
         </div>
 
         <div className="status-info-box">
@@ -185,11 +185,11 @@ export function ApplicationSubmittedScreen({
 
         <div className="submission-email-note">
           <Mail size={18} />
-          <span>The employee id will be sent to the email directly once your account is approved by the CEO.</span>
+          <span>The employee id will be sent to the email directly once your account is approved by HR.</span>
         </div>
 
         <p className="success-note" style={{ margin: "14px 0 18px", color: "#64748b", fontSize: "12px", lineHeight: 1.5 }}>
-          You do not need to refresh. As soon as the CEO approves your account, your Employee ID will be sent to your email and will appear right here automatically.
+          You do not need to refresh. As soon as HR approves your account, your Employee ID will be sent to your email and will appear right here automatically.
         </p>
 
         <div style={{ display: "flex", gap: "10px", justifyContent: "center" }}>

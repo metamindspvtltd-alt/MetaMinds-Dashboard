@@ -169,12 +169,18 @@ before(async () => {
   browser = await chromium.launch({
     channel: "chrome",
     headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
+    args: [
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
   });
 
   context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
   });
+  await context.grantPermissions(["camera"], { origin: baseUrl });
 
   page = await context.newPage();
 
@@ -756,9 +762,6 @@ test("Scenario 14 — 4-step registration requires a camera headshot, collects 6
   const invitationUrl = await inviteInput.inputValue();
   assert.match(invitationUrl, /[?&]invite=/);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
-  });
   await page.goto(invitationUrl);
   await page.getByRole("heading", { name: "Employee Application", exact: true }).waitFor({ state: "visible" });
   await page.locator(".notice-success").waitFor({ state: "visible" });
@@ -785,14 +788,14 @@ await page.getByLabel(/Emergency Contact Phone/i).fill("+91 98765 12346");
 await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 await page.locator(".form-error[role='alert']").waitFor({ state: "visible" });
 assert.match(await page.locator(".form-error[role='alert']").innerText(), /capture your profile headshot/i);
-const cameraFileChooserPromise = page.waitForEvent("filechooser");
 await page.locator(".photo-upload-btn", { hasText: "Open camera" }).click();
-const cameraFileChooser = await cameraFileChooserPromise;
-await cameraFileChooser.setFiles({
-  name: "registration-headshot.png",
-  mimeType: "image/png",
-  buffer: readFileSync(join(process.cwd(), "public", "Company_Logo.png")),
+await page.locator('video[aria-label="Live registration photo camera preview"]').waitFor({ state: "visible" });
+assert.equal(await page.locator('input[type="file"][capture]').count(), 0);
+await page.waitForFunction(() => {
+  const video = document.querySelector('video[aria-label="Live registration photo camera preview"]');
+  return video instanceof HTMLVideoElement && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
 });
+await page.getByRole("button", { name: "Capture photo" }).click();
 await page.getByAltText("Applicant headshot preview").waitFor({ state: "visible" });
 await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
@@ -823,7 +826,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
   // Check privacy acknowledgement first without uploading docs -> must reject with missing doc error
   await page.locator(".consent-row input[type='checkbox']").check();
-  await page.getByRole("button", { name: /Submit Application for CEO Approval/i }).click();
+  await page.getByRole("button", { name: /Submit Application for HR Approval/i }).click();
   await page.locator(".form-error[role='alert']").waitFor({ state: "visible" });
   assert.match(await page.locator(".form-error[role='alert']").innerText(), /10th \/ SSC Certificate/i);
 
@@ -841,7 +844,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
   await page.getByText("Encrypted Onboarding Document Verification (6 / 6 Attached)").waitFor({ state: "visible" });
   await page.locator("input[type='checkbox']").check();
-  await page.getByRole("button", { name: /Submit Application for CEO Approval/i }).click();
+  await page.getByRole("button", { name: /Submit Application for HR Approval/i }).click();
   await page.getByRole("button", { name: /Return to Sign In/i }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: /Return to Sign In/i }).click();
   db.prepare("UPDATE employee_applications SET photo_url = ? WHERE email = ? COLLATE NOCASE")
@@ -1414,9 +1417,6 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
   // Open invitation in registration view: verify Upload photograph is absent, Open camera exists, and Legal Name vs Emergency conflict blocks step 1
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
-  });
   await page.goto(inviteUrl);
   await page.getByRole("heading", { name: "Employee Application", exact: true }).waitFor({ state: "visible" });
   for (const width of [320, 375, 650]) {
@@ -1439,14 +1439,14 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.setViewportSize({ width: 1440, height: 900 });
   assert.equal(await page.getByRole("button", { name: /Upload photograph/i }).count(), 0);
   await page.locator(".photo-upload-btn", { hasText: "Open camera" }).waitFor({ state: "visible" });
-  const cameraFileChooserPromise = page.waitForEvent("filechooser");
   await page.locator(".photo-upload-btn", { hasText: "Open camera" }).click();
-  const cameraFileChooser = await cameraFileChooserPromise;
-  await cameraFileChooser.setFiles({
-    name: "registration-headshot.png",
-    mimeType: "image/png",
-    buffer: readFileSync(join(process.cwd(), "public", "Company_Logo.png")),
+  await page.locator('video[aria-label="Live registration photo camera preview"]').waitFor({ state: "visible" });
+  assert.equal(await page.locator('input[type="file"][capture]').count(), 0);
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video[aria-label="Live registration photo camera preview"]');
+    return video instanceof HTMLVideoElement && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
   });
+  await page.getByRole("button", { name: "Capture photo" }).click();
   await page.getByAltText("Applicant headshot preview").waitFor({ state: "visible" });
 
   await page.getByLabel(/Legal First Name/i).fill("Neha");
@@ -1459,11 +1459,11 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.getByLabel(/^District/i).fill("Hyderabad");
   await page.getByLabel(/^State/i).fill("Telangana");
   await page.getByLabel(/^Pincode/i).fill("500033");
-  await page.getByLabel(/Emergency Contact Name/i).fill("Neha");
+  await page.getByLabel(/Emergency Contact Name/i).fill("Neha Kulkarni");
   await page.getByLabel(/Relationship/i).fill("Self");
   await page.getByLabel(/Emergency Contact Phone/i).fill("+91 98765 22222");
   await page.getByRole("button", { name: /Continue to Next Step/i }).click();
-  await page.getByText(/Emergency contact name cannot match your legal first name/i).waitFor({ state: "visible" });
+  await page.getByText(/Emergency contact name must be different from your full name/i).waitFor({ state: "visible" });
 
   // Return to Login and test Office-Hours Authenticator for worker@metaminds.local + Edge Notification popup
   await page.getByRole("button", { name: "Back to sign in" }).click();
