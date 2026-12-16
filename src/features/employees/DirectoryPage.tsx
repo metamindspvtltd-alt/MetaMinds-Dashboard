@@ -528,7 +528,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                     <td>
                       <button
                         type="button"
-                        className="table-person"
+                        className="table-person directory-person"
                         onClick={(event) => {
                           event.stopPropagation();
                           setSelectedEmployeeId(person.id);
@@ -536,9 +536,9 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                       >
                         <UserAvatar
                           user={{ name: person.name, photoUrl: person.photoUrl }}
-                          className="tiny-avatar"
+                          className="tiny-avatar directory-person-avatar"
                         />
-                        <span>
+                        <span title={person.name}>
                           <strong>{person.name}</strong>
                         </span>
                       </button>

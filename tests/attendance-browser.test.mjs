@@ -662,6 +662,9 @@ test("Scenario 12 — Full-page profile editor and reason-only leave calendar wo
 await page.getByRole("heading", { name: "My Profile", exact: true }).waitFor({ state: "visible" });
   assert.equal(await page.locator(".workspace-panel:has-text('My account')").count(), 0);
   assert.equal(await page.locator(".hub-tabbar").count(), 0);
+  const employeeInformation = page.locator(".profile-info-subcard");
+  await employeeInformation.hover();
+  assert.equal(await employeeInformation.evaluate((element) => getComputedStyle(element).transform), "none");
 
   // Enter edit mode first
   await page.getByRole("button", { name: /Edit Profile/i }).click();
@@ -673,6 +676,11 @@ await page.getByRole("heading", { name: "My Profile", exact: true }).waitFor({ s
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
     "base64",
   );
+  await page.locator(".profile-hero-avatar-wrap").click();
+  const photoDialog = page.getByRole("dialog", { name: "Update your profile photo" });
+  await photoDialog.waitFor({ state: "visible" });
+  assert.equal(await photoDialog.getByRole("button", { name: "Take photo" }).count(), 1);
+  await photoDialog.getByRole("button", { name: "Choose image" }).click();
   await page.locator("#profile-photo-upload").setInputFiles({
     name: "avatar.png",
     mimeType: "image/png",
@@ -693,8 +701,9 @@ await page.locator(".profile-trigger").click();
   await page.locator(".profile-trigger").click();
   await page.locator(".profile-menu button").first().click(); 
 await page.locator(".profile-hero-avatar-img").waitFor({ state: "visible" });
-  await page.getByRole("button", { name: /Edit Profile/i }).click();
-  await page.getByRole("button", { name: "Remove" }).click();
+  await page.locator(".profile-hero-avatar-wrap").click();
+  const removePhotoDialog = page.getByRole("dialog", { name: "Update your profile photo" });
+  await removePhotoDialog.getByRole("button", { name: "Remove photo" }).click();
   await page.locator(".profile-hero-avatar-img").waitFor({ state: "hidden" });
   assert.equal(await page.locator(".profile-capsule-avatar").getAttribute("src"), "/default-avatar.svg");
 
@@ -940,9 +949,27 @@ test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, 
   await page.getByRole("heading", { name: "All team tasks", exact: true }).waitFor({ state: "visible" });
 
   // People Directory redesigned cards + EmployeeAttendanceDetail zero-gap topbar check
-  await page.locator(".side-nav button:has-text('People directory')").click();
-  await page.getByRole("heading", { name: "Create a team", exact: true }).waitFor({ state: "visible" });
-  await page.getByRole("heading", { name: "Assign access", exact: true }).waitFor({ state: "visible" });
+  const seededEmployee = db.prepare("SELECT id, full_name AS fullName FROM employees WHERE employee_id = ?").get("MM-2026-0001");
+  assert.ok(seededEmployee);
+  const longEmployeeName = "Yenuganti Naga Venkata Vijay Kumar";
+  db.prepare("UPDATE employees SET full_name = ? WHERE id = ?").run(longEmployeeName, seededEmployee.id);
+  try {
+    await page.locator(".side-nav button:has-text('People directory')").click();
+    await page.getByRole("heading", { name: "Create a team", exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("heading", { name: "Assign access", exact: true }).waitFor({ state: "visible" });
+    const longNameRow = page.locator("tbody tr.table-row-interactive", { hasText: longEmployeeName });
+    const directoryName = longNameRow.locator(".directory-person > span");
+    await directoryName.waitFor({ state: "visible" });
+    assert.equal(await directoryName.getAttribute("title"), longEmployeeName);
+    assert.equal(await directoryName.locator("strong").evaluate((element) => getComputedStyle(element).textOverflow), "ellipsis");
+    const directoryAvatar = await longNameRow.locator(".directory-person-avatar").boundingBox();
+    assert.ok(directoryAvatar && directoryAvatar.width >= 40 && directoryAvatar.height >= 40);
+  } finally {
+    db.prepare("UPDATE employees SET full_name = ? WHERE id = ?").run(seededEmployee.fullName, seededEmployee.id);
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await page.locator(".side-nav button:has-text('People directory')").click();
+  }
 
   // Open an employee attendance detail panel by clicking ANY cell in the directory row (not only Name)
   await page.locator("tbody tr.table-row-interactive td").nth(1).click();
