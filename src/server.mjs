@@ -12,7 +12,10 @@ import {
   EMAILJS_TEMPLATE_PARAMS_MAX_BYTES,
 } from "./emailjs-template-params.mjs";
 import { db, dataDir, encryptionKey } from "./database.mjs";
-import { saveEmployeeProfileSnapshot } from "./employee-profile-archive.mjs";
+import {
+  loadEmployeeProfileSnapshot,
+  saveEmployeeProfileSnapshot,
+} from "./employee-profile-archive.mjs";
 import {
   attendanceProgress,
   countWorkingDays,
@@ -904,6 +907,27 @@ function decryptPayload(value) {
   const decipher = createDecipheriv("aes-256-gcm", encryptionKey, iv);
   decipher.setAuthTag(tag);
   return JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8"));
+}
+
+function deleteApplicationCommunications(email, references, removeRecipientMessages = false) {
+  const applicationReferences = [...new Set(references.filter(Boolean))];
+  if (removeRecipientMessages && email) {
+    db.prepare("DELETE FROM email_outbox WHERE recipient = ? COLLATE NOCASE").run(email);
+  }
+  const reviewMessages = db.prepare(`
+    SELECT id, encrypted_payload AS encryptedPayload
+    FROM email_outbox
+    WHERE subject = 'Registration application requires review'
+  `).all();
+  for (const message of reviewMessages) {
+    const payload = decryptPayload(message.encryptedPayload);
+    if (typeof payload.text === "string" && applicationReferences.some((reference) => payload.text.includes(reference))) {
+      db.prepare("DELETE FROM email_outbox WHERE id = ?").run(message.id);
+    }
+  }
+  for (const reference of applicationReferences) {
+    db.prepare("DELETE FROM notifications WHERE instr(message, ?) > 0").run(reference);
+  }
 }
 
 function queueEmailMessage(recipient, subject, text, html, meta = null) {
@@ -3506,6 +3530,67 @@ async function route(req, res, context, body, url) {
     void drainOutbox();
     return { status: 200, body: result };
   }
+  const applicationDeleteMatch = path.match(/^\/api\/applications\/(\d+)$/);
+  if (method === "DELETE" && applicationDeleteMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const applicationId = requiredPositiveInteger(applicationDeleteMatch[1], "Application ID");
+    const application = db.prepare(`
+      SELECT id, reference, email, invitation_id AS invitationId, status
+      FROM employee_applications
+      WHERE id = ?
+    `).get(applicationId);
+    if (!application) {
+      const previousDeletion = db.prepare(`
+        SELECT id FROM audit_logs
+        WHERE action = 'application.rejected_deleted'
+          AND entity_type = 'application'
+          AND entity_id = ?
+      `).get(String(applicationId));
+      if (!previousDeletion) fail(404, "Application not found.");
+      db.exec("PRAGMA secure_delete = ON");
+      const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+      if (checkpoint?.busy !== 0) {
+        fail(503, "Application data was removed, but SQLite could not securely purge its write-ahead log. Retry the delete action.");
+      }
+      return { status: 200, body: { ok: true, id: applicationId, alreadyDeleted: true } };
+    }
+    if (application.status !== "rejected") {
+      fail(409, "Only rejected applications can be permanently deleted.");
+    }
+
+    db.exec("PRAGMA secure_delete = ON");
+    withTransaction(() => {
+      db.prepare("DELETE FROM application_documents WHERE application_id = ?").run(applicationId);
+      if (application.invitationId) {
+        db.prepare("DELETE FROM application_verifications WHERE invitation_id = ?").run(application.invitationId);
+      }
+      db.prepare("DELETE FROM employee_applications WHERE id = ?").run(applicationId);
+      if (application.invitationId) {
+        db.prepare("DELETE FROM application_invitations WHERE id = ?").run(application.invitationId);
+      }
+
+      const remainingApplications = db.prepare(
+        "SELECT COUNT(*) AS count FROM employee_applications WHERE email = ? COLLATE NOCASE",
+      ).get(application.email).count;
+      const remainingInvitations = db.prepare(
+        "SELECT COUNT(*) AS count FROM application_invitations WHERE email = ? COLLATE NOCASE",
+      ).get(application.email).count;
+      const existingUser = db.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").get(application.email);
+      if (!remainingApplications && !remainingInvitations && !existingUser) {
+        db.prepare("DELETE FROM application_verifications WHERE email = ? COLLATE NOCASE").run(application.email);
+        db.prepare("DELETE FROM email_outbox WHERE recipient = ? COLLATE NOCASE").run(application.email);
+      }
+      deleteApplicationCommunications(application.email, [application.reference]);
+      audit(user.user_id, "application.rejected_deleted", "application", applicationId);
+    });
+
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    if (checkpoint?.busy !== 0) {
+      fail(503, "Application data was deleted, but SQLite could not securely purge its write-ahead log. Retry the delete action.");
+    }
+    return { status: 200, body: { ok: true, id: applicationId, alreadyDeleted: false } };
+  }
   if (method === "GET" && path === "/api/employees") {
     const user = requireUser(context);
     if (!["ceo", "hr", "team_lead", "employee"].includes(user.role)) fail(403, "Not authorized.");
@@ -3625,14 +3710,16 @@ async function route(req, res, context, body, url) {
     const employeeId = requiredPositiveInteger(employeeArchiveMatch[1], "Employee ID");
     const employee = db.prepare(`
       SELECT e.id, e.employee_id AS employeeCode, e.full_name AS fullName,
-             e.employment_type AS employmentType, e.position,
-             e.proposed_joining_date AS proposedJoiningDate, e.photo_url AS photoUrl,
-             e.phone, e.archived_at AS archivedAt, d.name AS department, t.name AS team,
-             u.id AS userId, u.email, u.role, u.active, u.restricted_at AS restrictedAt
+             e.employment_type AS employmentType, e.position, e.department_id AS departmentId,
+             e.team_id AS teamId, e.proposed_joining_date AS proposedJoiningDate,
+             e.photo_url AS photoUrl, e.first_name AS firstName, e.last_name AS lastName,
+             e.phone, e.discussed_salary AS discussedSalary, e.education, e.work_mode AS workMode,
+             e.archived_at AS archivedAt, u.id AS userId, u.email, u.password_hash AS passwordHash,
+             u.role, u.active, u.restricted_at AS restrictedAt,
+             u.totp_secret_enc AS totpSecretEnc, u.totp_confirmed AS totpConfirmed,
+             u.totp_verified_date AS totpVerifiedDate
       FROM employees e
       JOIN users u ON u.id = e.user_id
-      LEFT JOIN departments d ON d.id = e.department_id
-      LEFT JOIN teams t ON t.id = e.team_id
       WHERE e.id = ?
     `).get(employeeId);
     if (!employee) fail(404, "Employee not found.");
@@ -3643,47 +3730,135 @@ async function route(req, res, context, body, url) {
     }
 
     const archivedAt = timestamp();
-    saveEmployeeProfileSnapshot(employeeId, archivedAt, user.user_id, {
-      employeeId: employee.employeeCode,
-      fullName: employee.fullName,
-      email: employee.email,
-      employmentType: employee.employmentType,
-      position: employee.position,
-      department: employee.department,
-      team: employee.team,
-      proposedJoiningDate: employee.proposedJoiningDate,
-      phone: employee.phone,
-      photoUrl: employee.photoUrl,
-    });
+    const anonymizedEmail = `former-employee-${employee.userId}@redacted.invalid`;
+    const profileAlreadyAnonymized = employee.email === anonymizedEmail && employee.fullName === "Former Employee";
+    let profile = profileAlreadyAnonymized ? loadEmployeeProfileSnapshot(employeeId) : null;
+    if (profileAlreadyAnonymized && profile?.version !== 2) {
+      fail(409, "The encrypted employee profile needed for a safe retry is missing or invalid.");
+    }
+    if (!profile) {
+      const selfProfile = db.prepare(`
+        SELECT phone, address, emergency_name AS emergencyName,
+               emergency_relationship AS emergencyRelationship, emergency_phone AS emergencyPhone,
+               updated_at AS updatedAt
+        FROM employee_self_profiles
+        WHERE employee_id = ?
+      `).get(employeeId) ?? null;
+      const emergencyContacts = db.prepare(`
+        SELECT name, relationship, phone
+        FROM employee_emergency_contacts
+        WHERE employee_id = ?
+        ORDER BY id
+      `).all(employeeId);
+      const skills = db.prepare(`
+        SELECT skill FROM employee_skills WHERE employee_id = ? ORDER BY skill COLLATE NOCASE
+      `).all(employeeId).map((row) => row.skill);
+      const hadTeamMembership = Boolean(db.prepare(
+        "SELECT 1 FROM team_members WHERE employee_id = ?",
+      ).get(employeeId));
+      profile = {
+        version: 2,
+        employee: {
+          employeeId: employee.employeeCode,
+          fullName: employee.fullName,
+          employmentType: employee.employmentType,
+          position: employee.position,
+          departmentId: employee.departmentId,
+          teamId: employee.teamId,
+          hadTeamMembership,
+          proposedJoiningDate: employee.proposedJoiningDate,
+          photoUrl: employee.photoUrl,
+          firstName: employee.firstName,
+          lastName: employee.lastName,
+          phone: employee.phone,
+          discussedSalary: employee.discussedSalary,
+          education: employee.education,
+          workMode: employee.workMode,
+        },
+        user: {
+          email: employee.email,
+          passwordHash: employee.passwordHash,
+          restrictedAt: employee.restrictedAt,
+          totpSecretEnc: employee.totpSecretEnc,
+          totpConfirmed: employee.totpConfirmed,
+          totpVerifiedDate: employee.totpVerifiedDate,
+        },
+        selfProfile,
+        emergencyContacts,
+        skills,
+      };
+    }
+    const originalEmail = profile.user.email;
+    if (typeof originalEmail !== "string" || !originalEmail) {
+      fail(409, "The encrypted employee profile does not contain a recoverable account email.");
+    }
+    saveEmployeeProfileSnapshot(employeeId, archivedAt, user.user_id, profile);
+
     db.exec("PRAGMA secure_delete = ON");
     withTransaction(() => {
+      const applications = db.prepare(`
+        SELECT id, reference
+        FROM employee_applications
+        WHERE email = ? COLLATE NOCASE
+      `).all(originalEmail);
+      const applicationReferences = applications.map((application) => application.reference);
+      const invitationIds = db.prepare(`
+        SELECT id FROM application_invitations WHERE email = ? COLLATE NOCASE
+      `).all(originalEmail).map((invitation) => invitation.id);
       db.prepare(`
         DELETE FROM application_documents
         WHERE application_id IN (
           SELECT id FROM employee_applications WHERE email = ? COLLATE NOCASE
         )
-      `).run(employee.email);
+      `).run(originalEmail);
+      db.prepare("DELETE FROM application_verifications WHERE email = ? COLLATE NOCASE").run(originalEmail);
+      for (const invitationId of invitationIds) {
+        db.prepare("DELETE FROM application_verifications WHERE invitation_id = ?").run(invitationId);
+      }
+      db.prepare("DELETE FROM employee_applications WHERE email = ? COLLATE NOCASE").run(originalEmail);
+      db.prepare("DELETE FROM application_invitations WHERE email = ? COLLATE NOCASE").run(originalEmail);
+      deleteApplicationCommunications(originalEmail, applicationReferences, true);
+
+      db.prepare("DELETE FROM employee_self_profiles WHERE employee_id = ?").run(employeeId);
+      db.prepare("DELETE FROM employee_emergency_contacts WHERE employee_id = ?").run(employeeId);
+      db.prepare("DELETE FROM employee_skills WHERE employee_id = ?").run(employeeId);
+      db.prepare("DELETE FROM notifications WHERE user_id = ? OR actor_employee_id = ?")
+        .run(employee.userId, employeeId);
+      db.prepare("DELETE FROM activation_tokens WHERE user_id = ?").run(employee.userId);
+      db.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").run(employee.userId);
+      db.prepare("DELETE FROM login_authenticator_challenges WHERE user_id = ?").run(employee.userId);
+      db.prepare("DELETE FROM password_change_challenges WHERE user_id = ?").run(employee.userId);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(employee.userId);
+      db.prepare("DELETE FROM team_members WHERE employee_id = ?").run(employeeId);
       db.prepare(`
-        UPDATE employee_applications
-        SET education_10th_doc = NULL,
-            education_inter_doc = NULL,
-            education_higher_doc = NULL,
-            pan_front = NULL,
-            pan_back = NULL,
-            aadhar_front = NULL,
-            aadhar_back = NULL
-        WHERE email = ? COLLATE NOCASE
-      `).run(employee.email);
+        UPDATE employees
+        SET full_name = 'Former Employee',
+            first_name = '',
+            last_name = '',
+            position = 'Archived',
+            department_id = NULL,
+            team_id = NULL,
+            photo_url = NULL,
+            phone = '',
+            discussed_salary = '',
+            education = '',
+            work_mode = ''
+        WHERE id = ?
+      `).run(employeeId);
+      db.prepare(`
+        UPDATE users
+        SET email = ?, password_hash = NULL, active = 0, restricted_at = COALESCE(restricted_at, ?),
+            totp_secret_enc = NULL, totp_confirmed = 0, totp_verified_date = NULL
+        WHERE id = ?
+      `).run(anonymizedEmail, archivedAt, employee.userId);
     });
     const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
     if (checkpoint?.busy !== 0) {
-      fail(503, "KYC records were removed, but SQLite could not securely purge its write-ahead log. Retry the archive action.");
+      fail(503, "The employee profile was anonymized, but SQLite could not securely purge its write-ahead log. Retry the archive action.");
     }
     withTransaction(() => {
       db.prepare("UPDATE employees SET archived_at = ? WHERE id = ? AND archived_at IS NULL")
         .run(archivedAt, employeeId);
-      db.prepare("DELETE FROM team_members WHERE employee_id = ?").run(employeeId);
-      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(employee.userId);
       audit(user.user_id, "employee.archived", "employee", employeeId, {
         employeeCode: employee.employeeCode,
       });
@@ -3696,7 +3871,8 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo");
     const employeeId = requiredPositiveInteger(employeeUnarchiveMatch[1], "Employee ID");
     const employee = db.prepare(`
-      SELECT e.employee_id AS employeeCode, e.archived_at AS archivedAt, u.role
+      SELECT e.employee_id AS employeeCode, e.full_name AS fullName,
+             e.archived_at AS archivedAt, u.id AS userId, u.email, u.role
       FROM employees e
       JOIN users u ON u.id = e.user_id
       WHERE e.id = ?
@@ -3704,11 +3880,106 @@ async function route(req, res, context, body, url) {
     if (!employee) fail(404, "Employee not found.");
     if (employee.role === "ceo") fail(403, "Admin access is managed separately.");
     if (!employee.archivedAt) fail(409, "This employee is not archived.");
-    db.prepare("UPDATE employees SET archived_at = NULL WHERE id = ?").run(employeeId);
-    audit(user.user_id, "employee.unarchived", "employee", employeeId, {
-      employeeCode: employee.employeeCode,
+    const anonymizedEmail = `former-employee-${employee.userId}@redacted.invalid`;
+    const profile = employee.email === anonymizedEmail && employee.fullName === "Former Employee"
+      ? loadEmployeeProfileSnapshot(employeeId)
+      : null;
+    if (employee.email === anonymizedEmail && profile?.version !== 2) {
+      fail(409, "The encrypted employee profile needed to restore this archived employee is missing or invalid.");
+    }
+    if (profile) {
+      const originalEmailOwner = db.prepare(
+        "SELECT id FROM users WHERE email = ? COLLATE NOCASE AND id <> ?",
+      ).get(profile.user.email, employee.userId);
+      if (originalEmailOwner) fail(409, "The employee's original email is now assigned to another account.");
+      const departmentId = profile.employee.departmentId &&
+        db.prepare("SELECT id FROM departments WHERE id = ?").get(profile.employee.departmentId)
+        ? profile.employee.departmentId
+        : null;
+      const teamId = profile.employee.teamId &&
+        db.prepare("SELECT id FROM teams WHERE id = ?").get(profile.employee.teamId)
+        ? profile.employee.teamId
+        : null;
+      withTransaction(() => {
+        db.prepare(`
+          UPDATE employees
+          SET full_name = ?, employment_type = ?, position = ?, department_id = ?, team_id = ?,
+              proposed_joining_date = ?, photo_url = ?, first_name = ?, last_name = ?, phone = ?,
+              discussed_salary = ?, education = ?, work_mode = ?, archived_at = NULL
+          WHERE id = ?
+        `).run(
+          profile.employee.fullName,
+          profile.employee.employmentType,
+          profile.employee.position,
+          departmentId,
+          teamId,
+          profile.employee.proposedJoiningDate,
+          profile.employee.photoUrl,
+          profile.employee.firstName,
+          profile.employee.lastName,
+          profile.employee.phone,
+          profile.employee.discussedSalary,
+          profile.employee.education,
+          profile.employee.workMode,
+          employeeId,
+        );
+        db.prepare(`
+          UPDATE users
+          SET email = ?, password_hash = ?, active = 0, restricted_at = ?,
+              totp_secret_enc = ?, totp_confirmed = ?, totp_verified_date = ?
+          WHERE id = ?
+        `).run(
+          profile.user.email,
+          profile.user.passwordHash,
+          profile.user.restrictedAt,
+          profile.user.totpSecretEnc,
+          profile.user.totpConfirmed,
+          profile.user.totpVerifiedDate,
+          employee.userId,
+        );
+        if (profile.selfProfile) {
+          db.prepare(`
+            INSERT INTO employee_self_profiles (
+              employee_id, phone, address, emergency_name, emergency_relationship, emergency_phone, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            employeeId,
+            profile.selfProfile.phone,
+            profile.selfProfile.address,
+            profile.selfProfile.emergencyName,
+            profile.selfProfile.emergencyRelationship,
+            profile.selfProfile.emergencyPhone,
+            profile.selfProfile.updatedAt,
+          );
+        }
+        const insertEmergencyContact = db.prepare(`
+          INSERT INTO employee_emergency_contacts(employee_id, name, relationship, phone)
+          VALUES (?, ?, ?, ?)
+        `);
+        for (const contact of profile.emergencyContacts) {
+          insertEmergencyContact.run(employeeId, contact.name, contact.relationship, contact.phone);
+        }
+        const insertSkill = db.prepare("INSERT INTO employee_skills(employee_id, skill) VALUES (?, ?)");
+        for (const skill of profile.skills) insertSkill.run(employeeId, skill);
+        if (profile.employee.hadTeamMembership && teamId) {
+          db.prepare("INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)").run(teamId, employeeId);
+        }
+        audit(user.user_id, "employee.unarchived", "employee", employeeId, {
+          employeeCode: employee.employeeCode,
+        });
+      });
+      return {
+        status: 200,
+        body: { ok: true, id: employeeId, archivedAt: null, name: profile.employee.fullName },
+      };
+    }
+    withTransaction(() => {
+      db.prepare("UPDATE employees SET archived_at = NULL WHERE id = ?").run(employeeId);
+      audit(user.user_id, "employee.unarchived", "employee", employeeId, {
+        employeeCode: employee.employeeCode,
+      });
     });
-    return { status: 200, body: { ok: true, id: employeeId, archivedAt: null } };
+    return { status: 200, body: { ok: true, id: employeeId, archivedAt: null, name: employee.fullName } };
   }
   if (method === "GET" && path === "/api/attendance/analytics") {
     const user = requireUser(context);

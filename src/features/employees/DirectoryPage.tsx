@@ -266,12 +266,22 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
         { method: "POST", body: JSON.stringify({}) },
       );
       setRows((current) =>
-        current.map((row) => row.id === person.id ? { ...row, archivedAt: result.archivedAt } : row),
+        current.map((row) => row.id === person.id
+          ? {
+            ...row,
+            name: "Former Employee",
+            position: "Archived",
+            department: null,
+            team: null,
+            photoUrl: null,
+            archivedAt: result.archivedAt,
+          }
+          : row),
       );
       setConfirmArchiveEmployeeId(null);
       setDirectorySection("archived");
       window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
-      notify(`${person.name} was archived. Their profile and history were retained.`);
+      notify("The employee's identifying profile and KYC data were anonymized. Operational history was retained.");
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to archive this employee.", "error");
     } finally {
@@ -283,16 +293,14 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     event.stopPropagation();
     setRestrictBusyEmployeeId(person.id);
     try {
-      await api(`/api/employees/${person.id}/unarchive`, {
+      const result = await api<{ name: string }>(`/api/employees/${person.id}/unarchive`, {
         method: "POST",
         body: JSON.stringify({}),
       });
-      setRows((current) =>
-        current.map((row) => row.id === person.id ? { ...row, archivedAt: null } : row),
-      );
+      await load();
       setDirectorySection("restricted");
       window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
-      notify(`${person.name} was returned to the restricted employees section.`);
+      notify(`${result.name || person.name} was returned to the restricted employees section.`);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to restore this employee to the directory.", "error");
     } finally {
@@ -689,7 +697,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                                 className="inline-link is-danger-link"
                                 disabled={restrictBusyEmployeeId !== null}
                                 aria-label={`Archive employee ${person.name}`}
-                                title="Remove from the directory while retaining profile and history"
+                                title="Remove identifying profile data and KYC documents while retaining operational history"
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   setConfirmArchiveEmployeeId(person.id);

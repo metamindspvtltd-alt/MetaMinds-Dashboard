@@ -18354,6 +18354,31 @@ label.consent-row input[type="checkbox"] {
   text-decoration: none;
 }
 
+.apps-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: max-content;
+}
+
+.application-delete-button {
+  width: 34px;
+  height: 34px;
+  color: #be123c;
+}
+
+.application-delete-button:hover:not(:disabled) {
+  color: #9f1239;
+  background: #fff1f2;
+}
+
+.application-delete-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .directory-account-cell {
   display: inline-flex;
   flex-direction: column;

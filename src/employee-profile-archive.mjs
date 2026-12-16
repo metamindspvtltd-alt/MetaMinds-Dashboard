@@ -1,6 +1,6 @@
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
-import { createCipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { dataDir, encryptionKey } from "./database.mjs";
 
@@ -24,6 +24,16 @@ function encryptProfile(profile) {
   return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join(".");
 }
 
+function decryptProfile(value) {
+  const parts = value.split(".");
+  if (parts.length !== 3) throw new Error("Employee profile archive entry is invalid.");
+  const [iv, tag, encrypted] = parts.map((part) => Buffer.from(part, "base64url"));
+  if (iv.length !== 12 || tag.length !== 16) throw new Error("Employee profile archive entry is invalid.");
+  const decipher = createDecipheriv("aes-256-gcm", encryptionKey, iv);
+  decipher.setAuthTag(tag);
+  return JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8"));
+}
+
 export function saveEmployeeProfileSnapshot(employeeRowId, archivedAt, archivedBy, profile) {
   archiveDb.prepare(`
     INSERT INTO employee_profile_snapshots (
@@ -34,4 +44,13 @@ export function saveEmployeeProfileSnapshot(employeeRowId, archivedAt, archivedB
       archived_by = excluded.archived_by,
       encrypted_profile = excluded.encrypted_profile
   `).run(employeeRowId, archivedAt, archivedBy, encryptProfile(profile));
+}
+
+export function loadEmployeeProfileSnapshot(employeeRowId) {
+  const snapshot = archiveDb.prepare(`
+    SELECT encrypted_profile AS encryptedProfile
+    FROM employee_profile_snapshots
+    WHERE employee_row_id = ?
+  `).get(employeeRowId);
+  return snapshot ? decryptProfile(snapshot.encryptedProfile) : null;
 }
