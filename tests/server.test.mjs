@@ -155,7 +155,6 @@ function buildSyntheticDocuments() {
     educationInterDoc: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "inter-cert.pdf" },
     educationHigherDoc: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "ug-cert.pdf" },
     panFront: { dataUrl: SAMPLE_PNG_DATA_URL, fileName: "pan-front.png" },
-    panBack: { dataUrl: SAMPLE_PNG_DATA_URL, fileName: "pan-back.png" },
     aadharFront: { dataUrl: SAMPLE_PNG_DATA_URL, fileName: "aadhaar-front.png" },
     aadharBack: { dataUrl: SAMPLE_PNG_DATA_URL, fileName: "aadhaar-back.png" },
   };
@@ -228,6 +227,7 @@ async function submitVerifiedApplication({ jar, csrf, name, email, employmentTyp
     education: "Synthetic test qualification",
     privacyAcknowledged: true,
     password: "Synthetic strong password 4321!",
+    photoUrl: SAMPLE_PNG_DATA_URL,
     ...buildSyntheticDocuments(),
     ...extraFields,
   };
@@ -612,7 +612,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(application.status, 201);
   assert.match(application.payload.reference, /^MM-APP-[A-F0-9]{32}$/);
   const storedDocs = adminDb.prepare("SELECT doc_type, encrypted_content FROM application_documents WHERE application_id = ?").all(application.payload.id);
-  assert.equal(storedDocs.length, 7);
+  assert.equal(storedDocs.length, 6);
   for (const storedDoc of storedDocs) {
     assert.ok(storedDoc.encrypted_content);
     assert.equal(storedDoc.encrypted_content.includes(SAMPLE_PNG_DATA_URL), false);
@@ -674,7 +674,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   assert.equal(approvedApplications.payload.length, 1);
   assert.equal("panFront" in approvedApplications.payload[0], false);
   assert.equal("aadharFront" in approvedApplications.payload[0], false);
-  assert.equal(approvedApplications.payload[0].documents.length, 7);
+  assert.equal(approvedApplications.payload[0].documents.length, 6);
   assert.equal("dataUrl" in approvedApplications.payload[0].documents[0], false);
 
   const ceoViewedDoc = await request(`/api/applications/${application.payload.id}/documents/panFront`, { jar: adminJar });
@@ -687,7 +687,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   const approvedEmpRow = adminDb.prepare("SELECT id FROM employees WHERE user_id = ?").get(provisioned.id);
   const ceoEmpDocs = await request(`/api/employees/${approvedEmpRow.id}/documents`, { jar: adminJar });
   assert.equal(ceoEmpDocs.status, 200);
-  assert.equal(ceoEmpDocs.payload.documents.length, 7);
+  assert.equal(ceoEmpDocs.payload.documents.length, 6);
   assert.equal("dataUrl" in ceoEmpDocs.payload.documents[0], false);
   const ceoViewedEmpDoc = await request(`/api/employees/${approvedEmpRow.id}/documents/panFront`, { jar: adminJar });
   assert.equal(ceoViewedEmpDoc.status, 200);
@@ -1179,7 +1179,7 @@ test("self-service profile is owner-scoped and personal leave follows the one-da
   assert.equal(reloaded.payload.phone, "+91 98765 43210");
   assert.equal(reloaded.payload.address, "Hyderabad, India");
   assert.equal(reloaded.payload.email, "applicant@example.test");
-  assert.equal(reloaded.payload.photoUrl, null);
+  assert.equal(reloaded.payload.photoUrl, SAMPLE_PNG_DATA_URL);
 
   const samplePngDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const badPhoto = await request("/api/me/profile/photo", {

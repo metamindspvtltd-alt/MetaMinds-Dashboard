@@ -70,13 +70,6 @@ const DOCUMENT_SPECS: Array<{
     icon: <CreditCard size={16} />,
   },
   {
-    key: "panBack",
-    group: "identity",
-    label: "PAN Card (Back)",
-    helper: "Upload the back side of your PAN card.",
-    icon: <CreditCard size={16} />,
-  },
-  {
     key: "aadharFront",
     group: "identity",
     label: "Aadhaar Card (Front)",
@@ -541,6 +534,13 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [internAgreementOpen, setInternAgreementOpen] = useState(false);
+  const requiredDocumentSpecs = DOCUMENT_SPECS.filter((spec) =>
+    spec.group !== "intern" || (
+      form.employmentType === "intern"
+      && form.internExperienceLevel === "experienced"
+    )
+  );
+  const attachedRequiredDocumentCount = requiredDocumentSpecs.filter((spec) => documents[spec.key]).length;
 
   const passwordStrength = useMemo(() => {
     const pwd = form.password;
@@ -795,6 +795,9 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         if (!form.firstName.trim() || !form.lastName.trim()) {
           throw new Error("Please enter your legal first name and last name.");
         }
+        if (!form.photoUrl) {
+          throw new Error("Open the camera and capture your profile headshot before continuing.");
+        }
         if (!form.phone.trim()) {
           throw new Error("Please enter your mobile phone number.");
         }
@@ -885,13 +888,9 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         return;
       }
       // Step 4: Validate required encrypted onboarding documents and privacy acknowledgement.
-      const missingDocs = DOCUMENT_SPECS.filter((spec) =>
-        !documents[spec.key]
-        && (spec.group !== "intern" || (
-          form.employmentType === "intern"
-          && form.internExperienceLevel === "experienced"
-        ))
-      ).map((spec) => spec.label);
+      const missingDocs = requiredDocumentSpecs
+        .filter((spec) => !documents[spec.key])
+        .map((spec) => spec.label);
       if (missingDocs.length > 0) {
         throw new Error(`Please upload all required documents: ${missingDocs.join(", ")}.`);
       }
@@ -1264,8 +1263,8 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 className={`photo-card-box full-width ${form.photoUrl ? "photo-card-filled" : ""}`}
               >
                 <div className="photo-card-head">
-                  <span className="photo-field-label">Profile Photograph (Headshot)</span>
-                  <p className="photo-field-desc">Capture a live passport-style headshot using your camera for your official ID card and team directory. You can update it later in your Profile.</p>
+                  <span className="photo-field-label">Profile Photograph (Headshot) <b>*</b></span>
+                  <p className="photo-field-desc">Open your camera and capture a live passport-style headshot. After approval, you can change it from your Profile.</p>
                 </div>
 
                 <div className="photo-card-body">
@@ -1319,16 +1318,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                         <Camera size={14} />
                         {form.photoUrl ? "Retake photo" : "Open camera"}
                       </Button>
-                      {form.photoUrl && (
-                        <Button
-                          type="button"
-                          variant="quiet"
-                          className="photo-remove-btn"
-                          onClick={() => update("photoUrl", "")}
-                        >
-                          <X size={14} /> Remove
-                        </Button>
-                      )}
                     </div>
                     {showCamera && (
                       <div className="registration-camera-panel" style={{ marginTop: 12, width: "min(100%, 420px)" }}>
@@ -1340,7 +1329,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                               variant="secondary"
                               onClick={() => mobileCameraInputRef.current?.click()}
                             >
-                              <Camera size={14} /> Use device camera / photo
+                              <Camera size={14} /> Open device camera
                             </Button>
                           </>
                         ) : (
@@ -1625,8 +1614,8 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
               <div className="full-width kyc-notice-box">
                 <ShieldCheck size={20} aria-hidden="true" />
                 <div>
-                  <strong>Encrypted Onboarding Document Verification ({Object.values(documents).filter(Boolean).length} / 7 Attached)</strong>
-                  <p>Upload your 10th, Intermediate, UG certificates, PAN Card (front &amp; back), and Aadhaar Card (front &amp; back). Files are encrypted with AES-256-GCM at rest and accessible only to the CEO during review.</p>
+                  <strong>Encrypted Onboarding Document Verification ({attachedRequiredDocumentCount} / {requiredDocumentSpecs.length} Attached)</strong>
+                  <p>Upload your 10th, Intermediate, UG certificates, PAN Card (front), and Aadhaar Card (front &amp; back). Files are encrypted with AES-256-GCM at rest and accessible only to the CEO during review.</p>
                 </div>
               </div>
               <label className="full-width">
@@ -1670,7 +1659,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 </div>
               </div>
               <div className="full-width">
-                <h3 className="doc-section-heading">PAN &amp; Aadhaar Verification (Front &amp; Back)</h3>
+                <h3 className="doc-section-heading">PAN &amp; Aadhaar Verification</h3>
                 <div className="doc-grid">
                   {DOCUMENT_SPECS.filter((spec) => spec.group === "identity").map((spec) => (
                     <DocumentUploadBox

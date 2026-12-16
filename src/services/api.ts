@@ -43,6 +43,14 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     }
   }
 
+  if (
+    response.status === 401 &&
+    !["/api/auth/login", "/api/auth/logout", "/api/auth/me"].includes(path) &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new Event("metaminds:session-expired"));
+  }
+
   if (!response.ok) {
     const error = typeof payload.error === "string"
       ? payload.error

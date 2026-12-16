@@ -734,7 +734,7 @@ test("Scenario 13 — Calendar highlights company-local today and restores it af
   assert.ok(serverSnapshot.holidays.some((entry) => entry.name === "Bhogi"));
 });
 
-test("Scenario 14 — 4-step registration collects 7 required encrypted documents and CEO can inspect & approve", async () => {
+test("Scenario 14 — 4-step registration requires a camera headshot, collects 6 encrypted documents, and CEO can inspect & approve", async () => {
   await page.goto(`${baseUrl}/employee/`);
   await page.waitForLoadState("networkidle");
   if (await page.locator(".sidebar-logout").count()) {
@@ -756,6 +756,9 @@ test("Scenario 14 — 4-step registration collects 7 required encrypted document
   const invitationUrl = await inviteInput.inputValue();
   assert.match(invitationUrl, /[?&]invite=/);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+  });
   await page.goto(invitationUrl);
   await page.getByRole("heading", { name: "Employee Application", exact: true }).waitFor({ state: "visible" });
   await page.locator(".notice-success").waitFor({ state: "visible" });
@@ -779,6 +782,18 @@ await page.getByLabel(/Contact Phone \/ Mobile Number/i).fill("+91 98765 12345")
 await page.getByLabel(/Emergency Contact Name/i).fill("Ramesh Nair");
 await page.getByLabel(/Relationship/i).fill("Father");
 await page.getByLabel(/Emergency Contact Phone/i).fill("+91 98765 12346");
+await page.getByRole("button", { name: /Continue to Next Step/i }).click();
+await page.locator(".form-error[role='alert']").waitFor({ state: "visible" });
+assert.match(await page.locator(".form-error[role='alert']").innerText(), /capture your profile headshot/i);
+const cameraFileChooserPromise = page.waitForEvent("filechooser");
+await page.locator(".photo-upload-btn", { hasText: "Open camera" }).click();
+const cameraFileChooser = await cameraFileChooserPromise;
+await cameraFileChooser.setFiles({
+  name: "registration-headshot.png",
+  mimeType: "image/png",
+  buffer: readFileSync(join(process.cwd(), "public", "Company_Logo.png")),
+});
+await page.getByAltText("Applicant headshot preview").waitFor({ state: "visible" });
 await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
   assert.equal(await page.getByLabel(/Invited Email/i).inputValue(), "priya.nair@example.test");
@@ -804,7 +819,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
   await page.getByText(/Encrypted Onboarding Document Verification/i).waitFor({ state: "visible" });
-  assert.equal(await page.locator(".doc-box").count(), 7);
+  assert.equal(await page.locator(".doc-box").count(), 6);
 
   // Check privacy acknowledgement first without uploading docs -> must reject with missing doc error
   await page.locator(".consent-row input[type='checkbox']").check();
@@ -821,11 +836,10 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.locator("#doc-educationInterDoc").setInputFiles({ name: "inter.pdf", mimeType: "application/pdf", buffer: pdfBytes });
   await page.locator("#doc-educationHigherDoc").setInputFiles({ name: "ug.pdf", mimeType: "application/pdf", buffer: pdfBytes });
   await page.locator("#doc-panFront").setInputFiles({ name: "pan-front.png", mimeType: "image/png", buffer: pngBytes });
-  await page.locator("#doc-panBack").setInputFiles({ name: "pan-back.png", mimeType: "image/png", buffer: pngBytes });
   await page.locator("#doc-aadharFront").setInputFiles({ name: "aadhaar-front.png", mimeType: "image/png", buffer: pngBytes });
   await page.locator("#doc-aadharBack").setInputFiles({ name: "aadhaar-back.png", mimeType: "image/png", buffer: pngBytes });
 
-  await page.getByText("Encrypted Onboarding Document Verification (7 / 7 Attached)").waitFor({ state: "visible" });
+  await page.getByText("Encrypted Onboarding Document Verification (6 / 6 Attached)").waitFor({ state: "visible" });
   await page.locator("input[type='checkbox']").check();
   await page.getByRole("button", { name: /Submit Application for CEO Approval/i }).click();
   await page.getByRole("button", { name: /Return to Sign In/i }).waitFor({ state: "visible" });
@@ -850,7 +864,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   assert.equal(await photoDialog.locator("a[download], button:has-text('Download')").count(), 0);
   await photoDialog.getByRole("button", { name: "Close profile photo" }).click();
   await photoDialog.waitFor({ state: "hidden" });
-  await page.getByText("7 / 7 Attached").waitFor({ state: "visible" });
+  await page.getByText("6 / 6 Attached").waitFor({ state: "visible" });
   const modalPhotoButton = page.locator(".modal-photo-image-button");
   await modalPhotoButton.click();
   await photoDialog.waitFor({ state: "visible" });
@@ -956,7 +970,7 @@ test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, 
     await page.getByRole("button", { name: "Documents", exact: true }).click();
     await page.locator(".emp-docs-drawer").waitFor({ state: "visible" });
     await page.locator(".emp-doc-item").first().waitFor({ state: "visible", timeout: 10000 });
-    assert.equal(await page.locator(".emp-doc-item").count(), 7);
+    assert.equal(await page.locator(".emp-doc-item").count(), 6);
     await page.locator(".emp-doc-item", { hasText: "PAN Card (Front)" }).getByRole("button", { name: "View" }).click();
     const inlineImg = page.locator(".emp-doc-inline-preview .doc-inspector-img");
     await inlineImg.waitFor({ state: "visible" });
@@ -2601,7 +2615,7 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
   }
 });
 
-test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore work cleanly in browser", async () => {
+test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and session revocation work in browser", async () => {
   const adminContext = await browser.newContext({ viewport: { width: 1366, height: 860 } });
   const candidateContext = await browser.newContext({ viewport: { width: 1280, height: 780 } });
   try {
@@ -2739,20 +2753,35 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
       0,
     );
 
-    // 3. People Directory: Restrict employee -> anonymize profile -> return and restore
+    // 3. People Directory: confirm restriction and expose cleanup choices without restore controls
     await adminPage.locator(".side-nav button:has-text('People directory')").click();
     const empRow = adminPage.locator("table tbody tr", { hasText: "Arjun Sharma" });
     await empRow.waitFor({ state: "visible" });
+    await candPage.goto(`${baseUrl}/employee/`);
+    await candPage.fill("#login-identifier", "worker@metaminds.local");
+    await candPage.fill("#login-password", "Employee@SecurePassword123!");
+    await candPage.getByRole("button", { name: "Sign in" }).click();
+    await candPage.getByRole("button", { name: "Log Out" }).waitFor({ state: "visible" });
+
     await empRow.getByRole("button", { name: "Restrict login for Arjun Sharma" }).click();
-    await empRow.getByRole("button", { name: "Confirm restrict login for Arjun Sharma" }).click();
+    const restrictionDialog = adminPage.getByRole("dialog", { name: "Restrict Arjun Sharma?" });
+    await restrictionDialog.waitFor({ state: "visible" });
+    await restrictionDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await restrictionDialog.waitFor({ state: "hidden" });
+    await empRow.locator(".status-active").waitFor({ state: "visible" });
+    await empRow.getByRole("button", { name: "Restrict login for Arjun Sharma" }).click();
+    await restrictionDialog.getByRole("button", { name: "Confirm restrict login for Arjun Sharma" }).click();
     await empRow.locator(".status-restricted").waitFor({ state: "visible" });
+    await candPage.getByRole("button", { name: "Sign in" }).waitFor({ state: "visible", timeout: 10_000 });
+    assert.equal(await candPage.getByRole("button", { name: "Log Out" }).count(), 0);
+    assert.equal(await empRow.getByRole("button", { name: /Restore login access/ }).count(), 0);
+    await empRow.getByRole("button", { name: "Delete employee data for Arjun Sharma" }).waitFor({ state: "visible" });
     await adminPage.getByRole("button", { name: /Current employees/ }).click();
     await empRow.waitFor({ state: "hidden" });
     await adminPage.getByRole("button", { name: /Restricted \/ former/ }).click();
     await empRow.locator(".status-restricted").waitFor({ state: "visible" });
 
-    // Attempt login as restricted Arjun Sharma -> rejected politely with restricted message
-    await candPage.goto(`${baseUrl}/employee/`);
+    // A restricted employee cannot sign in again.
     await candPage.fill("#login-identifier", "worker@metaminds.local");
     await candPage.fill("#login-password", "Employee@SecurePassword123!");
     await candPage.getByRole("button", { name: "Sign in" }).click();
@@ -2816,10 +2845,55 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
       "aadhar_front",
       "synthetic-encrypted-document",
     );
-    await empRow.getByRole("button", { name: "Archive employee Arjun Sharma" }).click();
-    await empRow.getByRole("button", { name: "Confirm archive employee Arjun Sharma" }).click();
+    await empRow.getByRole("button", { name: "Delete employee data for Arjun Sharma" }).click();
+    const cleanupDialog = adminPage.getByRole("dialog", { name: "Remove data for Arjun Sharma?" });
+    await cleanupDialog.waitFor({ state: "visible" });
+    await cleanupDialog.getByRole("button", { name: /Remove documents only/ }).click();
+    await cleanupDialog.waitFor({ state: "hidden" });
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM employee_applications WHERE id = ?").get(applicationId).count,
+      1,
+      "Removing documents only must retain the employee application/profile.",
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM application_documents WHERE application_id = ?").get(applicationId).count,
+      0,
+      "Removing documents only must clear uploaded encrypted documents.",
+    );
+    assert.equal(
+      db.prepare("SELECT aadhar_front FROM employee_applications WHERE id = ?").get(applicationId).aadhar_front,
+      null,
+      "Removing documents only must clear legacy document fields.",
+    );
+    assert.equal(
+      db.prepare("SELECT email FROM users WHERE id = ?").get(employeeRecord.userId).email,
+      "worker@metaminds.local",
+      "Removing documents only must keep the restricted employee identity.",
+    );
+
+    db.prepare("UPDATE employee_applications SET aadhar_front = ? WHERE id = ?")
+      .run("legacy-encrypted-kyc-document-again", applicationId);
+    db.prepare(`
+      INSERT INTO application_documents (
+        application_id, private_storage_key, original_name, mime_type,
+        size_bytes, doc_type, encrypted_content
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      applicationId,
+      "test-archive-kyc-document-again",
+      "aadhaar-front.jpg",
+      "image/jpeg",
+      32,
+      "aadhar_front",
+      "synthetic-encrypted-document",
+    );
+    await empRow.getByRole("button", { name: "Delete employee data for Arjun Sharma" }).click();
+    const wholeDataDialog = adminPage.getByRole("dialog", { name: "Remove data for Arjun Sharma?" });
+    await wholeDataDialog.waitFor({ state: "visible" });
+    await wholeDataDialog.getByRole("button", { name: /Remove profile and documents/ }).click();
     const archivedEmpRow = adminPage.locator("table tbody tr", { hasText: "MM-2026-0001" });
     await archivedEmpRow.locator(".status-archived").waitFor({ state: "visible" });
+    assert.equal(await archivedEmpRow.getByRole("button", { name: /Return .* restricted/ }).count(), 0);
     const archivedEmployee = db.prepare(`
       SELECT full_name, first_name, last_name, position, department_id, team_id,
              photo_url, phone, discussed_salary, education, work_mode, archived_at
@@ -2890,33 +2964,38 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
       archiveDb.close();
     }
 
-    await archivedEmpRow.getByRole("button", { name: "Return Former Employee to restricted employees" }).click();
-    const restoredProfileRow = adminPage.locator("table tbody tr", { hasText: "Arjun Sharma" });
-    await restoredProfileRow.locator(".status-restricted").waitFor({ state: "visible" });
+    const restoredProfile = await adminPage.evaluate(async (id) => {
+      const sessionResponse = await fetch("/api/auth/me");
+      const session = await sessionResponse.json();
+      const response = await fetch(`/api/employees/${id}/unarchive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken },
+        body: "{}",
+      });
+      return { status: response.status, payload: await response.json() };
+    }, employeeRecord.id);
+    assert.equal(restoredProfile.status, 200);
+    assert.equal(restoredProfile.payload.name, "Arjun Sharma");
     assert.equal(
       db.prepare("SELECT email FROM users WHERE id = ?").get(employeeRecord.userId).email,
       "worker@metaminds.local",
-      "Returning the employee must restore their original email and profile.",
+      "The retained encrypted archive must still permit controlled restoration.",
     );
     assert.equal(
       db.prepare("SELECT address FROM employee_self_profiles WHERE employee_id = ?").get(employeeRecord.id).address,
       "Private test address",
-      "Returning the employee must restore the encrypted contact profile.",
+      "Restoration must recover the encrypted contact profile.",
     );
     assert.equal(
       db.prepare("SELECT skill FROM employee_skills WHERE employee_id = ?").get(employeeRecord.id).skill,
       "Archive test skill",
-      "Returning the employee must restore profile skills.",
+      "Restoration must recover profile skills.",
     );
     assert.equal(
       db.prepare("SELECT COUNT(*) AS count FROM employee_applications WHERE id = ?").get(applicationId).count,
       0,
-      "Restoring the employee must not restore their deleted application or KYC records.",
+      "Restoration must not recover deleted application or KYC records.",
     );
-
-    // Restore access so worker@metaminds.local returns to the current employee section
-    await restoredProfileRow.getByRole("button", { name: "Restore login access for Arjun Sharma" }).click();
-    await restoredProfileRow.locator(".status-active").waitFor({ state: "visible" });
   } finally {
     await adminContext.close();
     await candidateContext.close();
