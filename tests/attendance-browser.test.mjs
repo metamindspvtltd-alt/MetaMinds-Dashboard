@@ -971,7 +971,10 @@ test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, 
     const longNameRow = page.locator("tbody tr.table-row-interactive", { hasText: longEmployeeName });
     const directoryName = longNameRow.locator(".directory-person > span");
     await directoryName.waitFor({ state: "visible" });
-    assert.equal(await directoryName.getAttribute("title"), longEmployeeName);
+    const nameTooltip = directoryName.locator(".directory-person-tooltip");
+    assert.equal((await nameTooltip.textContent())?.trim(), longEmployeeName);
+    await directoryName.hover();
+    await nameTooltip.waitFor({ state: "visible" });
     assert.equal(await directoryName.locator("strong").evaluate((element) => getComputedStyle(element).textOverflow), "ellipsis");
     const directoryAvatar = await longNameRow.locator(".directory-person-avatar").boundingBox();
     assert.ok(directoryAvatar && directoryAvatar.width >= 40 && directoryAvatar.height >= 40);
@@ -1918,31 +1921,20 @@ test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reje
   await capture("40_notifications_panel_capsule.png");
   await closePanelBtn.click();
 
-  // 3. CEO opens Leave & Calendar, expands Reject form -> no right-edge clipping, submits reject -> notification removed
+  // 3. CEO opens Leave & Calendar, reviews side-by-side decisions, rejects -> notification removed
   await page.locator(".side-nav button:has-text('Leave & Calendar')").click();
   const targetRow = page.locator("tr", { hasText: "Attending technical certification interview" }).first();
   await targetRow.waitFor({ state: "visible" });
-  await targetRow.getByRole("button", { name: /^Reject$/i }).click();
-
-  const rejectForm = targetRow.locator(".hub-reject-form");
-  await rejectForm.waitFor({ state: "visible" });
-  const rejectLayout = await rejectForm.evaluate((el) => {
-    const formRect = el.getBoundingClientRect();
-    const scrollEl = el.closest(".table-scroll");
-    const confirmBtn = el.querySelector("button[type='submit']");
-    const confirmRect = confirmBtn?.getBoundingClientRect();
-    const scrollRect = scrollEl?.getBoundingClientRect();
-    return {
-      overflowClipped: scrollEl ? scrollEl.scrollWidth > scrollEl.clientWidth + 2 : false,
-      fitsInsideTable: Boolean(confirmRect && scrollRect && confirmRect.right <= scrollRect.right + 2 && formRect.right <= scrollRect.right + 2),
-    };
-  });
-  assert.equal(rejectLayout.overflowClipped, false, `Expected leave table reject form not to overflow: ${JSON.stringify(rejectLayout)}`);
-  assert.equal(rejectLayout.fitsInsideTable, true, `Expected Confirm button cleanly visible inside table: ${JSON.stringify(rejectLayout)}`);
+  const decisionButtons = targetRow.locator(".hub-management-actions > button");
+  assert.equal(await decisionButtons.count(), 2);
+  const approveBounds = await decisionButtons.nth(0).boundingBox();
+  const rejectBounds = await decisionButtons.nth(1).boundingBox();
+  assert.ok(approveBounds && rejectBounds);
+  assert.ok(rejectBounds.x >= approveBounds.x + approveBounds.width - 1, "Expected Approve and Reject to be side by side.");
+  assert.ok(Math.abs(rejectBounds.y - approveBounds.y) <= 1, "Expected Approve and Reject to share a row.");
+  assert.equal(await targetRow.locator(".hub-reject-form").count(), 0, "Reject should not reveal a reason form.");
   await capture("38_leave_reject_ui_fixed.png");
-
-  await rejectForm.locator("input").fill("Release freeze week coverage required.");
-  await rejectForm.getByRole("button", { name: /^Confirm$/i }).click();
+  await targetRow.getByRole("button", { name: /^Reject$/i }).click();
   await targetRow.getByText(/rejected/i).waitFor({ state: "visible" });
 
   // Verify the notification for Arjun's reviewed leave was automatically removed from CEO's notifications
@@ -2491,7 +2483,7 @@ test("Scenario 28 — Marketing dark-mode enforcement, About 2024-2027 timeline 
   }
 });
 
-test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API, Mobile drawer, Password Reset, and CEO Audit Log", async () => {
+test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API, Mobile drawer, Password Reset, and sidebar navigation", async () => {
   // 1. Desktop Marketing Website sweep with zero JS errors or local 4xx/5xx responses
   const desktopContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   try {
@@ -2663,7 +2655,7 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await mobileContext.close();
   }
 
-  // 3. React Portal untested UI screens: Forgot Password?, CEO Audit Log, and disabled features verification
+  // 3. React Portal untested UI screens: Forgot Password?, sidebar profile, and disabled features verification
   const portalContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   try {
     const portalPage = await portalContext.newPage();
@@ -2680,10 +2672,12 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
     await portalPage.fill("#login-password", "AuditCeo@2026!");
     await portalPage.getByRole("button", { name: "Sign in" }).click();
     await completeAuthenticatorChallenge(portalPage);
-    await portalPage.locator("nav a, nav button", { hasText: /Audit/i }).first().click();
-    await portalPage.getByRole("heading", { name: /Audit log/i }).waitFor({ state: "visible" });
-    await portalPage.locator("table tbody tr", { hasText: "WEBSITE_CONTACT_INQUIRY" }).first().waitFor({ state: "visible" });
-    await portalPage.locator("table tbody tr", { hasText: "WEBSITE_JOB_APPLICATION" }).first().waitFor({ state: "visible" });
+    await portalPage.locator(".sidebar-user").waitFor({ state: "visible" });
+    assert.equal(
+      await portalPage.locator("nav a, nav button").filter({ hasText: /Audit/i }).count(),
+      0,
+      "Expected Audit Log to be removed from sidebar navigation.",
+    );
 
     // Confirm commented-out Payroll & People Intelligence remain hidden from navigation
     const disabledNavCount = await portalPage.locator("nav a:has-text('Payroll'), nav button:has-text('Payroll'), nav a:has-text('People intelligence'), nav button:has-text('People intelligence')").count();
