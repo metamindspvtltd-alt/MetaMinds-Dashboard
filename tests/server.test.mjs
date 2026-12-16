@@ -639,7 +639,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   confirmationDecipher.setAuthTag(confirmationTag);
   const confirmationMessage = JSON.parse(Buffer.concat([confirmationDecipher.update(confirmationCiphertext), confirmationDecipher.final()]).toString("utf8"));
   assert.ok(confirmationMessage.html.includes("Synthetic Employee"));
-  assert.ok(confirmationMessage.html.includes("Awaiting CEO Review"));
+  assert.ok(confirmationMessage.html.includes("Awaiting HR Review"));
   assert.equal(adminDb.prepare("SELECT id FROM users WHERE email = ?").get("applicant@example.test"), undefined);
 
   const publicDuplicateSession = await request("/api/applications/verification/start", {
@@ -2046,7 +2046,7 @@ test("Task/event notifications, strict application validation, approved Authenti
       email: "kiran.strict1@example.test",
       employmentType: "employee",
       position: "Backend Engineer",
-      extraFields: { firstName: "Kiran", lastName: "Reddy", emergencyName: "Kiran" },
+      extraFields: { firstName: "Kiran", lastName: "Reddy", emergencyName: "Kiran Reddy" },
       adminContext: adminCtx,
     });
     assert.equal(sameFirstAttempt.status, 400);
