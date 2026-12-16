@@ -55,16 +55,22 @@ const REQUIRED_APPLICATION_DOCUMENTS = [
   { key: "educationInterDoc", label: "Intermediate / 12th Certificate", defaultFileName: "inter-certificate" },
   { key: "educationHigherDoc", label: "UG / Higher Education Certificate", defaultFileName: "ug-certificate" },
   { key: "panFront", label: "PAN Card (Front)", defaultFileName: "pan-front" },
-  { key: "panBack", label: "PAN Card (Back)", defaultFileName: "pan-back" },
   { key: "aadharFront", label: "Aadhaar Card (Front)", defaultFileName: "aadhaar-front" },
   { key: "aadharBack", label: "Aadhaar Card (Back)", defaultFileName: "aadhaar-back" },
+];
+const LEGACY_APPLICATION_DOCUMENTS = [
+  { key: "panBack", label: "PAN Card (Back)", defaultFileName: "pan-back" },
 ];
 const INTERN_EXPERIENCE_DOCUMENTS = [
   { key: "experienceLetter", label: "Experience Letter", defaultFileName: "experience-letter" },
   { key: "paySlip", label: "Pay Slip", defaultFileName: "pay-slip" },
   { key: "offerLetter", label: "Offer Letter", defaultFileName: "offer-letter" },
 ];
-const ALL_APPLICATION_DOCUMENTS = [...REQUIRED_APPLICATION_DOCUMENTS, ...INTERN_EXPERIENCE_DOCUMENTS];
+const ALL_APPLICATION_DOCUMENTS = [
+  ...REQUIRED_APPLICATION_DOCUMENTS,
+  ...INTERN_EXPERIENCE_DOCUMENTS,
+  ...LEGACY_APPLICATION_DOCUMENTS,
+];
 const sessions = db.prepare(`
   SELECT s.token_hash, s.csrf_hash, s.expires_at, u.id AS user_id, u.email, u.role, u.active,
          e.id AS employee_row_id, e.employee_id, e.full_name, e.employment_type, e.position,
@@ -2309,10 +2315,11 @@ function createApplication(body, context) {
       fail(400, error instanceof Error ? error.message : "Profile photo must be a valid JPG, PNG, or WebP image (max 2 MB).");
     }
   }
+  if (!photoUrl) fail(400, "Capture a profile headshot with your camera before submitting.");
 
   const encryptedDocs = [];
   const requiredDocuments = employmentType === "intern" && internAcceptance?.profile.experienceLevel === "experienced"
-    ? ALL_APPLICATION_DOCUMENTS
+    ? [...REQUIRED_APPLICATION_DOCUMENTS, ...INTERN_EXPERIENCE_DOCUMENTS]
     : REQUIRED_APPLICATION_DOCUMENTS;
   for (const spec of requiredDocuments) {
     const raw = body[spec.key];
@@ -3702,6 +3709,83 @@ async function route(req, res, context, body, url) {
     db.prepare("UPDATE users SET active = ?, restricted_at = NULL WHERE id = ?").run(nextActive, employee.userId);
     audit(user.user_id, "employee.login_restored", "employee", employeeId, { employeeCode: employee.employeeCode });
     return { status: 200, body: { ok: true, id: employeeId, active: nextActive, restrictedAt: null } };
+  }
+  const employeeDocumentDeleteMatch = path.match(/^\/api\/employees\/(\d+)\/documents$/);
+  if (method === "DELETE" && employeeDocumentDeleteMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(employeeDocumentDeleteMatch[1], "Employee ID");
+    const employee = db.prepare(`
+      SELECT e.employee_id AS employeeCode, e.archived_at AS archivedAt,
+             u.email, u.role, u.active, u.restricted_at AS restrictedAt
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE e.id = ?
+    `).get(employeeId);
+    if (!employee) fail(404, "Employee not found.");
+    if (employee.role === "ceo") fail(403, "The admin account cannot be changed here.");
+    if (employee.archivedAt) fail(409, "This employee's profile and documents have already been removed.");
+    if (!employee.restrictedAt || employee.active) {
+      fail(409, "Restrict the employee's portal access before removing their documents.");
+    }
+
+    const applications = db.prepare(`
+      SELECT id, education_10th_doc AS education10thDoc,
+             education_inter_doc AS educationInterDoc,
+             education_higher_doc AS educationHigherDoc,
+             pan_front AS panFront, pan_back AS panBack,
+             aadhar_front AS aadharFront, aadhar_back AS aadharBack
+      FROM employee_applications
+      WHERE email = ? COLLATE NOCASE
+    `).all(employee.email);
+    const applicationDocumentCount = db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM application_documents
+      WHERE application_id IN (
+        SELECT id FROM employee_applications WHERE email = ? COLLATE NOCASE
+      )
+    `).get(employee.email).count;
+    const legacyDocumentCount = applications.reduce((count, application) =>
+      count + [
+        application.education10thDoc,
+        application.educationInterDoc,
+        application.educationHigherDoc,
+        application.panFront,
+        application.panBack,
+        application.aadharFront,
+        application.aadharBack,
+      ].filter(Boolean).length, 0);
+
+    db.exec("PRAGMA secure_delete = ON");
+    withTransaction(() => {
+      db.prepare(`
+        DELETE FROM application_documents
+        WHERE application_id IN (
+          SELECT id FROM employee_applications WHERE email = ? COLLATE NOCASE
+        )
+      `).run(employee.email);
+      db.prepare(`
+        UPDATE employee_applications
+        SET education_10th_doc = NULL,
+            education_inter_doc = NULL,
+            education_higher_doc = NULL,
+            pan_front = NULL,
+            pan_back = NULL,
+            aadhar_front = NULL,
+            aadhar_back = NULL
+        WHERE email = ? COLLATE NOCASE
+      `).run(employee.email);
+      audit(user.user_id, "employee.documents_deleted", "employee", employeeId);
+    });
+
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    if (checkpoint?.busy !== 0) {
+      fail(503, "Employee documents were removed, but SQLite could not securely purge its write-ahead log. Retry the delete action.");
+    }
+    return {
+      status: 200,
+      body: { ok: true, id: employeeId, documentsRemoved: applicationDocumentCount + legacyDocumentCount },
+    };
   }
   const employeeArchiveMatch = path.match(/^\/api\/employees\/(\d+)\/archive$/);
   if (method === "POST" && employeeArchiveMatch) {

@@ -155,7 +155,7 @@ export function applicationInviteEmail({ name, inviteUrl, expiresAt, appUrl = ""
           <tr><td style="padding:0 0 6px;">&bull; <strong>10th / SSC Certificate</strong> (marks memo or pass certificate)</td></tr>
           <tr><td style="padding:0 0 6px;">&bull; <strong>Intermediate / 12th Certificate</strong></td></tr>
           <tr><td style="padding:0 0 6px;">&bull; <strong>UG / Higher Education Certificate</strong> (degree or consolidated memo)</td></tr>
-          <tr><td style="padding:0 0 6px;">&bull; <strong>PAN Card</strong> (Front &amp; Back)</td></tr>
+          <tr><td style="padding:0 0 6px;">&bull; <strong>PAN Card</strong> (Front)</td></tr>
           <tr><td style="padding:0 0 6px;">&bull; <strong>Aadhaar Card</strong> (Front &amp; Back)</td></tr>
           <tr><td style="padding:0 0 6px;">&bull; <strong>Experienced Interns Only:</strong> Experience Letter, Pay Slip &amp; Offer Letter</td></tr>
           <tr><td style="padding:0;">&bull; <strong>Working Camera / Webcam:</strong> Required for your live profile headshot in Step 1</td></tr>
@@ -167,7 +167,7 @@ export function applicationInviteEmail({ name, inviteUrl, expiresAt, appUrl = ""
   });
   return {
     subject: "Employee Onboarding Invitation | MetaMinds Pvt. Ltd.",
-    text: `Hello ${name},\n\nYou have been invited by MetaMinds Pvt. Ltd. to complete your official employee onboarding and portal registration (personal details & live headshot, email OTP verification, role/department setup, and encrypted academic/KYC submission).\n\nKeep all required documents ready before starting (PDF, JPG, PNG, or WebP, max 2 MB each):\n- 10th / SSC Certificate\n- Intermediate / 12th Certificate\n- UG / Higher Education Certificate\n- PAN Card (Front & Back)\n- Aadhaar Card (Front & Back)\n- Experienced Interns Only: Experience Letter, Pay Slip & Offer Letter\n- Working Camera / Webcam for live headshot capture\n\nOpen this one-time private link by ${expiresAt}:\n${inviteUrl}\n\nIf you were not expecting this invitation, you can safely ignore this email.`,
+    text: `Hello ${name},\n\nYou have been invited by MetaMinds Pvt. Ltd. to complete your official employee onboarding and portal registration (personal details & live headshot, email OTP verification, role/department setup, and encrypted academic/KYC submission).\n\nKeep all required documents ready before starting (PDF, JPG, PNG, or WebP, max 2 MB each):\n- 10th / SSC Certificate\n- Intermediate / 12th Certificate\n- UG / Higher Education Certificate\n- PAN Card (Front)\n- Aadhaar Card (Front & Back)\n- Experienced Interns Only: Experience Letter, Pay Slip & Offer Letter\n- Working Camera / Webcam for live headshot capture\n\nOpen this one-time private link by ${expiresAt}:\n${inviteUrl}\n\nIf you were not expecting this invitation, you can safely ignore this email.`,
     html,
   };
 }

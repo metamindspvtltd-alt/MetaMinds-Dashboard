@@ -158,6 +158,9 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
       && item.key !== "offerLetter"
         ? true
         : selected.internProfile?.experienceLevel === "experienced"
+    ).filter((item) =>
+      item.key !== "panBack"
+      || selected.documents?.some((document) => document.docType === "panBack")
     )
     : [];
   const attachedDocumentCount = reviewDocumentLabels.filter((item) =>

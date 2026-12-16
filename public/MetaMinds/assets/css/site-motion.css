@@ -23,7 +23,7 @@ body {
   width: 100%;
 }
 
-/* Keep the home hero and stats compact so the main content appears sooner. */
+/* Keep the home hero at viewport height while leaving the stats row compact. */
 .site-hero-band {
   display: flex;
   flex-direction: column;
@@ -32,7 +32,8 @@ body {
 
 .site-home-hero {
   flex: 0 0 auto;
-  min-height: clamp(520px, 66svh, 660px);
+  min-height: 100vh;
+  min-height: 100svh;
 }
 
 .site-home-hero > .relative {
@@ -44,6 +45,19 @@ body {
   max-width: 62rem;
   font-size: clamp(2.5rem, 4.6vw, 4.1rem) !important;
   line-height: 1.06 !important;
+}
+
+@media (min-width: 1024px) and (max-width: 1799px) {
+  .site-home-hero .site-network-float {
+    right: -8%;
+    opacity: 0.68;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .site-home-hero .site-network-float {
+    right: -18%;
+  }
 }
 
 .site-home-hero p {
@@ -62,7 +76,8 @@ body {
 
 @media (max-width: 640px) {
   .site-home-hero {
-    min-height: auto;
+    min-height: 100vh;
+    min-height: 100svh;
   }
 
   .site-home-hero > .relative {

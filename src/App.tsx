@@ -172,7 +172,7 @@ function normalizeUrlToken(raw: string | null): string {
     }
   }, [candidateInviteToken]);
 
-  function clearCandidateInvite() {
+  const clearCandidateInvite = useCallback(() => {
     try {
       window.sessionStorage.removeItem("metaminds-candidate-invite");
     } catch {
@@ -182,7 +182,7 @@ function normalizeUrlToken(raw: string | null): string {
     const cleanUrl = new URL(window.location.href);
     cleanUrl.searchParams.delete("invite");
     window.history.replaceState({}, "", `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
-  }
+  }, []);
 
   const toastTimerRef = useRef<number | null>(null);
   const edgeTimersRef = useRef<Map<number, number>>(new Map());
@@ -214,6 +214,24 @@ function normalizeUrlToken(raw: string | null): string {
   const updatePhotoUrl = useCallback((photoUrl: string | null) => {
     setUser((current) => (current ? { ...current, photoUrl } : current));
   }, []);
+  const sessionPollWarningShownRef = useRef(false);
+  const expireSession = useCallback(() => {
+    setCsrfToken("");
+    setUser(null);
+    setSection("overview");
+    setPrefilledIdentifier("");
+    setSubmission(null);
+    setMenuOpen(false);
+    setNotificationsOpen(false);
+    setAccountOpen(false);
+    setHelpOpen(false);
+    setMessagesOpen(false);
+    setResetMode(false);
+    setLogoutPending(false);
+    setError("");
+    clearCandidateInvite();
+    notify("Your portal access is no longer active. Please sign in again.", "error");
+  }, [clearCandidateInvite, notify]);
 
   const scheduleEdgeDismiss = useCallback((item: PortalNotificationItem) => {
     const existing = edgeTimersRef.current.get(item.id);
@@ -360,6 +378,37 @@ function normalizeUrlToken(raw: string | null): string {
         setLoading(false);
       });
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const checkSession = async () => {
+      try {
+        const result = await api<{ user: User | null }>("/api/auth/me");
+        sessionPollWarningShownRef.current = false;
+        if (active && !result.user) expireSession();
+      } catch (caught) {
+        if (active && !sessionPollWarningShownRef.current) {
+          sessionPollWarningShownRef.current = true;
+          notify(
+            caught instanceof Error ? `Could not verify your portal session: ${caught.message}` : "Could not verify your portal session.",
+            "error",
+          );
+        }
+      }
+    };
+    const handleSessionExpired = () => expireSession();
+    const handleFocus = () => { void checkSession(); };
+    const timer = window.setInterval(() => { void checkSession(); }, 5000);
+    window.addEventListener("metaminds:session-expired", handleSessionExpired);
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("metaminds:session-expired", handleSessionExpired);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [user?.id, expireSession, notify]);
 
   async function login(identifier: string, password: string): Promise<LoginResult> {
     const result = await api<{ user: User; csrfToken: string }>("/api/auth/login", {

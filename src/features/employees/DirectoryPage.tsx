@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from "react";
-import { Check, Pencil, RotateCcw, Search, ShieldAlert, ShieldCheck, Trash2, UserPlus, Users, X } from "lucide-react";
+import { Check, Pencil, Search, ShieldAlert, ShieldCheck, Trash2, UserPlus, Users, X } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
 import { api, shortEmployeeId } from "../../services/api";
 import { sendEmailJsFromBrowser, type EmailJsBrowserRelay } from "../../services/emailjsRelay";
@@ -49,7 +49,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const [savingPositionEmployeeId, setSavingPositionEmployeeId] = useState<number | null>(null);
   const [confirmRestrictEmployeeId, setConfirmRestrictEmployeeId] = useState<number | null>(null);
   const [restrictBusyEmployeeId, setRestrictBusyEmployeeId] = useState<number | null>(null);
-  const [confirmArchiveEmployeeId, setConfirmArchiveEmployeeId] = useState<number | null>(null);
+  const [pendingEmployeeDeleteId, setPendingEmployeeDeleteId] = useState<number | null>(null);
   const [directorySection, setDirectorySection] = useState<"current" | "restricted" | "archived">("current");
 
   const load = useCallback(async () => {
@@ -85,6 +85,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const currentCount = rows.filter((row) => !row.archivedAt && !row.restrictedAt).length;
   const restrictedCount = rows.filter((row) => !row.archivedAt && row.restrictedAt).length;
   const archivedCount = rows.filter((row) => Boolean(row.archivedAt)).length;
+  const employeeToRestrict = rows.find((row) => row.id === confirmRestrictEmployeeId);
+  const employeeToDelete = rows.find((row) => row.id === pendingEmployeeDeleteId);
 
   const assignablePeople = useMemo(
     () => rows.filter((person) => person.role !== "ceo" && !person.restrictedAt && !person.archivedAt),
@@ -186,8 +188,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     }
   }
 
-  async function restrictEmployee(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
-    event.stopPropagation();
+  async function restrictEmployee(person: (typeof rows)[number]) {
     setRestrictBusyEmployeeId(person.id);
     try {
       const result = await api<{
@@ -232,77 +233,48 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     }
   }
 
-  async function restoreEmployee(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
-    event.stopPropagation();
+  async function removeRestrictedEmployeeData(scope: "documents" | "profile") {
+    const person = rows.find((row) => row.id === pendingEmployeeDeleteId);
+    if (!person) return;
     setRestrictBusyEmployeeId(person.id);
     try {
-      const result = await api<{ ok: boolean; active: number; restrictedAt: null }>(
-        `/api/employees/${person.id}/restore`,
-        { method: "POST", body: JSON.stringify({}) },
-      );
-      setRows((current) =>
-        current.map((row) =>
-          row.id === person.id
-            ? { ...row, active: result.active, restrictedAt: null }
-            : row,
-        ),
-      );
-      setDirectorySection("current");
-      window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
-      notify(`${person.name}'s portal login access has been restored.`);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Unable to restore portal access.", "error");
-    } finally {
-      setRestrictBusyEmployeeId(null);
-    }
-  }
+      if (scope === "documents") {
+        const result = await api<{ ok: boolean; documentsRemoved: number }>(
+          `/api/employees/${person.id}/documents`,
+          { method: "DELETE" },
+        );
+        setPendingEmployeeDeleteId(null);
+        window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
+        notify(
+          result.documentsRemoved
+            ? `Removed ${result.documentsRemoved} uploaded document(s). The restricted employee profile and operational history remain.`
+            : "No uploaded documents were found. The employee profile and restricted access remain unchanged.",
+        );
+        return;
+      }
 
-  async function archiveEmployee(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
-    event.stopPropagation();
-    setRestrictBusyEmployeeId(person.id);
-    try {
       const result = await api<{ ok: boolean; archivedAt: string }>(
         `/api/employees/${person.id}/archive`,
         { method: "POST", body: JSON.stringify({}) },
       );
-      setRows((current) =>
-        current.map((row) => row.id === person.id
-          ? {
-            ...row,
-            name: "Former Employee",
-            position: "Archived",
-            department: null,
-            team: null,
-            photoUrl: null,
-            archivedAt: result.archivedAt,
-          }
-          : row),
-      );
-      setConfirmArchiveEmployeeId(null);
+      setRows((current) => current.map((row) => row.id === person.id
+        ? {
+          ...row,
+          name: "Former Employee",
+          position: "Archived",
+          department: null,
+          team: null,
+          photoUrl: null,
+          archivedAt: result.archivedAt,
+        }
+        : row));
+      setPendingEmployeeDeleteId(null);
+      setSelectedEmployeeId(null);
       setDirectorySection("archived");
       window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
-      notify("The employee's identifying profile and KYC data were anonymized. Operational history was retained.");
+      notify("The active profile, login credentials, and uploaded documents were removed. Anonymized operational history was retained.");
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Unable to archive this employee.", "error");
-    } finally {
-      setRestrictBusyEmployeeId(null);
-    }
-  }
-
-  async function unarchiveEmployee(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
-    event.stopPropagation();
-    setRestrictBusyEmployeeId(person.id);
-    try {
-      const result = await api<{ name: string }>(`/api/employees/${person.id}/unarchive`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      await load();
-      setDirectorySection("restricted");
-      window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
-      notify(`${result.name || person.name} was returned to the restricted employees section.`);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Unable to restore this employee to the directory.", "error");
+      notify(error instanceof Error ? error.message : "Unable to remove the selected employee data.", "error");
     } finally {
       setRestrictBusyEmployeeId(null);
     }
@@ -533,12 +505,12 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
           <LoadingState />
         ) : sectionRows.length ? (
           <div className="table-scroll">
-            <table>
+            <table className="directory-table">
               <thead>
                 <tr>
                   <th>Name</th>
                   <th>Employee ID</th>
-                  <th>Employment type</th>
+                  <th>Enrollment</th>
                   <th>Position</th>
                   <th>Department</th>
                   <th>Team</th>
@@ -628,7 +600,12 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                         </span>
                       )}
                     </td>
-                    <td>{person.department || "—"}</td>
+                    <td
+                      className="directory-department-cell"
+                      title={person.department || undefined}
+                    >
+                      {person.department || "—"}
+                    </td>
                     <td>{person.team || "—"}</td>
                     <td>{person.role === "team_lead" ? "Team Lead" : person.role === "ceo" ? "CEO" : person.role === "hr" ? "HR" : "Employee"}</td>
                     <td>
@@ -645,91 +622,20 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                           }
                         />
                         {user.role === "ceo" && person.role !== "ceo" && (
-                          person.archivedAt ? (
+                          person.archivedAt ? null : person.restrictedAt ? (
                             <button
                               type="button"
-                              className="inline-link"
-                              disabled={restrictBusyEmployeeId === person.id}
-                              aria-label={`Return ${person.name} to restricted employees`}
-                              onClick={(event) => { void unarchiveEmployee(event, person); }}
+                              className="inline-link is-danger-link directory-delete-button"
+                              disabled={restrictBusyEmployeeId !== null}
+                              aria-label={`Delete employee data for ${person.name}`}
+                              title="Choose whether to delete uploaded documents or remove the profile and documents"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setPendingEmployeeDeleteId(person.id);
+                              }}
                             >
-                              <RotateCcw size={13} />
-                              {restrictBusyEmployeeId === person.id ? "Restoring…" : "Return to restricted"}
+                              <Trash2 size={19} aria-hidden="true" />
                             </button>
-                          ) : person.restrictedAt ? (
-                            <span className="directory-restrict-confirm">
-                            <button
-                              type="button"
-                              className="inline-link"
-                              disabled={restrictBusyEmployeeId === person.id}
-                              aria-label={`Restore login access for ${person.name}`}
-                              onClick={(event) => { void restoreEmployee(event, person); }}
-                            >
-                              <RotateCcw size={13} />
-                              {restrictBusyEmployeeId === person.id ? "Restoring…" : "Restore"}
-                            </button>
-                            {confirmArchiveEmployeeId === person.id ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className="inline-link is-danger-link directory-restrict-confirm-btn"
-                                  disabled={restrictBusyEmployeeId === person.id}
-                                  aria-label={`Confirm archive employee ${person.name}`}
-                                  onClick={(event) => { void archiveEmployee(event, person); }}
-                                >
-                                  {restrictBusyEmployeeId === person.id ? "Archiving…" : "Confirm archive"}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="inline-link"
-                                  disabled={restrictBusyEmployeeId === person.id}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    setConfirmArchiveEmployeeId(null);
-                                  }}
-                                >
-                                  Cancel
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                className="inline-link is-danger-link"
-                                disabled={restrictBusyEmployeeId !== null}
-                                aria-label={`Archive employee ${person.name}`}
-                                title="Remove identifying profile data and KYC documents while retaining operational history"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  setConfirmArchiveEmployeeId(person.id);
-                                }}
-                              >
-                                <Trash2 size={18} aria-hidden="true" />
-                              </button>
-                            )}
-                            </span>
-                          ) : confirmRestrictEmployeeId === person.id ? (
-                            <span className="directory-restrict-confirm">
-                              <button
-                                type="button"
-                                className="inline-link is-danger-link directory-restrict-confirm-btn"
-                                disabled={restrictBusyEmployeeId === person.id}
-                                aria-label={`Confirm restrict login for ${person.name}`}
-                                onClick={(event) => { void restrictEmployee(event, person); }}
-                              >
-                                {restrictBusyEmployeeId === person.id ? "Restricting…" : "Confirm"}
-                              </button>
-                              <button
-                                type="button"
-                                className="inline-link"
-                                disabled={restrictBusyEmployeeId === person.id}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  setConfirmRestrictEmployeeId(null);
-                                }}
-                              >
-                                Cancel
-                              </button>
-                            </span>
                           ) : (
                             <button
                               type="button"
@@ -766,13 +672,141 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
               directorySection === "current"
                 ? "Applications create employee records only after authorized approval."
                 : directorySection === "restricted"
-                ? "Employees with restricted portal access will appear here until they are restored or archived."
-                : "Archived profiles remain available here for historical records."
+                ? "Restricted employees appear here until you remove their uploaded documents or anonymize their profile."
+                : "Archived employees remain as anonymized references for operational history."
             }
             icon={<Users size={22} />}
           />
         )}
       </section>
+      {employeeToRestrict && (
+        <div
+          className="modal-backdrop employee-action-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && restrictBusyEmployeeId === null) {
+              setConfirmRestrictEmployeeId(null);
+            }
+          }}
+        >
+          <section
+            className="modal-card employee-action-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="restrict-employee-title"
+            aria-describedby="restrict-employee-description"
+          >
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">EMPLOYEE ACCESS</p>
+                <h2 id="restrict-employee-title">Restrict {employeeToRestrict.name}?</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Cancel restriction"
+                disabled={restrictBusyEmployeeId === employeeToRestrict.id}
+                onClick={() => setConfirmRestrictEmployeeId(null)}
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <p id="restrict-employee-description" className="employee-action-description">
+              This signs the employee out of active sessions and blocks portal access until an administrator changes their account status.
+            </p>
+            <div className="employee-action-footer">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={restrictBusyEmployeeId === employeeToRestrict.id}
+                onClick={() => setConfirmRestrictEmployeeId(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={restrictBusyEmployeeId === employeeToRestrict.id}
+                aria-label={`Confirm restrict login for ${employeeToRestrict.name}`}
+                onClick={() => void restrictEmployee(employeeToRestrict)}
+              >
+                {restrictBusyEmployeeId === employeeToRestrict.id ? "Restricting…" : "Confirm restriction"}
+              </Button>
+            </div>
+          </section>
+        </div>
+      )}
+      {employeeToDelete && (
+        <div
+          className="modal-backdrop employee-action-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && restrictBusyEmployeeId === null) {
+              setPendingEmployeeDeleteId(null);
+            }
+          }}
+        >
+          <section
+            className="modal-card employee-action-modal employee-delete-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="employee-delete-title"
+            aria-describedby="employee-delete-description"
+          >
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">RESTRICTED EMPLOYEE</p>
+                <h2 id="employee-delete-title">Remove data for {employeeToDelete.name}?</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Cancel employee data removal"
+                disabled={restrictBusyEmployeeId === employeeToDelete.id}
+                onClick={() => setPendingEmployeeDeleteId(null)}
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <p id="employee-delete-description" className="employee-action-description">
+              Choose what to remove. Portal access remains restricted.
+            </p>
+            <button
+              type="button"
+              className="employee-delete-choice"
+              disabled={restrictBusyEmployeeId === employeeToDelete.id}
+              onClick={() => void removeRestrictedEmployeeData("documents")}
+            >
+              <span className="employee-delete-choice-icon"><Trash2 size={17} aria-hidden="true" /></span>
+              <span>
+                <strong>{restrictBusyEmployeeId === employeeToDelete.id ? "Removing…" : "Remove documents only"}</strong>
+                <small>Delete uploaded academic and KYC documents. Keep the employee profile and restricted account.</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="employee-delete-choice is-destructive"
+              disabled={restrictBusyEmployeeId === employeeToDelete.id}
+              onClick={() => void removeRestrictedEmployeeData("profile")}
+            >
+              <span className="employee-delete-choice-icon"><Trash2 size={17} aria-hidden="true" /></span>
+              <span>
+                <strong>{restrictBusyEmployeeId === employeeToDelete.id ? "Removing…" : "Remove profile and documents"}</strong>
+                <small>Remove identity, contact details, photo, credentials, application data, and documents from the active database. Anonymized attendance, leave, payroll, tasks, and audit history remain; an encrypted profile copy stays in the archive database.</small>
+              </span>
+            </button>
+            <div className="employee-action-footer">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={restrictBusyEmployeeId === employeeToDelete.id}
+                onClick={() => setPendingEmployeeDeleteId(null)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </section>
+        </div>
+      )}
       {selectedEmployeeId && (
         <EmployeeAttendanceDetail
           employeeId={selectedEmployeeId}
