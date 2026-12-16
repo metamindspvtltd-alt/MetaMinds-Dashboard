@@ -2517,8 +2517,10 @@ test("Resend HTTPS API delivers invitations and test emails cleanly when RESEND_
     assert.equal(receivedEmails.length, 1);
     assert.equal(receivedEmails[0].from, "MetaMinds Pvt. Ltd. <support@metamindspvtltd.in>");
     assert.deepEqual(receivedEmails[0].to, ["candidate.verify@metamindspvtltd.in"]);
-    assert.equal(receivedEmails[0].reply_to, "support.metaminds@gmail.com");
-    assert.match(receivedEmails[0].html, /https:\/\/metamindspvtltd\.in\/MetaMinds\/METAMINDS\.png/);
+    assert.equal(receivedEmails[0].reply_to, "support@metamindspvtltd.in");
+    assert.match(receivedEmails[0].html, /src="cid:metaminds-logo"/);
+    assert.equal(receivedEmails[0].attachments[0].content_id, "metaminds-logo");
+    assert.equal(receivedEmails[0].attachments[0].filename, "Company_Logo.png");
   } finally {
     resendDb?.close();
     await stopResend();
