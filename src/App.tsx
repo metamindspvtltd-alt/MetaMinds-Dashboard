@@ -31,6 +31,8 @@ import { TeamTasksPage } from "./features/dashboard/TeamTasksPage";
 import { ApplicationsPage } from "./features/applications";
 import { DirectoryPage } from "./features/employees";
 import { EmployeeProfilePage } from "./features/employees/EmployeeProfilePage";
+import { AgreementsPage } from "./features/agreements/AgreementsPage";
+import { CompanyAgreementDialog } from "./features/agreements/CompanyAgreementDialog";
 import { AttendancePage } from "./features/attendance";
 import { ManageLeavePage } from "./features/leave/ManageLeavePage";
 import { EmployeeLeavePage } from "./features/leave/EmployeeLeavePage";
@@ -58,6 +60,7 @@ type PortalNotificationItem = {
     reasonLabel?: string;
     details?: string;
     exemption?: boolean;
+    agreementId?: number;
   } | null;
   actor?: {
     name: string;
@@ -143,6 +146,7 @@ function normalizeUrlToken(raw: string | null): string {
   const [accountOpen, setAccountOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [messagesOpen, setMessagesOpen] = useState(false);
+  const [agreementDialogId, setAgreementDialogId] = useState<number | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [edgeAlerts, setEdgeAlerts] = useState<PortalNotificationItem[]>([]);
   const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null);
@@ -431,6 +435,10 @@ function normalizeUrlToken(raw: string | null): string {
     else if (item.category === "leave" || item.category === "holiday") setSection("leave");
     else if (item.category === "attendance") setSection("attendance");
     else if (item.category === "application" && user?.role === "ceo") setSection("applications");
+    else if (item.category === "agreement" && item.metadata?.agreementId) {
+      setAgreementDialogId(item.metadata.agreementId);
+    }
+    else if (item.category === "agreement_completed" && user?.role === "ceo") setSection("agreements");
     else setNotificationsOpen(true);
   }
 
@@ -620,6 +628,7 @@ function normalizeUrlToken(raw: string | null): string {
         {section === "applications" && user.role === "ceo" && (
           <ApplicationsPage notify={notify} />
         )}
+        {section === "agreements" && user.role === "ceo" && <AgreementsPage notify={notify} />}
         {section === "employees" && <DirectoryPage user={user} notify={notify} />}
         {section === "profile" && (
           <EmployeeProfilePage
@@ -651,7 +660,21 @@ function normalizeUrlToken(raw: string | null): string {
           notify={notify}
           userRole={user.role}
           onNavigate={setSection}
+          onAgreementOpen={setAgreementDialogId}
           onUpdated={setUnreadCount}
+        />
+      )}
+      {agreementDialogId !== null && user.role === "employee" && (
+        <CompanyAgreementDialog
+          agreementId={agreementDialogId}
+          notify={notify}
+          onClose={() => setAgreementDialogId(null)}
+          onSubmitted={() => {
+            setAgreementDialogId(null);
+            setSection("profile");
+            window.dispatchEvent(new CustomEvent("metaminds:agreements-updated"));
+            refreshHeaderStatus();
+          }}
         />
       )}
       {messagesOpen && <EmailStatusPanel onClose={() => setMessagesOpen(false)} notify={notify} />}

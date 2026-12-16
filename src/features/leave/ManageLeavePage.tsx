@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarCheck2, CalendarClock, Check, CheckCircle2, Search, ShieldCheck, X } from "lucide-react";
 import type { Leave, NotifyFn, User } from "../../types";
 import { api, formatDate, shortEmployeeId } from "../../services/api";
@@ -12,11 +12,28 @@ function truncatedEmployeeName(name?: string, employeeId?: string) {
   return value.length > 16 ? `${value.slice(0, 16).trimEnd()}…` : value;
 }
 
+function formatLeaveDateRange(start: string, end: string) {
+  if (start === end) return formatDate(start);
+  const startDate = new Date(`${start.slice(0, 10)}T00:00:00`);
+  const endDate = new Date(`${end.slice(0, 10)}T00:00:00`);
+  if (!Number.isFinite(startDate.valueOf()) || !Number.isFinite(endDate.valueOf())) {
+    return `${formatDate(start)} – ${formatDate(end)}`;
+  }
+  if (startDate.getFullYear() !== endDate.getFullYear()) {
+    return `${formatDate(start)} – ${formatDate(end)}`;
+  }
+  const dayAndMonth = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" });
+  return `${dayAndMonth.format(startDate)} – ${dayAndMonth.format(endDate)} ${endDate.getFullYear()}`;
+}
+
+function leaveReasonSummary(reason: string) {
+  const separator = reason.indexOf(":");
+  return separator < 0 ? reason : reason.slice(separator + 1).trim() || reason;
+}
+
 export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn }) {
   const [rows, setRows] = useState<Leave[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
-  const [rejectId, setRejectId] = useState<number | null>(null);
-  const [rejection, setRejection] = useState("");
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -35,18 +52,15 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
     void reload();
   }, [reload]);
 
-  async function decide(id: number, decision: "approve" | "reject", event?: FormEvent) {
-    event?.preventDefault();
+  async function decide(id: number, decision: "approve" | "reject") {
     setBusy(id);
     setError("");
     try {
       await api(`/api/leave/${id}/${decision}`, {
         method: "POST",
-        body: JSON.stringify(decision === "reject" ? { reason: rejection } : {}),
+        body: JSON.stringify({}),
       });
       notify(decision === "approve" ? "Leave approved." : "Leave rejected.");
-      setRejectId(null);
-      setRejection("");
       window.dispatchEvent(new Event("metaminds:refresh-notifications"));
       await reload();
     } catch (cause) {
@@ -219,13 +233,13 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                     </td>
                     <td>
                       <span className="leave-date-badge">
-                        {formatDate(row.startDate)} – {formatDate(row.endDate)}
+                        {formatLeaveDateRange(row.startDate, row.endDate)}
                       </span>
                     </td>
                     <td>
                       <div className="leave-reason-cell">
-                        <strong>{row.leaveType || "Personal Leave"}</strong>
-                        <small>{row.reason}</small>
+                        <span className="leave-type-chip">{(row.leaveType || "Leave").replace(/\s+request$/i, "")}</span>
+                        <small title={row.reason}>{leaveReasonSummary(row.reason)}</small>
                       </div>
                     </td>
                     <td>
@@ -238,49 +252,17 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                       {row.status === "pending" ? (
                         user.role === "ceo" || (row.policyMode === "legacy" && !row.requiresCeoApproval) ? (
                           <div className="hub-management-actions">
-                            <div className="hub-management-btn-row">
-                              <Button type="button" disabled={busy === row.id} onClick={() => void decide(row.id, "approve")}>
-                                <Check size={15} /> Approve
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                aria-expanded={rejectId === row.id}
-                                onClick={() => {
-                                  setRejectId((current) => (current === row.id ? null : row.id));
-                                  setRejection("");
-                                }}
-                              >
-                                <X size={15} /> Reject
-                              </Button>
-                            </div>
-                            {rejectId === row.id && (
-                              <form className="hub-reject-form" onSubmit={(event) => void decide(row.id, "reject", event)}>
-                                <input
-                                  aria-label="Rejection explanation"
-                                  required
-                                  minLength={3}
-                                  maxLength={500}
-                                  placeholder="Reason for rejection"
-                                  value={rejection}
-                                  onChange={(event) => setRejection(event.target.value)}
-                                />
-                                <div className="hub-reject-form-actions">
-                                  <Button type="submit" disabled={busy === row.id}>Confirm</Button>
-                                  <Button
-                                    type="button"
-                                    variant="quiet"
-                                    disabled={busy === row.id}
-                                    onClick={() => {
-                                      setRejectId(null);
-                                      setRejection("");
-                                    }}
-                                  >
-                                    Cancel
-                                  </Button>
-                                </div>
-                              </form>
-                            )}
+                            <Button type="button" disabled={busy === row.id} onClick={() => void decide(row.id, "approve")}>
+                              <Check size={15} /> Approve
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={busy === row.id}
+                              onClick={() => void decide(row.id, "reject")}
+                            >
+                              <X size={15} /> Reject
+                            </Button>
                           </div>
                         ) : (
                           <span className="muted-cell">Awaiting CEO decision</span>
@@ -299,6 +281,7 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
       {selectedEmployeeId && (
         <EmployeeAttendanceDetail
           employeeId={selectedEmployeeId}
+          notify={notify}
           onClose={() => setSelectedEmployeeId(null)}
           onEmployeeChange={setSelectedEmployeeId}
         />

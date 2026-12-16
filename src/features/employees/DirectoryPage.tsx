@@ -85,6 +85,10 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const currentCount = rows.filter((row) => !row.archivedAt && !row.restrictedAt).length;
   const restrictedCount = rows.filter((row) => !row.archivedAt && row.restrictedAt).length;
   const archivedCount = rows.filter((row) => Boolean(row.archivedAt)).length;
+  const showRestrictedSection =
+    user.role === "ceo" ||
+    user.role === "hr" ||
+    (user.role === "team_lead" && restrictedCount > 0);
   const employeeToRestrict = rows.find((row) => row.id === confirmRestrictEmployeeId);
   const employeeToDelete = rows.find((row) => row.id === pendingEmployeeDeleteId);
 
@@ -316,14 +320,16 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
         >
           Current employees <span>{currentCount}</span>
         </button>
-        <button
-          type="button"
-          className={directorySection === "restricted" ? "is-selected" : ""}
-          aria-pressed={directorySection === "restricted"}
-          onClick={() => setDirectorySection("restricted")}
-        >
-          Restricted / former <span>{restrictedCount}</span>
-        </button>
+        {showRestrictedSection && (
+          <button
+            type="button"
+            className={directorySection === "restricted" ? "is-selected" : ""}
+            aria-pressed={directorySection === "restricted"}
+            onClick={() => setDirectorySection("restricted")}
+          >
+            Restricted / former <span>{restrictedCount}</span>
+          </button>
+        )}
         {(user.role === "ceo" || user.role === "hr") && (
           <button
             type="button"
@@ -538,8 +544,9 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                           user={{ name: person.name, photoUrl: person.photoUrl }}
                           className="tiny-avatar directory-person-avatar"
                         />
-                        <span title={person.name}>
+                        <span className="directory-person-name">
                           <strong>{person.name}</strong>
+                          <span className="directory-person-tooltip" aria-hidden="true">{person.name}</span>
                         </span>
                       </button>
                     </td>
@@ -810,6 +817,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       {selectedEmployeeId && (
         <EmployeeAttendanceDetail
           employeeId={selectedEmployeeId}
+          notify={notify}
           onClose={() => setSelectedEmployeeId(null)}
           onEmployeeChange={setSelectedEmployeeId}
         />

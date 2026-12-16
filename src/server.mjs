@@ -44,6 +44,7 @@ import {
 } from "./email-templates.mjs";
 import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_ELAPSED_MINUTES, ATTENDANCE_MAX_ELAPSED_MINUTES } from "./attendance-automation.mjs";
 import { employeeSelfService } from "./hr-self-service.mjs";
+import { companyAgreementService } from "./company-agreements.mjs";
 import { clearBootstrapPasswordPending, ensureBootstrapAdminAccount } from "./admin-bootstrap.mjs";
 
 const employeePortalUrl = new URL("/employee/", appUrl).href;
@@ -3065,6 +3066,27 @@ async function route(req, res, context, body, url) {
     }
   }
 
+  const agreementResponse = companyAgreementService({
+    method,
+    path,
+    body,
+    context,
+    db,
+    requireUser,
+    requireRole,
+    getEmployeeForUser,
+    requiredPositiveInteger,
+    validateUploadedDataUrl,
+    encryptPayload,
+    decryptPayload,
+    withTransaction,
+    audit,
+    notifyUser,
+    fail,
+    timestamp,
+  });
+  if (agreementResponse) return agreementResponse;
+
   if (method === "GET" && path === "/api/health") {
     const mailConfig = mailProviderConfiguration();
     return { status: 200, body: {
@@ -4259,15 +4281,50 @@ async function route(req, res, context, body, url) {
     const existingOpen = db.prepare("SELECT id FROM attendance_records WHERE employee_id = ? AND check_out IS NULL LIMIT 1").get(employee.id);
     if (existingOpen) fail(409, "You are already checked in to an active session. Complete or correct it before checking in again.");
     const now = timestamp();
-    try {
-      db.prepare("INSERT INTO attendance_records(employee_id, attendance_date, check_in, status) VALUES (?, ?, ?, 'active')").run(employee.id, date, now);
-    } catch (error) {
-      if (error.code === "ERR_SQLITE_ERROR") fail(409, "You have already checked in for today.");
-      throw error;
-    }
-    db.prepare("UPDATE attendance_exceptions SET status = 'resolved', resolved_at = ? WHERE employee_id = ? AND attendance_date = ? AND status != 'resolved'").run(now, employee.id, date);
-    audit(user.user_id, "attendance.check_in", "attendance_record", `${employee.id}:${date}`);
-    return { status: 201, body: { checkIn: now, date, status: "active" } };
+    return withTransaction(() => {
+      try {
+        db.prepare("INSERT INTO attendance_records(employee_id, attendance_date, check_in, status) VALUES (?, ?, ?, 'active')").run(employee.id, date, now);
+      } catch (error) {
+        if (error.code === "ERR_SQLITE_ERROR") fail(409, "You have already checked in for today.");
+        throw error;
+      }
+      db.prepare("UPDATE attendance_exceptions SET status = 'resolved', resolved_at = ? WHERE employee_id = ? AND attendance_date = ? AND status != 'resolved'").run(now, employee.id, date);
+      const dueAt = new Date(Date.parse(now) + 48 * 60 * 60 * 1000).toISOString();
+      const agreementsStarting = db.prepare(`
+        SELECT id FROM employee_agreements
+        WHERE employee_id = ? AND status = 'sent'
+      `).all(employee.id);
+      db.prepare(`
+        UPDATE employee_agreements
+        SET status = 'pending', deadline_started_at = ?, due_at = ?
+        WHERE employee_id = ? AND status = 'sent'
+      `).run(now, dueAt, employee.id);
+      for (const agreement of agreementsStarting) {
+        const priorAgreementNotifications = db.prepare(`
+          SELECT id, metadata_json AS metadataJson
+          FROM notifications
+          WHERE user_id = ? AND category = 'agreement'
+        `).all(user.user_id);
+        for (const notification of priorAgreementNotifications) {
+          let metadata = null;
+          try { metadata = JSON.parse(notification.metadataJson || "null"); } catch {}
+          if (Number(metadata?.agreementId) === Number(agreement.id)) {
+            db.prepare("DELETE FROM notifications WHERE id = ? AND user_id = ?")
+              .run(notification.id, user.user_id);
+          }
+        }
+        notifyUser(
+          user.user_id,
+          "agreement",
+          "Company agreement policy ready",
+          "Your 48-hour completion window has started. Please review and complete your company agreement.",
+          null,
+          { kind: "company_agreement", agreementId: agreement.id },
+        );
+      }
+      audit(user.user_id, "attendance.check_in", "attendance_record", `${employee.id}:${date}`);
+      return { status: 201, body: { checkIn: now, date, status: "active" } };
+    });
   }
   if (method === "POST" && path === "/api/attendance/break/start") {
     const user = requireUser(context);
@@ -4674,7 +4731,9 @@ async function route(req, res, context, body, url) {
       fail(403, "This request exceeds the configured annual paid-leave entitlement and requires CEO authorization.");
     }
     const decision = leaveAction[2] === "approve" ? "approved" : "rejected";
-    const reason = decision === "rejected" ? requiredString(body.reason, "Rejection reason", 500, 3) : null;
+    const reason = decision === "rejected" && body.reason
+      ? requiredString(body.reason, "Rejection reason", 500, 3)
+      : null;
     // Personal leave approval is not a payroll decision. Keep pay treatment unset.
     let finalPayTreatment = request.policy_mode === "personal"
       ? null
@@ -4731,7 +4790,7 @@ async function route(req, res, context, body, url) {
         `Leave request ${decision}`,
         decision === "approved"
           ? `Your leave request was approved${treatmentLabel}.`
-          : `Your leave request was not approved. ${reason}`,
+          : `Your leave request was not approved.${reason ? ` ${reason}` : ""}`,
         user.employee_row_id ?? null,
         {
           leaveRequestId: request.id,
@@ -4743,7 +4802,7 @@ async function route(req, res, context, body, url) {
       );
       queueEmail(employeeUser.email, `Leave request ${decision}`, decision === "approved"
         ? `Your leave request was approved${treatmentLabel}. Sign in to the people portal to view the details.`
-        : `Your leave request was not approved. Reason: ${reason}`);
+        : `Your leave request was not approved.${reason ? ` Reason: ${reason}` : ""}`);
       audit(user.user_id, `leave.${decision}`, "leave_request", request.id);
     });
     return { status: 200, body: { ok: true, status: decision, payTreatment: finalPayTreatment } };
@@ -6078,29 +6137,40 @@ async function route(req, res, context, body, url) {
       WHERE n.user_id = ?
       ORDER BY n.id DESC LIMIT 30
     `).all(user.user_id);
+    const notifications = rows.map((row) => {
+      let metadata = null;
+      if (row.metadataJson) {
+        try { metadata = JSON.parse(row.metadataJson); } catch {}
+      }
+      return {
+        id: row.id,
+        category: row.category,
+        title: row.title,
+        message: row.message,
+        readAt: row.readAt,
+        createdAt: row.createdAt,
+        metadata,
+        actor: row.actorName ? {
+          name: row.actorName,
+          employeeId: row.actorEmployeeId ?? null,
+          photoUrl: row.actorPhotoUrl ?? null,
+          position: row.actorPosition ?? null,
+        } : null,
+      };
+    });
+    const visibleNotifications = notifications.filter((notification) => {
+      if (notification.category !== "agreement" || !notification.metadata?.agreementId) return true;
+      const agreement = db.prepare(`
+        SELECT a.status
+        FROM employee_agreements a
+        JOIN employees e ON e.id = a.employee_id
+        WHERE a.id = ? AND e.user_id = ?
+      `).get(notification.metadata.agreementId, user.user_id);
+      return !agreement || agreement.status !== "sent";
+    });
     return {
       status: 200,
-      body: rows.map((row) => {
-        let metadata = null;
-        if (row.metadataJson) {
-          try { metadata = JSON.parse(row.metadataJson); } catch {}
-        }
-        return {
-          id: row.id,
-          category: row.category,
-          title: row.title,
-          message: row.message,
-          readAt: row.readAt,
-          createdAt: row.createdAt,
-          metadata,
-          actor: row.actorName ? {
-            name: row.actorName,
-            employeeId: row.actorEmployeeId ?? null,
-            photoUrl: row.actorPhotoUrl ?? null,
-            position: row.actorPosition ?? null,
-          } : null,
-        };
-      }),
+      body: visibleNotifications,
     };
   }
   if (method === "POST" && path === "/api/notifications/read") {
@@ -6206,7 +6276,11 @@ const server = createServer(async (req, res) => {
         fail(415, "Requests must use application/json.");
       }
       const context = { ...getSession(req, res), req };
-      const requestMaxBytes = req.method === "POST" && (url.pathname === "/api/applications" || url.pathname.endsWith("/submissions"))
+      const requestMaxBytes = req.method === "POST" && (
+        url.pathname === "/api/applications" ||
+        url.pathname.endsWith("/submissions") ||
+        url.pathname === "/api/company-agreements/templates"
+      )
         ? maxApplicationBodyBytes
         : maxBodyBytes;
       const body = req.method === "POST" ? await readBody(req, requestMaxBytes) : {};

@@ -684,6 +684,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
     try {
       await api("/api/attendance/check-in", { method: "POST", body: JSON.stringify({}) });
       notify("Check-in recorded using server time.");
+      window.dispatchEvent(new Event("metaminds:refresh-notifications"));
       await reload();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Attendance could not be updated.", "error");
@@ -997,6 +998,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         {employeeDetailOpen && selectedEmployeeId && (
           <EmployeeAttendanceDetail
             employeeId={selectedEmployeeId}
+            notify={notify}
             onClose={() => setEmployeeDetailOpen(false)}
             onEmployeeChange={setSelectedEmployeeId}
           />
@@ -1307,6 +1309,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         {employeeDetailOpen && selectedEmployeeId && (
           <EmployeeAttendanceDetail
             employeeId={selectedEmployeeId}
+            notify={notify}
             onClose={() => setEmployeeDetailOpen(false)}
             onEmployeeChange={setSelectedEmployeeId}
           />

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlarmClock, Bell, CalendarDays, CheckCheck, ClipboardList, Clock3, FileCheck2, ShieldCheck, X } from "lucide-react";
+import { AlarmClock, Bell, CalendarDays, CheckCheck, ClipboardList, Clock3, FileCheck2, FileSignature, ShieldCheck, X } from "lucide-react";
 import type { NotifyFn, Section, User } from "../../types";
 import { api } from "../../services/api";
 import { EmptyState } from "../ui/EmptyState";
@@ -46,6 +46,8 @@ function sectionForNotificationCategory(category: string, role?: User["role"]): 
       return "overview";
     case "application":
       return role === "ceo" ? "applications" : "overview";
+    case "agreement_completed":
+      return role === "ceo" ? "agreements" : "overview";
     case "attendance":
       return "attendance";
     case "leave":
@@ -68,6 +70,9 @@ function categoryIcon(category: string) {
       return <CalendarDays size={15} />;
     case "application":
       return <FileCheck2 size={15} />;
+    case "agreement":
+    case "agreement_completed":
+      return <FileSignature size={15} />;
     case "attendance":
       return <Clock3 size={15} />;
     case "leave":
@@ -102,12 +107,14 @@ export function NotificationsPanel({
   notify,
   userRole,
   onNavigate,
+  onAgreementOpen,
   onUpdated,
 }: {
   onClose: () => void;
   notify: NotifyFn;
   userRole?: User["role"];
   onNavigate?: (section: Section) => void;
+  onAgreementOpen?: (agreementId: number) => void;
   onUpdated?: (unreadCount: number) => void;
 }) {
   const [items, setItems] = useState<
@@ -126,6 +133,8 @@ export function NotificationsPanel({
         reasonLabel?: string;
         details?: string;
         exemption?: boolean;
+        kind?: string;
+        agreementId?: number;
       } | null;
       actor?: { name: string; employeeId: string | null; photoUrl: string | null; position: string | null } | null;
     }>
@@ -157,6 +166,11 @@ export function NotificationsPanel({
         );
         setItems(nextItems);
         onUpdated?.(nextItems.filter((entry) => !entry.readAt).length);
+      }
+      if (item.category === "agreement" && item.metadata?.agreementId && onAgreementOpen) {
+        onAgreementOpen(item.metadata.agreementId);
+        onClose();
+        return;
       }
       const target = sectionForNotificationCategory(item.category, userRole);
       if (target && onNavigate) {

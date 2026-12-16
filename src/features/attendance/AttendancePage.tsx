@@ -744,6 +744,7 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
       {selectedEmployeeId && (
         <EmployeeAttendanceDetail
           employeeId={selectedEmployeeId}
+          notify={notify}
           onClose={() => setSelectedEmployeeId(null)}
           onEmployeeChange={setSelectedEmployeeId}
         />

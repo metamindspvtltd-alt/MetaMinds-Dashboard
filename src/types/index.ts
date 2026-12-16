@@ -289,6 +289,7 @@ export type Section =
   // | "intelligence" // Temporarily disabled across all portals
   | "team_work"
   | "applications"
+  | "agreements"
   | "employees"
   | "attendance"
   | "leave"
@@ -302,6 +303,7 @@ export const sectionTitles: Record<Section, string> = {
   team_work: "Team Work",
   profile: "My Profile",
   applications: "Applications",
+  agreements: "Agreements & Policies",
   employees: "People directory",
   attendance: "Attendance",
   leave: "Leave management",

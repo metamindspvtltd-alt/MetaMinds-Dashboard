@@ -329,7 +329,7 @@ assert.deepEqual(
   [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
   ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
@@ -777,12 +777,103 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   const privilegedData = await request("/api/applications", { jar: employeeJar });
   assert.equal(privilegedData.status, 403);
 
+  const templatesUpload = await request("/api/company-agreements/templates", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      templates: [
+        { employmentType: "employee", originalName: "employee-agreement.pdf", dataUrl: SAMPLE_PDF_DATA_URL },
+        { employmentType: "intern", originalName: "intern-agreement.pdf", dataUrl: SAMPLE_PDF_DATA_URL },
+      ],
+    },
+  });
+  assert.equal(templatesUpload.status, 201, JSON.stringify(templatesUpload.payload));
+  const encryptedTemplate = adminDb.prepare("SELECT encrypted_content FROM company_agreement_templates WHERE employment_type = 'employee' AND is_current = 1").get();
+  assert.ok(encryptedTemplate);
+  assert.equal(encryptedTemplate.encrypted_content.includes(SAMPLE_PDF_DATA_URL), false);
+
+  const assignment = await request("/api/company-agreements/assign", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: approvedEmpRow.id },
+  });
+  assert.equal(assignment.status, 201, JSON.stringify(assignment.payload));
+  const employeeAssignmentNotifications = await request("/api/notifications", { jar: employeeJar });
+  assert.equal(employeeAssignmentNotifications.payload.some((entry) =>
+    entry.category === "agreement" && entry.metadata?.agreementId === assignment.payload.id), false);
+  const agreementBeforeCheckIn = await request("/api/me/agreements", { jar: employeeJar });
+  assert.equal(agreementBeforeCheckIn.payload.agreements[0].status, "sent");
+  assert.equal(agreementBeforeCheckIn.payload.agreements[0].dueAt, null);
+  const employeeAgreementDetail = await request(`/api/me/agreements/${assignment.payload.id}`, { jar: employeeJar });
+  assert.equal(employeeAgreementDetail.status, 200);
+  assert.equal(employeeAgreementDetail.payload.template.dataUrl, SAMPLE_PDF_DATA_URL);
+
   const invalidJsonShape = await request("/api/attendance/check-in", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: [] });
   assert.equal(invalidJsonShape.status, 400);
   const checkedIn = await request("/api/attendance/check-in", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: {} });
   assert.equal(checkedIn.status, 201);
+  const agreementAfterCheckIn = await request("/api/me/agreements", { jar: employeeJar });
+  assert.equal(agreementAfterCheckIn.payload.agreements[0].status, "pending");
+  const employeeCheckInNotifications = await request("/api/notifications", { jar: employeeJar });
+  assert.ok(employeeCheckInNotifications.payload.some((entry) =>
+    entry.category === "agreement" && entry.metadata?.agreementId === assignment.payload.id));
+  assert.equal(
+    Date.parse(agreementAfterCheckIn.payload.agreements[0].dueAt) -
+      Date.parse(agreementAfterCheckIn.payload.agreements[0].deadlineStartedAt),
+    48 * 60 * 60 * 1000,
+  );
   const duplicateCheckIn = await request("/api/attendance/check-in", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: {} });
   assert.equal(duplicateCheckIn.status, 409);
+  const agreementSubmission = await request(`/api/me/agreements/${assignment.payload.id}/submit`, {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: {
+      address: "100 Synthetic Test Street",
+      readAndUnderstood: true,
+      acceptedTerms: true,
+      signatureDataUrl: SAMPLE_PNG_DATA_URL,
+    },
+  });
+  assert.equal(agreementSubmission.status, 200, JSON.stringify(agreementSubmission.payload));
+  const completedEmployeeAgreements = await request("/api/me/agreements", { jar: employeeJar });
+  assert.equal(completedEmployeeAgreements.payload.agreements[0].status, "done");
+  const completedAgreementDetail = await request(`/api/employees/${approvedEmpRow.id}/agreements/${assignment.payload.id}`, { jar: adminJar });
+  assert.equal(completedAgreementDetail.status, 200);
+  assert.equal(completedAgreementDetail.payload.response.address, "100 Synthetic Test Street");
+  const adminAgreementDocuments = await request(`/api/employees/${approvedEmpRow.id}/company-agreements`, { jar: adminJar });
+  assert.equal(adminAgreementDocuments.status, 200);
+  assert.equal(adminAgreementDocuments.payload.agreements[0].status, "done");
+  const employeeCannotReadAdminAgreements = await request(`/api/employees/${approvedEmpRow.id}/company-agreements`, { jar: employeeJar });
+  assert.equal(employeeCannotReadAdminAgreements.status, 403);
+  const reassignment = await request("/api/company-agreements/assign", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: approvedEmpRow.id },
+  });
+  assert.equal(reassignment.status, 201);
+  adminDb.prepare(`
+    UPDATE employee_agreements
+    SET status = 'pending', deadline_started_at = ?, due_at = ?
+    WHERE id = ?
+  `).run("2026-11-01T08:30:00.000Z", "2026-11-03T08:30:00.000Z", reassignment.payload.id);
+  const expiredAgreementList = await request("/api/me/agreements", { jar: employeeJar });
+  assert.equal(expiredAgreementList.payload.agreements[0].status, "expired");
+  const expiredAgreementSubmission = await request(`/api/me/agreements/${reassignment.payload.id}/submit`, {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: {
+      address: "100 Synthetic Test Street",
+      readAndUnderstood: true,
+      acceptedTerms: true,
+      signatureDataUrl: SAMPLE_PNG_DATA_URL,
+    },
+  });
+  assert.equal(expiredAgreementSubmission.status, 410);
   const checkedOut = await request("/api/attendance/check-out", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: { reason: "workday_complete", workSummary: "Completed scheduled work and documented project progress." } });
   assert.equal(checkedOut.status, 200);
 
@@ -1263,6 +1354,26 @@ test("self-service profile is owner-scoped and personal leave follows the one-da
   assert.ok(
     empNotifsAfterApprove.payload.some((entry) => entry.category === "leave" && /Leave request approved/i.test(entry.title)),
     "Employee should receive approval outcome notification.",
+  );
+  const rejectionRequest = await request("/api/personal-leave", {
+    jar, csrf, method: "POST",
+    body: { reasonCategory: "emergency", details: "Synthetic rejected leave", startDate: "2027-02-05", endDate: "2027-02-05" },
+  });
+  assert.equal(rejectionRequest.status, 201);
+  const rejectedLeave = await request(`/api/leave/${rejectionRequest.payload.id}/reject`, {
+    jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
+  });
+  assert.equal(rejectedLeave.status, 200);
+  assert.equal(
+    adminDb.prepare("SELECT reason FROM leave_approvals WHERE leave_request_id = ?").get(rejectionRequest.payload.id).reason,
+    null,
+  );
+  const empNotifsAfterReject = await request("/api/notifications", { jar });
+  assert.ok(
+    empNotifsAfterReject.payload.some((entry) =>
+      entry.category === "leave" &&
+      entry.metadata?.leaveRequestId === rejectionRequest.payload.id &&
+      entry.message === "Your leave request was not approved."),
   );
   const exemptions=adminDb.prepare("SELECT COUNT(*) AS n FROM leave_requests WHERE employee_id=(SELECT id FROM employees WHERE user_id=(SELECT id FROM users WHERE email='applicant@example.test')) AND exemption_day=1 AND status='approved' AND substr(start_date,1,4)='2027'").get().n;
   assert.equal(exemptions,1);
