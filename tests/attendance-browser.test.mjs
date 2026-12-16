@@ -244,6 +244,17 @@ test("Scenario 1 — Employee login and dashboard initial rendering", async () =
 
   // Capture Screenshot 1
   await capture("01_employee_dashboard_initial.png");
+
+  await page.locator(".side-nav button:has-text('My team')").click();
+  await page.getByRole("heading", { name: "My team", exact: true }).waitFor({ state: "visible" });
+  const signedInUser = await page.evaluate(async () => (await (await fetch("/api/auth/me")).json()).user);
+  assert.equal(
+    await page.getByRole("button", { name: /Restricted \/ former/ }).count(),
+    0,
+    `Employee restricted section should be hidden (role=${signedInUser?.role}).`,
+  );
+  await page.locator(".side-nav button:has-text('Overview')").click();
+  await page.locator(".profile-panel").waitFor({ state: "visible" });
 });
 
 test("Scenario 2 — Real-time Check-In, Live Ticker, and Instant UI Update", async () => {
@@ -1279,6 +1290,46 @@ test("Scenario 18 — Classic Login with moving background icons and Team Lead w
   assert.ok(avgBox && feBox && Math.abs(avgBox.y - feBox.y) <= 4 && avgBox.width > feBox.width * 1.5,
     `Expected Avg. Work Hours prioritized beside Future Events on Team Lead Overview: avg=${JSON.stringify(avgBox)} fe=${JSON.stringify(feBox)}`);
 
+  const employeeUser = db.prepare(`
+    SELECT u.id, u.active, u.restricted_at AS restrictedAt
+    FROM users u JOIN employees e ON e.user_id = u.id
+    WHERE e.employee_id = ?
+  `).get("MM-2026-0001");
+  assert.ok(employeeUser);
+  await page.locator(".side-nav button:has-text('My team')").click();
+  await page.getByRole("heading", { name: "My team", exact: true }).waitFor({ state: "visible" });
+  assert.equal(await page.getByRole("button", { name: /Restricted \/ former/ }).count(), 0);
+
+  try {
+    db.prepare("UPDATE users SET active = 0, restricted_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), employeeUser.id);
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await page.locator(".side-nav button:has-text('My team')").click();
+    await page.getByRole("heading", { name: "My team", exact: true }).waitFor({ state: "visible" });
+    const teamEmployees = await page.evaluate(async () => (await (await fetch("/api/employees")).json()));
+    assert.ok(
+      teamEmployees.some((employee) => employee.employeeId === "MM-2026-0001" && employee.restrictedAt),
+      "Team Lead directory API should include restricted people from their team.",
+    );
+    const restrictedSection = page.getByRole("button", { name: /Restricted \/ former/ });
+    await restrictedSection.waitFor({ state: "visible" });
+    await restrictedSection.click();
+    const restrictedRow = page.locator("table tbody tr", { hasText: "Arjun Sharma" });
+    await restrictedRow.locator(".status-restricted").waitFor({ state: "visible" });
+    assert.equal(await restrictedRow.getByRole("button", { name: /Restrict login|Delete employee data/ }).count(), 0);
+  } finally {
+    db.prepare("UPDATE users SET active = ?, restricted_at = ? WHERE id = ?")
+      .run(employeeUser.active, employeeUser.restrictedAt, employeeUser.id);
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await page.locator(".side-nav button:has-text('My team')").click();
+    await page.getByRole("heading", { name: "My team", exact: true }).waitFor({ state: "visible" });
+    assert.equal(await page.getByRole("button", { name: /Restricted \/ former/ }).count(), 0);
+  }
+
+  await page.locator(".side-nav button:has-text('Overview')").click();
+  await page.locator(".overview-hero").waitFor({ state: "visible" });
   const teamBoard = page.locator(".attendance-board-panel .attendance-board");
   for (const col of ["Staff member", "Date", "Shift Timeline", "Check in", "Check out", "Duration", "Progress"]) {
     await teamBoard.locator(`[role='columnheader']:has-text('${col}')`).waitFor({ state: "visible" });

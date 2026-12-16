@@ -1,0 +1,389 @@
+const MAX_AGREEMENT_PDF_BYTES = 2 * 1024 * 1024;
+const MAX_SIGNATURE_BYTES = 2 * 1024 * 1024;
+const AGREEMENT_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+function safeFileName(value, field, fail) {
+  if (typeof value !== "string") fail(400, `${field} must have a file name.`);
+  const fileName = value.replace(/[\\/]/g, "_").replace(/[\u0000-\u001f]/g, "").trim();
+  if (!fileName || fileName.length > 180 || !fileName.toLowerCase().endsWith(".pdf")) {
+    fail(400, `${field} must be a PDF file with a valid file name.`);
+  }
+  return fileName;
+}
+
+function mapAgreement(row) {
+  return {
+    id: row.id,
+    employeeId: row.employeeId,
+    employeeName: row.employeeName,
+    employeeCode: row.employeeCode,
+    photoUrl: row.photoUrl,
+    email: row.email,
+    employmentType: row.employmentType,
+    position: row.position,
+    department: row.department,
+    status: row.status,
+    sentAt: row.sentAt,
+    deadlineStartedAt: row.deadlineStartedAt,
+    dueAt: row.dueAt,
+    completedAt: row.completedAt,
+    templateName: row.templateName,
+    templateVersion: row.templateVersion,
+  };
+}
+
+function expireAgreements(db, now) {
+  db.prepare(`
+    UPDATE employee_agreements
+    SET status = 'expired'
+    WHERE status = 'pending' AND due_at <= ?
+  `).run(now);
+}
+
+function getAgreement(db, agreementId, employeeId, fail) {
+  const row = db.prepare(`
+    SELECT a.id, a.employee_id AS employeeId, a.status, a.sent_at AS sentAt,
+           a.deadline_started_at AS deadlineStartedAt, a.due_at AS dueAt,
+           a.completed_at AS completedAt, a.response_enc AS responseEnc,
+           t.employment_type AS employmentType, t.version AS templateVersion,
+           t.original_name AS templateName, t.mime_type AS templateMimeType,
+           t.encrypted_content AS templateContent,
+           e.full_name AS employeeName, e.employee_id AS employeeCode,
+           e.position, e.proposed_joining_date AS dateOfJoining, d.name AS department,
+           u.email, COALESCE(p.address, '') AS address
+    FROM employee_agreements a
+    JOIN company_agreement_templates t ON t.id = a.template_id
+    JOIN employees e ON e.id = a.employee_id
+    JOIN users u ON u.id = e.user_id
+    LEFT JOIN departments d ON d.id = e.department_id
+    LEFT JOIN employee_self_profiles p ON p.employee_id = e.id
+    WHERE a.id = ? AND a.employee_id = ?
+  `).get(agreementId, employeeId);
+  if (!row) fail(404, "Company agreement not found.");
+  return row;
+}
+
+function buildAgreementDetail(row, decryptPayload) {
+  return {
+    id: row.id,
+    status: row.status,
+    sentAt: row.sentAt,
+    deadlineStartedAt: row.deadlineStartedAt,
+    dueAt: row.dueAt,
+    completedAt: row.completedAt,
+    employmentType: row.employmentType,
+    templateVersion: row.templateVersion,
+    employee: {
+      fullName: row.employeeName,
+      email: row.email,
+      address: row.address,
+      position: row.position,
+      department: row.department ?? "",
+      dateOfJoining: row.dateOfJoining,
+    },
+    template: {
+      originalName: row.templateName,
+      mimeType: row.templateMimeType,
+      dataUrl: decryptPayload(row.templateContent).dataUrl,
+    },
+    response: row.responseEnc ? decryptPayload(row.responseEnc) : null,
+  };
+}
+
+function getEmployeeAgreementRows(db, employeeId) {
+  return db.prepare(`
+    SELECT a.id, a.status, a.sent_at AS sentAt, a.deadline_started_at AS deadlineStartedAt,
+           a.due_at AS dueAt, a.completed_at AS completedAt,
+           t.employment_type AS employmentType, t.version AS templateVersion,
+           t.original_name AS templateName
+    FROM employee_agreements a
+    JOIN company_agreement_templates t ON t.id = a.template_id
+    WHERE a.employee_id = ?
+    ORDER BY a.id DESC
+  `).all(employeeId);
+}
+
+export function companyAgreementService({
+  method,
+  path,
+  body,
+  context,
+  db,
+  requireUser,
+  requireRole,
+  getEmployeeForUser,
+  requiredPositiveInteger,
+  validateUploadedDataUrl,
+  encryptPayload,
+  decryptPayload,
+  withTransaction,
+  audit,
+  notifyUser,
+  fail,
+  timestamp,
+}) {
+  const employeeAgreementDetailMatch = path.match(/^\/api\/me\/agreements\/(\d+)$/);
+  const employeeAgreementSubmitMatch = path.match(/^\/api\/me\/agreements\/(\d+)\/submit$/);
+  const adminAgreementDetailMatch = path.match(/^\/api\/employees\/(\d+)\/agreements\/(\d+)$/);
+
+  if (method === "GET" && path === "/api/company-agreements") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const now = timestamp();
+    expireAgreements(db, now);
+    const templates = db.prepare(`
+      SELECT id, employment_type AS employmentType, version, original_name AS originalName,
+             size_bytes AS sizeBytes, created_at AS updatedAt
+      FROM company_agreement_templates
+      WHERE is_current = 1
+      ORDER BY employment_type
+    `).all();
+    const employees = db.prepare(`
+      SELECT e.id, e.employee_id AS employeeId, e.full_name AS name,
+             e.employment_type AS employmentType, e.position, d.name AS department,
+             u.email
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      LEFT JOIN departments d ON d.id = e.department_id
+      WHERE u.role = 'employee' AND u.active = 1 AND u.restricted_at IS NULL
+        AND e.archived_at IS NULL
+      ORDER BY e.full_name COLLATE NOCASE
+    `).all();
+    const agreements = db.prepare(`
+      SELECT a.id, a.employee_id AS employeeId, e.full_name AS employeeName,
+             e.employee_id AS employeeCode, e.photo_url AS photoUrl, u.email, t.employment_type AS employmentType,
+             e.position, d.name AS department, a.status, a.sent_at AS sentAt,
+             a.deadline_started_at AS deadlineStartedAt, a.due_at AS dueAt,
+             a.completed_at AS completedAt, t.original_name AS templateName,
+             t.version AS templateVersion
+      FROM employee_agreements a
+      JOIN employees e ON e.id = a.employee_id
+      JOIN users u ON u.id = e.user_id
+      JOIN company_agreement_templates t ON t.id = a.template_id
+      LEFT JOIN departments d ON d.id = e.department_id
+      ORDER BY a.id DESC
+      LIMIT 200
+    `).all().map(mapAgreement);
+    const counts = { pending: 0, sent: 0, done: 0, expired: 0 };
+    for (const count of db.prepare(`
+      SELECT status, COUNT(*) AS count
+      FROM employee_agreements
+      GROUP BY status
+    `).all()) counts[count.status] = count.count;
+    return { status: 200, body: { templates, employees, agreements, counts } };
+  }
+
+  if (method === "POST" && path === "/api/company-agreements/templates") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    if (!Array.isArray(body.templates) || body.templates.length !== 2) {
+      fail(400, "Upload exactly one employee agreement and one intern agreement together.");
+    }
+    const templateMap = new Map();
+    for (const item of body.templates) {
+      if (!item || !["employee", "intern"].includes(item.employmentType)) {
+        fail(400, "Each agreement must be assigned to Employee or Intern.");
+      }
+      if (templateMap.has(item.employmentType)) {
+        fail(400, "Upload exactly one agreement for each employment type.");
+      }
+      const field = item.employmentType === "intern" ? "Intern agreement" : "Employee agreement";
+      const originalName = safeFileName(item.originalName, field, fail);
+      let validated;
+      try {
+        validated = validateUploadedDataUrl(item.dataUrl, {
+          allowPdf: true,
+          maxBytes: MAX_AGREEMENT_PDF_BYTES,
+          fieldLabel: field,
+        });
+      } catch (error) {
+        fail(400, error instanceof Error ? error.message : `${field} must be a valid PDF (max 2 MB).`);
+      }
+      if (validated.mimeType !== "application/pdf") fail(400, `${field} must be a PDF.`);
+      templateMap.set(item.employmentType, { originalName, validated });
+    }
+    if (!templateMap.has("employee") || !templateMap.has("intern")) {
+      fail(400, "Upload one employee agreement and one intern agreement.");
+    }
+
+    const createdAt = timestamp();
+    const savedTemplates = withTransaction(() => {
+      const insert = db.prepare(`
+        INSERT INTO company_agreement_templates(
+          employment_type, version, original_name, mime_type, size_bytes,
+          encrypted_content, uploaded_by, is_current, created_at
+        ) VALUES (?, ?, ?, 'application/pdf', ?, ?, ?, 1, ?)
+      `);
+      const saved = [];
+      for (const employmentType of ["employee", "intern"]) {
+        const { originalName, validated } = templateMap.get(employmentType);
+        db.prepare("UPDATE company_agreement_templates SET is_current = 0 WHERE employment_type = ? AND is_current = 1")
+          .run(employmentType);
+        const version = Number(db.prepare(`
+          SELECT COALESCE(MAX(version), 0) + 1 AS nextVersion
+          FROM company_agreement_templates WHERE employment_type = ?
+        `).get(employmentType).nextVersion);
+        const result = insert.run(
+          employmentType,
+          version,
+          originalName,
+          validated.sizeBytes,
+          encryptPayload({ dataUrl: validated.dataUrl }),
+          user.user_id,
+          createdAt,
+        );
+        saved.push({ id: Number(result.lastInsertRowid), employmentType, version, originalName });
+      }
+      audit(user.user_id, "company_agreement.templates_uploaded", "company_agreement_template", createdAt);
+      return saved;
+    });
+    return { status: 201, body: { ok: true, templates: savedTemplates } };
+  }
+
+  if (method === "POST" && path === "/api/company-agreements/assign") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(body.employeeId, "Employee");
+    const employee = db.prepare(`
+      SELECT e.id, e.full_name AS name, e.employment_type AS employmentType,
+             e.position, u.active, u.role, u.restricted_at AS restrictedAt, e.archived_at AS archivedAt
+      FROM employees e JOIN users u ON u.id = e.user_id
+      WHERE e.id = ?
+    `).get(employeeId);
+    if (!employee) fail(404, "Employee not found.");
+    if (employee.role !== "employee" || employee.employmentType === null) {
+      fail(400, "Company agreements can only be assigned to employee and intern accounts.");
+    }
+    if (!employee.active || employee.restrictedAt || employee.archivedAt) {
+      fail(409, "Agreements cannot be assigned to inactive, restricted, or archived accounts.");
+    }
+    const template = db.prepare(`
+      SELECT id FROM company_agreement_templates
+      WHERE employment_type = ? AND is_current = 1
+    `).get(employee.employmentType);
+    if (!template) fail(409, `Upload the current ${employee.employmentType} agreement before sending it.`);
+    const outstanding = db.prepare(`
+      SELECT id FROM employee_agreements
+      WHERE employee_id = ? AND status IN ('sent', 'pending')
+    `).get(employeeId);
+    if (outstanding) fail(409, "This employee already has an agreement awaiting completion.");
+
+    const sentAt = timestamp();
+    const assignment = withTransaction(() => {
+      const result = db.prepare(`
+        INSERT INTO employee_agreements(
+          employee_id, template_id, assigned_by, status, sent_at, created_at
+        ) VALUES (?, ?, ?, 'sent', ?, ?)
+      `).run(employeeId, template.id, user.user_id, sentAt, sentAt);
+      const id = Number(result.lastInsertRowid);
+      audit(user.user_id, "company_agreement.sent", "employee_agreement", id);
+      return id;
+    });
+    return { status: 201, body: { ok: true, id: assignment, status: "sent" } };
+  }
+
+  if (method === "GET" && path === "/api/me/agreements") {
+    const user = requireUser(context);
+    requireRole(user, "employee");
+    const employee = getEmployeeForUser(user);
+    expireAgreements(db, timestamp());
+    return { status: 200, body: { agreements: getEmployeeAgreementRows(db, employee.id) } };
+  }
+
+  if (method === "GET" && employeeAgreementDetailMatch) {
+    const user = requireUser(context);
+    requireRole(user, "employee");
+    const employee = getEmployeeForUser(user);
+    const agreementId = requiredPositiveInteger(employeeAgreementDetailMatch[1], "Agreement ID");
+    expireAgreements(db, timestamp());
+    const row = getAgreement(db, agreementId, employee.id, fail);
+    return { status: 200, body: buildAgreementDetail(row, decryptPayload) };
+  }
+
+  if (method === "POST" && employeeAgreementSubmitMatch) {
+    const user = requireUser(context);
+    requireRole(user, "employee");
+    const employee = getEmployeeForUser(user);
+    const agreementId = requiredPositiveInteger(employeeAgreementSubmitMatch[1], "Agreement ID");
+    const now = timestamp();
+    expireAgreements(db, now);
+    const row = getAgreement(db, agreementId, employee.id, fail);
+    if (row.status === "done") fail(409, "This agreement has already been completed.");
+    if (row.status === "expired") fail(410, "This agreement expired. Please contact HR for a new copy.");
+    const address = typeof body.address === "string" ? body.address.trim() : "";
+    if (!address || address.length > 600) fail(400, "Enter a residential address up to 600 characters.");
+    if (body.readAndUnderstood !== true || body.acceptedTerms !== true) {
+      fail(400, "Confirm both agreement acknowledgements before submitting.");
+    }
+    let signature;
+    try {
+      signature = validateUploadedDataUrl(body.signatureDataUrl, {
+        allowPdf: false,
+        maxBytes: MAX_SIGNATURE_BYTES,
+        fieldLabel: "Signature image",
+      });
+    } catch (error) {
+      fail(400, error instanceof Error ? error.message : "Upload a valid signature image (max 2 MB).");
+    }
+    if (!signature.mimeType.startsWith("image/")) fail(400, "Upload a PNG, JPG, or WebP signature image.");
+
+    const completion = {
+      fullName: row.employeeName,
+      address,
+      email: row.email,
+      position: row.position,
+      department: row.department ?? "",
+      dateOfJoining: row.dateOfJoining,
+      readAndUnderstood: true,
+      acceptedTerms: true,
+      signatureDataUrl: signature.dataUrl,
+      completedAt: now,
+    };
+    withTransaction(() => {
+      const result = db.prepare(`
+        UPDATE employee_agreements
+        SET status = 'done', completed_at = ?, response_enc = ?
+        WHERE id = ? AND employee_id = ? AND status IN ('sent', 'pending')
+          AND (due_at IS NULL OR due_at > ?)
+      `).run(now, encryptPayload(completion), agreementId, employee.id, now);
+      if (result.changes !== 1) fail(409, "This agreement is no longer available for completion.");
+      audit(user.user_id, "company_agreement.completed", "employee_agreement", agreementId);
+      const assignedBy = db.prepare("SELECT assigned_by AS userId FROM employee_agreements WHERE id = ?")
+        .get(agreementId)?.userId;
+      if (assignedBy) {
+        notifyUser(
+          assignedBy,
+          "agreement_completed",
+          "Company agreement completed",
+          `${row.employeeName} submitted the ${row.employmentType} company agreement.`,
+          employee.id,
+          { kind: "company_agreement_completed", agreementId },
+        );
+      }
+      return result;
+    });
+    return { status: 200, body: { ok: true, status: "done", completedAt: now } };
+  }
+
+  if (method === "GET" && adminAgreementDetailMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(adminAgreementDetailMatch[1], "Employee ID");
+    const agreementId = requiredPositiveInteger(adminAgreementDetailMatch[2], "Agreement ID");
+    expireAgreements(db, timestamp());
+    const row = getAgreement(db, agreementId, employeeId, fail);
+    return { status: 200, body: buildAgreementDetail(row, decryptPayload) };
+  }
+
+  if (method === "GET" && /^\/api\/employees\/\d+\/company-agreements$/.test(path)) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(path.split("/")[3], "Employee ID");
+    const employee = db.prepare("SELECT id FROM employees WHERE id = ?").get(employeeId);
+    if (!employee) fail(404, "Employee not found.");
+    expireAgreements(db, timestamp());
+    return { status: 200, body: { agreements: getEmployeeAgreementRows(db, employeeId) } };
+  }
+
+  return undefined;
+}

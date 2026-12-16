@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  FileCheck2,
   MoreHorizontal,
   Search,
   ShieldCheck,
@@ -23,6 +24,20 @@ import {
 import { LoadingState } from "../../components/ui/LoadingState";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
+import type { NotifyFn } from "../../types";
+import { CompanyAgreementDialog } from "../agreements/CompanyAgreementDialog";
+
+type CompanyAgreementDocument = {
+  id: number;
+  status: "sent" | "pending" | "done" | "expired";
+  sentAt: string;
+  deadlineStartedAt: string | null;
+  dueAt: string | null;
+  completedAt: string | null;
+  employmentType: "employee" | "intern";
+  templateName: string;
+  templateVersion: number;
+};
 
 type DetailEmployee = {
   id: number;
@@ -336,10 +351,12 @@ function Timeline({ day, timezone }: { day: DetailDay; timezone: string }) {
 
 export function EmployeeAttendanceDetail({
   employeeId,
+  notify,
   onClose,
   onEmployeeChange,
 }: {
   employeeId: number;
+  notify: NotifyFn;
   onClose: () => void;
   onEmployeeChange: (employeeId: number) => void;
 }) {
@@ -352,6 +369,8 @@ export function EmployeeAttendanceDetail({
   const [docsLoading, setDocsLoading] = useState(false);
   const [docsError, setDocsError] = useState("");
   const [docsList, setDocsList] = useState<ApplicationDocumentMeta[] | null>(null);
+  const [companyAgreements, setCompanyAgreements] = useState<CompanyAgreementDocument[] | null>(null);
+  const [openAgreementId, setOpenAgreementId] = useState<number | null>(null);
   const [loadingDocKey, setLoadingDocKey] = useState<ApplicationDocumentType | null>(null);
   const [previewDoc, setPreviewDoc] = useState<DecryptedPreviewDoc | null>(null);
   const previewUrlRef = useRef<string | null>(null);
@@ -392,14 +411,26 @@ export function EmployeeAttendanceDetail({
     setDocsLoading(true);
     setDocsError("");
     try {
-      const response = await api<{ documents: ApplicationDocumentMeta[] }>(`/api/employees/${employeeId}/documents`);
+      const [response, agreementsResponse] = await Promise.all([
+        api<{ documents: ApplicationDocumentMeta[] }>(`/api/employees/${employeeId}/documents`),
+        api<{ agreements: CompanyAgreementDocument[] }>(`/api/employees/${employeeId}/company-agreements`),
+      ]);
       setDocsList(response.documents ?? []);
+      setCompanyAgreements(agreementsResponse.agreements.filter((agreement) => agreement.status === "done"));
     } catch (cause) {
       setDocsError(cause instanceof Error ? cause.message : "Could not load employee documents.");
     } finally {
       setDocsLoading(false);
     }
   }, [showDocuments, docsList, employeeId]);
+
+  useEffect(() => {
+    setShowDocuments(false);
+    setDocsList(null);
+    setCompanyAgreements(null);
+    setOpenAgreementId(null);
+    clearPreviewDoc();
+  }, [employeeId, clearPreviewDoc]);
 
   const inspectEmployeeDocument = useCallback(async (docType: ApplicationDocumentType) => {
     setLoadingDocKey(docType);
@@ -702,6 +733,37 @@ export function EmployeeAttendanceDetail({
             ) : (
               <p className="emp-docs-empty">No onboarding documents are attached to this employee record.</p>
             )}
+            <section className="emp-agreement-documents" aria-labelledby="employee-agreements-title">
+              <div className="emp-agreement-documents-heading">
+                <ShieldCheck size={16} aria-hidden="true" />
+                <div>
+                  <strong id="employee-agreements-title">Company Agreements</strong>
+                  <span>Completed signed records · view only</span>
+                </div>
+              </div>
+              {docsLoading ? null : companyAgreements?.length ? (
+                <div className="emp-docs-grid">
+                  {companyAgreements.map((agreement) => (
+                    <div className="emp-doc-item" key={agreement.id}>
+                      <span className="emp-doc-icon" aria-hidden="true"><FileCheck2 size={15} /></span>
+                      <div className="emp-doc-copy">
+                        <strong>{agreement.employmentType === "intern" ? "Intern Agreement" : "Employee Agreement"}</strong>
+                        <small>{agreement.templateName} · Version {agreement.templateVersion}</small>
+                      </div>
+                      <button
+                        type="button"
+                        className="emp-doc-view-btn"
+                        onClick={() => setOpenAgreementId(agreement.id)}
+                      >
+                        View
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="emp-docs-empty">No completed company agreements are available.</p>
+              )}
+            </section>
           </section>
         )}
 
@@ -802,6 +864,15 @@ export function EmployeeAttendanceDetail({
           </>
         ) : null}
         </div>
+        {openAgreementId !== null && (
+          <CompanyAgreementDialog
+            key={`${employeeId}-${openAgreementId}`}
+            agreementId={openAgreementId}
+            employeeId={employeeId}
+            notify={notify}
+            onClose={() => setOpenAgreementId(null)}
+          />
+        )}
       </section>
     </div>
   );

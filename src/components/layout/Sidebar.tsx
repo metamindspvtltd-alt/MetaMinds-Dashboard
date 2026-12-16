@@ -1,6 +1,7 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import {
   CalendarDays,
+  FileSignature,
   // BrainCircuit,
   ChevronLeft,
   ChevronRight,
@@ -12,12 +13,12 @@ import {
   LayoutDashboard,
   LogOut,
   Settings,
-  ShieldCheck,
   Users,
   X,
 } from "lucide-react";
 import type { Section, User } from "../../types";
 import { BrandMark } from "../ui/BrandMark";
+import { UserAvatar } from "../ui/UserAvatar";
 
 export interface SidebarProps {
   user: User;
@@ -49,6 +50,7 @@ export function Sidebar({
     // { id: "intelligence", label: "People Intelligence", icon: <BrainCircuit size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "team_work", label: "Team Work", icon: <ClipboardList size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "applications", label: "Applications", icon: <FileCheck2 size={20} />, roles: ["ceo"] },
+    { id: "agreements", label: "Agreements & Policies", icon: <FileSignature size={20} />, roles: ["ceo"] },
     {
       id: "employees",
       label: user.role === "ceo" || user.role === "hr" ? "People directory" : "My team",
@@ -123,25 +125,24 @@ export function Sidebar({
                 </button>
               ))}
           </nav>
-          {user.role === "ceo" && (
-            <nav className="side-nav side-bottom" aria-label="Administration">
-              <span className="nav-caption">ADMINISTRATION</span>
-              <button
-                className={`nav-item ${section === "audit" ? "nav-active" : ""}`}
-                title={collapsed ? "Audit log" : undefined}
-                aria-label="Audit log"
-                onClick={() => {
-                  onNavigate("audit");
-                  onClose();
-                }}
-              >
-                <ShieldCheck size={20} />
-                <span>Audit log</span>
-              </button>
-            </nav>
-          )}
         </div>
         <div className="sidebar-footer">
+          <button
+            type="button"
+            className="sidebar-user"
+            title={collapsed ? user.name : undefined}
+            aria-label={`Open ${user.name}'s profile`}
+            onClick={() => {
+              onAccount();
+              onClose();
+            }}
+          >
+            <UserAvatar user={{ name: user.name, photoUrl: user.photoUrl }} className="sidebar-profile-avatar" />
+            <span className="user-meta">
+              <strong>{user.name}</strong>
+              <small>{user.position || user.role.replace("_", " ")}</small>
+            </span>
+          </button>
           <button
             className={`sidebar-action ${section === "settings" ? "sidebar-action-active" : ""}`}
             title={collapsed ? "Settings" : undefined}

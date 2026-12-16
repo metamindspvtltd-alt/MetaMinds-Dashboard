@@ -360,6 +360,7 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
       {selectedEmployeeId && (
         <EmployeeAttendanceDetail
           employeeId={selectedEmployeeId}
+          notify={notify}
           onClose={() => setSelectedEmployeeId(null)}
           onEmployeeChange={setSelectedEmployeeId}
         />

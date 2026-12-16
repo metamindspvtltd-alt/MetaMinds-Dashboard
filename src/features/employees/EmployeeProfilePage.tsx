@@ -444,10 +444,23 @@
 
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { UserRound, SquarePen, Save, Camera, Upload, X, ShieldCheck } from "lucide-react";
+import { UserRound, SquarePen, Save, Camera, Upload, X, ShieldCheck, FileCheck2 } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
 import { api } from "../../services/api";
 import { Button } from "../../components/ui/Button";
+import { CompanyAgreementDialog } from "../agreements/CompanyAgreementDialog";
+
+type CompanyAgreementDocument = {
+  id: number;
+  status: "sent" | "pending" | "done" | "expired";
+  sentAt: string;
+  deadlineStartedAt: string | null;
+  dueAt: string | null;
+  completedAt: string | null;
+  employmentType: "employee" | "intern";
+  templateName: string;
+  templateVersion: number;
+};
 
 const ALLOWED_PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -542,6 +555,9 @@ export function EmployeeProfilePage({
   const [photoDragOver, setPhotoDragOver] = useState(false);
   const [photoSaving, setPhotoSaving] = useState(false);
   const [photoOptionsOpen, setPhotoOptionsOpen] = useState(false);
+  const [companyAgreements, setCompanyAgreements] = useState<CompanyAgreementDocument[]>([]);
+  const [agreementsLoading, setAgreementsLoading] = useState(true);
+  const [openAgreementId, setOpenAgreementId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -647,9 +663,31 @@ export function EmployeeProfilePage({
     }
   }, []);
 
+  const loadCompanyAgreements = useCallback(async () => {
+    if (user.role !== "employee") {
+      setAgreementsLoading(false);
+      return;
+    }
+    setAgreementsLoading(true);
+    try {
+      const result = await api<{ agreements: CompanyAgreementDocument[] }>("/api/me/agreements");
+      setCompanyAgreements(result.agreements.filter((agreement) => agreement.status === "done"));
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : "Could not load your company agreements.", "error");
+    } finally {
+      setAgreementsLoading(false);
+    }
+  }, [notify, user.role]);
+
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void loadCompanyAgreements();
+    window.addEventListener("metaminds:agreements-updated", loadCompanyAgreements);
+    return () => window.removeEventListener("metaminds:agreements-updated", loadCompanyAgreements);
+  }, [loadCompanyAgreements]);
 
   function update(key: keyof Profile, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -1017,6 +1055,48 @@ const displayStatus = "APPROVED";
           )}
         </div>
       </section>
+
+      {user.role === "employee" && (
+        <section className="hub-card agreement-documents-card" aria-labelledby="company-agreements-title">
+          <div className="hub-card-title agreement-documents-heading">
+            <div>
+              <span className="agreement-section-kicker">SIGNED EMPLOYEE RECORDS</span>
+              <h2 id="company-agreements-title">Company Agreements</h2>
+              <p>Completed company policies and agreements are stored separately from your onboarding documents.</p>
+            </div>
+            <ShieldCheck size={21} aria-hidden="true" />
+          </div>
+          {agreementsLoading ? (
+            <p className="agreement-documents-message">Loading your agreements…</p>
+          ) : companyAgreements.length ? (
+            <div className="agreement-document-list">
+              {companyAgreements.map((agreement) => (
+                <article className="agreement-document-row" key={agreement.id}>
+                  <span className="agreement-document-icon"><FileCheck2 size={19} /></span>
+                  <div>
+                    <strong>{agreement.employmentType === "intern" ? "Intern Agreement" : "Employee Agreement"}</strong>
+                    <span>{agreement.templateName} · Version {agreement.templateVersion}</span>
+                    <small>Signed {agreement.completedAt ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(agreement.completedAt)) : "—"}</small>
+                  </div>
+                  <Button type="button" variant="secondary" onClick={() => setOpenAgreementId(agreement.id)}>
+                    View signed agreement
+                  </Button>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="agreement-documents-message">Your completed company agreements will appear here.</p>
+          )}
+        </section>
+      )}
+
+      {openAgreementId !== null && (
+        <CompanyAgreementDialog
+          agreementId={openAgreementId}
+          notify={notify}
+          onClose={() => setOpenAgreementId(null)}
+        />
+      )}
 
       {photoOptionsOpen && (
         <div
