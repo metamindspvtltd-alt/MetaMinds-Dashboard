@@ -12,6 +12,7 @@ import {
   EMAILJS_TEMPLATE_PARAMS_MAX_BYTES,
 } from "./emailjs-template-params.mjs";
 import { db, dataDir, encryptionKey } from "./database.mjs";
+import { saveEmployeeProfileSnapshot } from "./employee-profile-archive.mjs";
 import {
   attendanceProgress,
   countWorkingDays,
@@ -3623,10 +3624,15 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo");
     const employeeId = requiredPositiveInteger(employeeArchiveMatch[1], "Employee ID");
     const employee = db.prepare(`
-      SELECT e.employee_id AS employeeCode, e.archived_at AS archivedAt,
-             u.id AS userId, u.role, u.active, u.restricted_at AS restrictedAt
+      SELECT e.id, e.employee_id AS employeeCode, e.full_name AS fullName,
+             e.employment_type AS employmentType, e.position,
+             e.proposed_joining_date AS proposedJoiningDate, e.photo_url AS photoUrl,
+             e.phone, e.archived_at AS archivedAt, d.name AS department, t.name AS team,
+             u.id AS userId, u.email, u.role, u.active, u.restricted_at AS restrictedAt
       FROM employees e
       JOIN users u ON u.id = e.user_id
+      LEFT JOIN departments d ON d.id = e.department_id
+      LEFT JOIN teams t ON t.id = e.team_id
       WHERE e.id = ?
     `).get(employeeId);
     if (!employee) fail(404, "Employee not found.");
@@ -3637,6 +3643,42 @@ async function route(req, res, context, body, url) {
     }
 
     const archivedAt = timestamp();
+    saveEmployeeProfileSnapshot(employeeId, archivedAt, user.user_id, {
+      employeeId: employee.employeeCode,
+      fullName: employee.fullName,
+      email: employee.email,
+      employmentType: employee.employmentType,
+      position: employee.position,
+      department: employee.department,
+      team: employee.team,
+      proposedJoiningDate: employee.proposedJoiningDate,
+      phone: employee.phone,
+      photoUrl: employee.photoUrl,
+    });
+    db.exec("PRAGMA secure_delete = ON");
+    withTransaction(() => {
+      db.prepare(`
+        DELETE FROM application_documents
+        WHERE application_id IN (
+          SELECT id FROM employee_applications WHERE email = ? COLLATE NOCASE
+        )
+      `).run(employee.email);
+      db.prepare(`
+        UPDATE employee_applications
+        SET education_10th_doc = NULL,
+            education_inter_doc = NULL,
+            education_higher_doc = NULL,
+            pan_front = NULL,
+            pan_back = NULL,
+            aadhar_front = NULL,
+            aadhar_back = NULL
+        WHERE email = ? COLLATE NOCASE
+      `).run(employee.email);
+    });
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    if (checkpoint?.busy !== 0) {
+      fail(503, "KYC records were removed, but SQLite could not securely purge its write-ahead log. Retry the archive action.");
+    }
     withTransaction(() => {
       db.prepare("UPDATE employees SET archived_at = ? WHERE id = ? AND archived_at IS NULL")
         .run(archivedAt, employeeId);
@@ -4238,12 +4280,14 @@ async function route(req, res, context, body, url) {
     if (user.role === "ceo" || user.role === "hr") {
       return { status: 200, body: db.prepare(`
         SELECT lr.id, lr.employee_id AS employeeRowId, e.full_name AS name, e.employee_id AS employeeId,
-               e.photo_url AS photoUrl,
+               e.photo_url AS photoUrl, e.position, d.name AS department,
                lt.name AS leaveType, lr.start_date AS startDate, lr.end_date AS endDate, lr.reason, lr.status,
                lr.working_days_count AS workingDays, lr.pay_treatment AS payTreatment,
                lr.requires_ceo_approval AS requiresCeoApproval, lr.excess_days AS excessDays,
                lr.ceo_decision_notes AS ceoDecisionNotes, lr.policy_mode AS policyMode, lr.reason_category AS reasonCategory, lr.exemption_day AS exemptionDay, lr.created_at AS createdAt
-        FROM leave_requests lr JOIN employees e ON e.id = lr.employee_id JOIN leave_types lt ON lt.id = lr.leave_type_id
+        FROM leave_requests lr JOIN employees e ON e.id = lr.employee_id
+        LEFT JOIN departments d ON d.id = e.department_id
+        JOIN leave_types lt ON lt.id = lr.leave_type_id
         ORDER BY lr.id DESC
       `).all() };
     }
@@ -4253,12 +4297,14 @@ async function route(req, res, context, body, url) {
       const placeholders = visible.map(() => "?").join(",");
       return { status: 200, body: db.prepare(`
         SELECT lr.id, lr.employee_id AS employeeRowId, e.full_name AS name, e.employee_id AS employeeId,
-               e.photo_url AS photoUrl,
+               e.photo_url AS photoUrl, e.position, d.name AS department,
                lt.name AS leaveType, lr.start_date AS startDate, lr.end_date AS endDate, lr.reason, lr.status,
                lr.working_days_count AS workingDays, lr.pay_treatment AS payTreatment,
                lr.requires_ceo_approval AS requiresCeoApproval, lr.excess_days AS excessDays,
                lr.ceo_decision_notes AS ceoDecisionNotes, lr.policy_mode AS policyMode, lr.reason_category AS reasonCategory, lr.exemption_day AS exemptionDay, lr.created_at AS createdAt
-        FROM leave_requests lr JOIN employees e ON e.id = lr.employee_id JOIN leave_types lt ON lt.id = lr.leave_type_id
+        FROM leave_requests lr JOIN employees e ON e.id = lr.employee_id
+        LEFT JOIN departments d ON d.id = e.department_id
+        JOIN leave_types lt ON lt.id = lr.leave_type_id
         WHERE e.id IN (${placeholders}) ORDER BY lr.id DESC
       `).all(...visible) };
     }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createServer as createTcpServer } from "node:net";
 import { spawn } from "node:child_process";
 import { createDecipheriv } from "node:crypto";
-import { mkdtempSync, mkdirSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -192,6 +192,7 @@ after(async () => {
     child.kill("SIGTERM");
     await new Promise((resolve) => child.once("exit", resolve));
   }
+  if (dataDir) rmSync(dataDir, { recursive: true, force: true });
 });
 
 test("Scenario 1 — Employee login and dashboard initial rendering", async () => {
@@ -829,6 +830,8 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.getByRole("button", { name: /Submit Application for CEO Approval/i }).click();
   await page.getByRole("button", { name: /Return to Sign In/i }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: /Return to Sign In/i }).click();
+  db.prepare("UPDATE employee_applications SET photo_url = ? WHERE email = ? COLLATE NOCASE")
+    .run(`data:image/png;base64,${pngBytes.toString("base64")}`, "priya.nair@example.test");
 
   // Sign in as CEO and verify encrypted documents can be decrypted and viewed
   await page.click("#login-identifier");
@@ -838,8 +841,21 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.click("button[type='submit']");
   await completeAuthenticatorChallenge();
   await page.locator(".side-nav button:has-text('Applications')").first().click();
-  await page.locator("button[aria-label='Open application for Priya Nair']").click();
+  const photoButton = page.getByRole("button", { name: "View Priya Nair's profile photo" });
+  await photoButton.waitFor({ state: "visible" });
+  await photoButton.click();
+  const photoDialog = page.getByRole("dialog", { name: "Priya Nair profile photo" });
+  await photoDialog.waitFor({ state: "visible" });
+  assert.equal(await photoDialog.locator("img").getAttribute("draggable"), "false");
+  assert.equal(await photoDialog.locator("a[download], button:has-text('Download')").count(), 0);
+  await photoDialog.getByRole("button", { name: "Close profile photo" }).click();
+  await photoDialog.waitFor({ state: "hidden" });
   await page.getByText("7 / 7 Attached").waitFor({ state: "visible" });
+  const modalPhotoButton = page.locator(".modal-photo-image-button");
+  await modalPhotoButton.click();
+  await photoDialog.waitFor({ state: "visible" });
+  await photoDialog.getByRole("button", { name: "Close profile photo" }).click();
+  await photoDialog.waitFor({ state: "hidden" });
 
   // View decrypted PAN Front image
   const panCard = page.locator(".kyc-doc-card", { hasText: "PAN Card (Front)" });
@@ -866,6 +882,23 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.getByRole("button", { name: /Approve & Provision Employee ID/i }).click();
   await page.getByText("Assigned Employee ID").waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  await page.locator(".side-nav button:has-text('People directory')").first().click();
+  const approvedEmployeeRow = page.locator("table tbody tr.table-row-interactive", { hasText: "Priya Nair" });
+  await approvedEmployeeRow.waitFor({ state: "visible" });
+  await approvedEmployeeRow.locator("td").nth(1).click();
+  const documentsButton = page.getByRole("button", { name: "Documents", exact: true });
+  await documentsButton.waitFor({ state: "visible" });
+  await documentsButton.click();
+  const employeeDocButton = page.locator(".emp-doc-view-btn").first();
+  await employeeDocButton.waitFor({ state: "visible" });
+  await employeeDocButton.click();
+  await page.locator(".emp-doc-inline-preview").waitFor({ state: "visible" });
+  assert.equal((await employeeDocButton.innerText()).trim(), "Close");
+  await page.locator(".emp-doc-close-btn").waitFor({ state: "visible" });
+  await employeeDocButton.click();
+  await page.locator(".emp-doc-inline-preview").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Close attendance detail" }).click();
 });
 
 test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, and zero-gap attendance drawer", async () => {
@@ -2590,13 +2623,16 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
 
     const inviteRow = adminPage.locator("table tbody tr", { hasText: "revoke.delete.ui@example.test" });
     await inviteRow.waitFor({ state: "visible" });
-    await inviteRow.getByRole("button", { name: "Revoke" }).click();
+    const revokeInviteButton = inviteRow.getByRole("button", { name: "Revoke invitation for Revoke Delete Flow" });
+    assert.equal(await revokeInviteButton.innerText(), "");
+    assert.equal(await revokeInviteButton.locator("svg").getAttribute("width"), "18");
+    await revokeInviteButton.click();
     await inviteRow.locator(".status-revoked").waitFor({ state: "visible" });
     const deleteInviteButton = inviteRow.locator(".invite-delete-button");
     await deleteInviteButton.waitFor({ state: "visible" });
     assert.equal(await deleteInviteButton.innerText(), "");
     assert.equal(await deleteInviteButton.getAttribute("title"), "Delete invitation for Revoke Delete Flow");
-    assert.equal(await deleteInviteButton.locator("svg").getAttribute("width"), "16");
+    assert.equal(await deleteInviteButton.locator("svg").getAttribute("width"), "18");
     assert.equal(await deleteInviteButton.evaluate((button) => getComputedStyle(button).borderTopWidth), "0px");
 
     // Opening revoked invitation link in candidate browser must fail clearly
@@ -2642,6 +2678,39 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
 
     const employeeRecord = db.prepare("SELECT id FROM employees WHERE full_name = ?").get("Arjun Sharma");
     assert.ok(employeeRecord, "Expected Arjun Sharma's employee profile to remain in the database.");
+    const applicationId = db.prepare(`
+      INSERT INTO employee_applications (
+        reference, full_name, email, mobile, employment_type, position, department,
+        proposed_joining_date, privacy_acknowledged_at, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')
+      RETURNING id
+    `).get(
+      "TEST-ARCHIVE-ARJUN",
+      "Arjun Sharma",
+      "worker@metaminds.local",
+      "9876543210",
+      "employee",
+      "Full Stack Engineer",
+      "Engineering",
+      "2026-10-01",
+      new Date().toISOString(),
+    ).id;
+    db.prepare("UPDATE employee_applications SET aadhar_front = ? WHERE id = ?")
+      .run("legacy-encrypted-kyc-document", applicationId);
+    db.prepare(`
+      INSERT INTO application_documents (
+        application_id, private_storage_key, original_name, mime_type,
+        size_bytes, doc_type, encrypted_content
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      applicationId,
+      "test-archive-kyc-document",
+      "aadhaar-front.jpg",
+      "image/jpeg",
+      32,
+      "aadhar_front",
+      "synthetic-encrypted-document",
+    );
     await empRow.getByRole("button", { name: "Archive employee Arjun Sharma" }).click();
     await empRow.getByRole("button", { name: "Confirm archive employee Arjun Sharma" }).click();
     await empRow.locator(".status-archived").waitFor({ state: "visible" });
@@ -2654,6 +2723,30 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
       1,
       "Archiving must retain the employee's user record.",
     );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM application_documents WHERE application_id = ?").get(applicationId).count,
+      0,
+      "Archiving must remove encrypted KYC document records.",
+    );
+    assert.equal(
+      db.prepare("SELECT aadhar_front FROM employee_applications WHERE id = ?").get(applicationId).aadhar_front,
+      null,
+      "Archiving must clear legacy KYC document fields.",
+    );
+    const archiveDb = new DatabaseSync(join(dataDir, "employee-profile-archive.sqlite"));
+    try {
+      const snapshot = archiveDb.prepare(`
+        SELECT encrypted_profile FROM employee_profile_snapshots WHERE employee_row_id = ?
+      `).get(employeeRecord.id);
+      assert.ok(snapshot, "Archiving must write an employee profile snapshot to the separate archive database.");
+      assert.equal(
+        snapshot.encrypted_profile.includes("Arjun Sharma"),
+        false,
+        "The separate employee profile snapshot must not store profile details as plaintext.",
+      );
+    } finally {
+      archiveDb.close();
+    }
 
     await empRow.getByRole("button", { name: "Return Arjun Sharma to restricted employees" }).click();
     await empRow.locator(".status-restricted").waitFor({ state: "visible" });

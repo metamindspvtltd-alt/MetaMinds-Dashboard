@@ -667,9 +667,13 @@ export function EmployeeAttendanceDetail({
                           type="button"
                           className="emp-doc-view-btn"
                           disabled={loadingDocKey === item.docType}
-                          onClick={() => void inspectEmployeeDocument(item.docType)}
+                          onClick={() => {
+                            if (isActive) clearPreviewDoc();
+                            else void inspectEmployeeDocument(item.docType);
+                          }}
+                          aria-label={`${isActive ? "Close" : "View"} ${metaDef?.title ?? item.docType}`}
                         >
-                          {loadingDocKey === item.docType ? "Opening…" : isActive ? "Viewing" : "View"}
+                          {loadingDocKey === item.docType ? "Opening…" : isActive ? <><X size={14} /> Close</> : "View"}
                         </button>
                       </div>
                     );

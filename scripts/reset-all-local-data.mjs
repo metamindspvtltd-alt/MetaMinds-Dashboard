@@ -18,6 +18,7 @@ if (normalized(dataDir) !== normalized(defaultDir) || process.env.CI || process.
 }
 if (/(production|live|prod-db)/i.test(dataDir)) throw new Error("Configured data directory looks like production data.");
 const databasePath = join(dataDir, "portal.sqlite");
+const archiveDatabasePath = join(dataDir, "employee-profile-archive.sqlite");
 if (!existsSync(databasePath)) throw new Error("No local portal database exists; there is nothing to reset.");
 const db = new DatabaseSync(databasePath);
 const appUrl = new URL(process.env.APP_URL || "http://localhost:5173");
@@ -29,6 +30,12 @@ const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND
 const counts = Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).get().n]));
 console.log("Local MetaMinds data reset preview (no records changed):");
 for (const [table, count] of Object.entries(counts)) if (count) console.log(`  ${table}: ${count}`);
+if (existsSync(archiveDatabasePath)) {
+  const archiveDb = new DatabaseSync(archiveDatabasePath);
+  const snapshotCount = archiveDb.prepare("SELECT COUNT(*) AS n FROM employee_profile_snapshots").get().n;
+  archiveDb.close();
+  if (snapshotCount) console.log(`  employee_profile_snapshots (separate archive): ${snapshotCount}`);
+}
 if (!process.argv.includes("--execute")) {
   console.log("Preview only. Add --execute --confirm-delete-all-local-data to erase all listed records and private backups.");
   db.close();
@@ -84,8 +91,8 @@ if (normalized(backupDir).startsWith(normalized(dataPrefix)) && existsSync(backu
 }
 const keyPath = join(dataDir, ".application-key");
 if (existsSync(keyPath)) rmSync(keyPath, { force: true });
-for (const suffix of ["-wal", "-shm"]) {
-  const sidecar = resolve(join(dataDir, `portal.sqlite${suffix}`));
+for (const filename of ["portal.sqlite-wal", "portal.sqlite-shm", "employee-profile-archive.sqlite", "employee-profile-archive.sqlite-wal", "employee-profile-archive.sqlite-shm"]) {
+  const sidecar = resolve(join(dataDir, filename));
   if (normalized(sidecar).startsWith(normalized(dataPrefix)) && existsSync(sidecar)) rmSync(sidecar, { force: true });
 }
 console.log("All database records and private backups were removed. The app will create a new encryption key on its next start.");

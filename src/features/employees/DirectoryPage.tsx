@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from "react";
-import { Archive, Check, Pencil, RotateCcw, Search, ShieldAlert, ShieldCheck, UserPlus, Users, X } from "lucide-react";
+import { Check, Pencil, RotateCcw, Search, ShieldAlert, ShieldCheck, Trash2, UserPlus, Users, X } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
 import { api, shortEmployeeId } from "../../services/api";
 import { sendEmailJsFromBrowser, type EmailJsBrowserRelay } from "../../services/emailjsRelay";
@@ -695,7 +695,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                                   setConfirmArchiveEmployeeId(person.id);
                                 }}
                               >
-                                <Archive size={13} /> Archive
+                                <Trash2 size={18} aria-hidden="true" />
                               </button>
                             )}
                             </span>
