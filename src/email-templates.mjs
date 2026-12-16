@@ -96,26 +96,26 @@ export function applicationSubmittedEmail({ name, position, employmentType, appU
   const safePortalUrl = escapeHtml(portalUrl);
   const html = emailLayout({
     preheader: "Your MetaMinds employee account registration has been received",
-    heading: "Employee Account Created · Pending CEO Approval",
+    heading: "Employee Account Created · Pending HR Approval",
     appUrl,
     logoUrl,
-    content: `<p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">Hello ${safeName}, your employee account registration has been successfully created and submitted for executive review.</p>
+    content: `<p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">Hello ${safeName}, your employee account registration has been successfully created and submitted for HR review.</p>
         <div style="margin:24px 0;padding:18px 20px;border:1px solid #e2e9f1;border-radius:12px;background:#fafbfd;">
           <div style="margin-bottom:12px;font-size:11px;font-weight:700;letter-spacing:1.3px;color:#7186a1;">ACCOUNT DETAILS</div>
           <p style="margin:6px 0;font-size:14px;color:#40536b;"><strong>Position / Role:</strong> ${safePosition}</p>
           <p style="margin:6px 0;font-size:14px;color:#40536b;"><strong>Employment Type:</strong> ${safeEmploymentType}</p>
-          <p style="margin:6px 0;font-size:14px;color:#40536b;"><strong>Status:</strong> Awaiting CEO Review &amp; Approval</p>
+          <p style="margin:6px 0;font-size:14px;color:#40536b;"><strong>Status:</strong> Awaiting HR Review &amp; Approval</p>
         </div>
         <div style="margin:24px 0;padding:18px 20px;border:1px solid #dbe8f8;border-radius:12px;background:#f5f9ff;">
           <div style="margin-bottom:6px;font-size:11px;font-weight:700;letter-spacing:1.4px;color:#2569b6;">EMPLOYEE ID DELIVERY NOTICE</div>
-          <p style="margin:0;font-size:14px;line-height:1.7;color:#334d6e;">The employee ID will be sent directly to your email address once your account is reviewed and approved by the CEO. You do not need to take any further action at this time.</p>
+          <p style="margin:0;font-size:14px;line-height:1.7;color:#334d6e;">The employee ID will be sent directly to your email address once your account is reviewed and approved by HR. You do not need to take any further action at this time.</p>
         </div>
-        <p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#53647a;">As soon as executive approval is completed, you will receive a follow-up email containing your official Employee ID, allowing you to sign in immediately using your password.</p>
+        <p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:#53647a;">As soon as HR approval is completed, you will receive a follow-up email containing your official Employee ID, allowing you to sign in immediately using your password.</p>
         <p style="margin:22px 0 0;"><a href="${safePortalUrl}" style="display:inline-block;padding:12px 20px;border-radius:9px;background:#3987e8;color:#fff;text-decoration:none;font-size:14px;font-weight:700;">Visit MetaMinds Portal</a></p>`,
   });
   return {
-    subject: "Employee Account Created · Pending CEO Approval | MetaMinds Pvt. Ltd.",
-    text: `Hello ${name}, your employee account for ${position} (${employmentType}) has been created successfully and is pending CEO approval. The official employee ID will be sent directly to your email once approved. MetaMinds Portal: ${portalUrl}`,
+    subject: "Employee Account Created · Pending HR Approval | MetaMinds Pvt. Ltd.",
+    text: `Hello ${name}, your employee account for ${position} (${employmentType}) has been created successfully and is pending HR approval. The official employee ID will be sent directly to your email once approved. MetaMinds Portal: ${portalUrl}`,
     html,
   };
 }
@@ -140,12 +140,12 @@ export function applicationInviteEmail({ name, inviteUrl, expiresAt, appUrl = ""
     content: `<p style="margin:0 0 20px;font-size:16px;line-height:1.7;color:#334155;">Hello ${safeName}, you have been invited by <strong style="color:#0f172a;">MetaMinds Pvt. Ltd.</strong> to complete your official employee onboarding and portal registration.</p>
       <div style="margin:22px 0;padding:22px 24px;border:1px solid #cde0fa;border-radius:14px;background:#f4f8ff;">
         <div style="margin:0 0 10px;font-size:13px;font-weight:700;letter-spacing:0.9px;color:#1d4ed8;text-transform:uppercase;">What This Invitation Is For</div>
-        <p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:#1e3a5f;">This private, one-time link lets you submit your official hiring &amp; verification records for CEO review and Employee ID issuance:</p>
+        <p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:#1e3a5f;">This private, one-time link lets you submit your official hiring &amp; verification records for HR review and Employee ID issuance:</p>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:14.5px;line-height:1.65;color:#283b54;">
           <tr><td style="padding:0 0 10px;vertical-align:top;"><strong style="color:#1e3a8a;">Step 1 &mdash; Personal &amp; Camera Headshot:</strong> Enter your legal name, contact details, residential address, separate emergency contact, and capture a live photo.</td></tr>
           <tr><td style="padding:0 0 10px;vertical-align:top;"><strong style="color:#1e3a8a;">Step 2 &mdash; Email Verification:</strong> Verify this email address using a 6-character one-time code.</td></tr>
           <tr><td style="padding:0 0 10px;vertical-align:top;"><strong style="color:#1e3a8a;">Step 3 &mdash; Role &amp; Portal Setup:</strong> Select your position, department, work mode, and set your portal sign-in password.</td></tr>
-          <tr><td style="padding:0;vertical-align:top;"><strong style="color:#1e3a8a;">Step 4 &mdash; Encrypted Documents:</strong> Upload your academic &amp; KYC documents for CEO approval.</td></tr>
+          <tr><td style="padding:0;vertical-align:top;"><strong style="color:#1e3a8a;">Step 4 &mdash; Encrypted Documents:</strong> Upload your academic &amp; KYC documents for HR approval.</td></tr>
         </table>
       </div>
       <div style="margin:22px 0;padding:20px 24px;border:1px solid #dce6f2;border-radius:14px;background:#f9fbfd;">
@@ -179,10 +179,10 @@ export function applicationApprovedEmail({ name, employeeId, email = "", appUrl,
   const safePortalUrl = escapeHtml(portalUrl);
   const html = emailLayout({
     preheader: `Your MetaMinds employee account has been approved · Employee ID: ${employeeId}`,
-    heading: "Employee Account Approved by CEO",
+    heading: "Employee Account Approved by HR",
     appUrl,
     logoUrl,
-    content: `<p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">Hello ${safeName}, congratulations! Your employee account has been reviewed and approved by the CEO. Here is your official company Employee ID:</p>
+    content: `<p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">Hello ${safeName}, congratulations! Your employee account has been reviewed and approved by HR. Here is your official company Employee ID:</p>
         <div style="margin:24px 0;padding:22px;border:1px solid #dbe8f8;border-radius:12px;background:#f5f9ff;text-align:center;">
           <div style="margin-bottom:6px;font-size:11px;font-weight:700;letter-spacing:1.5px;color:#7186a1;">YOUR OFFICIAL EMPLOYEE ID</div>
           <div style="font-family:Consolas,monospace;font-size:32px;font-weight:800;letter-spacing:2px;color:#2569b6;">${safeEmployeeId}</div>
@@ -192,7 +192,7 @@ export function applicationApprovedEmail({ name, employeeId, email = "", appUrl,
   });
   return {
     subject: `Employee Account Approved · Employee ID: ${employeeId} | MetaMinds Pvt. Ltd.`,
-    text: `Hello ${name}, your employee account has been approved by the CEO! Your official Employee ID is ${employeeId}.\n\nYou can now sign in using your Employee ID (${employeeId}) or your registered email (${email || "your registered email"}) with your registration password.\n\nSign in here: ${portalUrl}`,
+    text: `Hello ${name}, your employee account has been approved by HR! Your official Employee ID is ${employeeId}.\n\nYou can now sign in using your Employee ID (${employeeId}) or your registered email (${email || "your registered email"}) with your registration password.\n\nSign in here: ${portalUrl}`,
     html,
   };
 }

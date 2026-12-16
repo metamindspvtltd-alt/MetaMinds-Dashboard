@@ -2159,19 +2159,12 @@ async function sendApplicationOtp(body, context) {
   if (mailConfiguration.configured) {
     if (mailConfiguration.provider === "resend") {
       const sent = await sendViaResend(mailConfiguration.resend, {
-        to: targetRecipient,
-        subject: testSubject,
-        text: testMail.text,
-        html: testMail.html,
+        to: contact,
+        subject: otpMail.subject,
+        text: otpMail.text,
+        html: otpMail.html,
       });
-      if (sent.ok) {
-        audit(user.user_id, "email.test_sent", "email_outbox", user.user_id);
-        return {
-          status: 200,
-          body: { ok: true, mailProvider: "resend", recipient: targetRecipient, message: `Resend test email sent successfully to ${targetRecipient}.` },
-        };
-      }
-      fail(502, sent.userMessage);
+      if (!sent.ok) fail(502, sent.userMessage);
     }
 
     if (mailConfiguration.provider === "emailjs") {
@@ -2254,20 +2247,10 @@ function createApplication(body, context) {
   const emergencyRelationship = requiredString(body.emergencyRelationship, "Emergency contact relationship", 60, 2);
   const emergencyPhone = requiredString(body.emergencyPhone, "Emergency contact phone", 25, 10);
 
-  // Strict rule: legal first name / personal details must not match emergency contact details.
-  const normFirst = normalizeIdentityText(firstName);
-  const normLast = normalizeIdentityText(lastName);
   const normFull = normalizeIdentityText(fullName);
   const normEmergency = normalizeIdentityText(emergencyName);
-  const emergencyFirstToken = normEmergency.split(" ")[0] || "";
-  const candidateFirstToken = normFirst.split(" ")[0] || normFull.split(" ")[0] || "";
-  if (
-    (normFirst && normEmergency === normFirst)
-    || (normFull && normEmergency === normFull)
-    || (normLast && normEmergency === normLast)
-    || (candidateFirstToken.length >= 2 && emergencyFirstToken === candidateFirstToken)
-  ) {
-    fail(400, "Emergency contact name must belong to another person and cannot match your legal first name or full name.");
+  if (normFull && normEmergency === normFull) {
+    fail(400, "Emergency contact name must be different from your full name.");
   }
   const normPhone = normalizePhoneDigits(phone);
   const normEmergencyPhone = normalizePhoneDigits(emergencyPhone);

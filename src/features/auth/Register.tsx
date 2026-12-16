@@ -685,7 +685,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState("");
   const cameraVideoRef = useRef<HTMLVideoElement>(null);
-  const mobileCameraInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!showCamera || !cameraStream || !cameraVideoRef.current) return;
@@ -702,7 +701,8 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   async function openRegistrationCamera() {
     setCameraError("");
     if (!navigator.mediaDevices?.getUserMedia) {
-      mobileCameraInputRef.current?.click();
+      setCameraError("Live camera access is not supported by this browser. Open registration in a browser with camera support.");
+      setShowCamera(true);
       return;
     }
     try {
@@ -755,37 +755,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     closeRegistrationCamera();
   }
 
-  function loadRegistrationPhoto(file: File) {
-    const objectUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(objectUrl);
-      const scale = Math.min(1, 960 / Math.max(img.width, img.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      const context = canvas.getContext("2d");
-      if (!context) {
-        setCameraError("Unable to process the photo. Please try again.");
-        return;
-      }
-      context.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const photo = canvas.toDataURL("image/jpeg", 0.85);
-      if (Math.ceil((photo.length * 3) / 4) > 2 * 1024 * 1024) {
-        setCameraError("Photo is larger than 2 MB. Choose a smaller image and try again.");
-        return;
-      }
-      update("photoUrl", photo);
-      setCameraError("");
-      setShowCamera(false);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      setCameraError("Unable to read the photo. Choose another image and try again.");
-    };
-    img.src = objectUrl;
-  }
-
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
@@ -824,19 +793,10 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           const d = v.replace(/\D/g, "");
           return d.length > 10 ? d.slice(-10) : d;
         };
-        const fNorm = normText(form.firstName);
-        const lNorm = normText(form.lastName);
         const fullNorm = normText(`${form.firstName} ${form.lastName}`);
         const eNorm = normText(form.emergencyName);
-        const fToken = fNorm.split(" ")[0] || "";
-        const eToken = eNorm.split(" ")[0] || "";
-        if (
-          eNorm === fNorm
-          || eNorm === fullNorm
-          || eNorm === lNorm
-          || (fToken.length >= 2 && eToken === fToken)
-        ) {
-          throw new Error("Emergency contact name cannot match your legal first name or full name.");
+        if (eNorm === fullNorm) {
+          throw new Error("Emergency contact name must be different from your full name.");
         }
         const pDigits = normDigits(form.phone);
         const epDigits = normDigits(form.emergencyPhone);
@@ -1059,7 +1019,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           <div>
             <p className="eyebrow">METAMINDS PVT. LTD. · EMPLOYEE ONBOARDING</p>
             <h1>Employee Application</h1>
-            <p>Complete the onboarding application HR invited you to. Applications are reviewed by the CEO.</p>
+            <p>Complete the onboarding application HR invited you to. Applications are reviewed by HR.</p>
           </div>
         </div>
         {invitation ? (
@@ -1295,19 +1255,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                   </div>
 
                   <div className="photo-meta-col">
-                    <input
-                      ref={mobileCameraInputRef}
-                      type="file"
-                      accept="image/*"
-                      capture="user"
-                      style={{ display: "none" }}
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        event.target.value = "";
-                        if (!file) return;
-                        loadRegistrationPhoto(file);
-                      }}
-                    />
                     <div className="photo-action-buttons">
                       <Button
                         type="button"
@@ -1322,16 +1269,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                     {showCamera && (
                       <div className="registration-camera-panel" style={{ marginTop: 12, width: "min(100%, 420px)" }}>
                         {cameraError ? (
-                          <>
-                            <p role="alert" className="field-help" style={{ color: "#b42318", marginBottom: 8 }}>{cameraError}</p>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              onClick={() => mobileCameraInputRef.current?.click()}
-                            >
-                              <Camera size={14} /> Open device camera
-                            </Button>
-                          </>
+                          <p role="alert" className="field-help" style={{ color: "#b42318", marginBottom: 8 }}>{cameraError}</p>
                         ) : (
                           <video
                             ref={cameraVideoRef}
@@ -1507,7 +1445,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
               <label className="full-width">
                 <span>Discussed Monthly Salary (₹ INR) <b>*</b></span>
                 <input required maxLength={50} value={form.discussedSalary} onChange={(event) => update("discussedSalary", event.target.value)} placeholder="e.g. ₹60,000 / month or 60000" />
-                <small className="field-help">Monthly compensation discussed during the interview for CEO review. This does not create a payroll structure or authorize payment.</small>
+                <small className="field-help">Monthly compensation discussed during the interview for HR review. This does not create a payroll structure or authorize payment.</small>
               </label>
               */}
 
@@ -1615,7 +1553,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 <ShieldCheck size={20} aria-hidden="true" />
                 <div>
                   <strong>Encrypted Onboarding Document Verification ({attachedRequiredDocumentCount} / {requiredDocumentSpecs.length} Attached)</strong>
-                  <p>Upload your 10th, Intermediate, UG certificates, PAN Card (front), and Aadhaar Card (front &amp; back). Files are encrypted with AES-256-GCM at rest and accessible only to the CEO during review.</p>
+                  <p>Upload your 10th, Intermediate, UG certificates, PAN Card (front), and Aadhaar Card (front &amp; back). Files are encrypted with AES-256-GCM at rest and accessible only to HR during review.</p>
                 </div>
               </div>
               <label className="full-width">
@@ -1677,7 +1615,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
               </div>
               <label className="consent-row full-width">
                 <input required type="checkbox" checked={form.privacyAcknowledged} onChange={(event) => update("privacyAcknowledged", event.target.checked)} />
-                <span>I confirm that the information and documents in this application are accurate and consent to encrypted verification by the CEO for onboarding review. <b>*</b></span>
+                <span>I confirm that the information and documents in this application are accurate and consent to encrypted verification by HR for onboarding review. <b>*</b></span>
               </label>
             </>
           )}
@@ -1691,7 +1629,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
               </Button>
             )}
             <Button type="submit" disabled={busy || !invitation}>
-              {busy ? (step === 4 ? "Submitting application…" : "Please wait…") : step < 4 ? "Continue to Next Step" : "Submit Application for CEO Approval"}
+              {busy ? (step === 4 ? "Submitting application…" : "Please wait…") : step < 4 ? "Continue to Next Step" : "Submit Application for HR Approval"}
               <ArrowUpRight size={16} />
             </Button>
           </div>
@@ -1704,7 +1642,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         onUpdate={(key, value) => update(key, value)}
         onAccept={acceptInternAgreement}
       />
-      <p className="auth-footnote">Employee accounts remain pending until approved by the CEO. Once approved, you receive an automated confirmation email with your employee ID.</p>
+      <p className="auth-footnote">Employee accounts remain pending until approved by HR. Once approved, you receive an automated confirmation email with your employee ID.</p>
     </main>
   );
 }
