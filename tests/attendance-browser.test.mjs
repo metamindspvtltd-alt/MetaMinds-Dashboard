@@ -2651,7 +2651,95 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
       0,
     );
 
-    // 2. People Directory: Restrict employee -> archive while retaining data -> return and restore
+    // 2. Rejected applications: Permanently remove the application, uploaded documents, and linked invitation
+    const adminId = db.prepare("SELECT id FROM users WHERE email = 'ceo@metaminds.local'").get().id;
+    const rejectedEmail = "rejected.delete.ui@example.test";
+    const rejectedReference = "TEST-REJECTED-DELETE";
+    const rejectedInvitationId = db.prepare(`
+      INSERT INTO application_invitations(email, full_name, token_hash, invited_by, expires_at, revoked_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      RETURNING id
+    `).get(
+      rejectedEmail,
+      "Rejected Delete Applicant",
+      "rejected-delete-token-hash",
+      adminId,
+      new Date(Date.now() + 60_000).toISOString(),
+      new Date().toISOString(),
+    ).id;
+    const rejectedApplicationId = db.prepare(`
+      INSERT INTO employee_applications (
+        reference, full_name, email, mobile, employment_type, position, department,
+        proposed_joining_date, privacy_acknowledged_at, status, reviewed_by, reviewed_at, invitation_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'rejected', ?, ?, ?)
+      RETURNING id
+    `).get(
+      rejectedReference,
+      "Rejected Delete Applicant",
+      rejectedEmail,
+      "9876543210",
+      "employee",
+      "Software Engineer",
+      "Engineering",
+      "2026-10-01",
+      new Date().toISOString(),
+      adminId,
+      new Date().toISOString(),
+      rejectedInvitationId,
+    ).id;
+    db.prepare(`
+      INSERT INTO application_documents (
+        application_id, private_storage_key, original_name, mime_type,
+        size_bytes, doc_type, encrypted_content
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      rejectedApplicationId,
+      "test-rejected-delete-document",
+      "identity.jpg",
+      "image/jpeg",
+      24,
+      "aadhar_front",
+      "synthetic-encrypted-rejected-document",
+    );
+    db.prepare(`
+      INSERT INTO application_verifications(session_hash, full_name, email, invitation_id)
+      VALUES (?, ?, ?, ?)
+    `).run("rejected-delete-verification", "Rejected Delete Applicant", rejectedEmail, rejectedInvitationId);
+    db.prepare(`
+      INSERT INTO notifications(user_id, category, title, message)
+      VALUES (?, 'application', 'New registration application', ?)
+    `).run(adminId, `Application ${rejectedReference} from Rejected Delete Applicant is ready for review.`);
+
+    await adminPage.getByRole("tab", { name: "Rejected" }).click();
+    const rejectedRow = adminPage.locator("table tbody tr", { hasText: rejectedEmail });
+    await rejectedRow.waitFor({ state: "visible" });
+    await rejectedRow.getByRole("button", { name: "Delete rejected application for Rejected Delete Applicant" }).click();
+    await rejectedRow.getByRole("button", { name: "Confirm delete application for Rejected Delete Applicant" }).click();
+    await rejectedRow.waitFor({ state: "hidden" });
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM employee_applications WHERE id = ?").get(rejectedApplicationId).count,
+      0,
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM application_documents WHERE application_id = ?").get(rejectedApplicationId).count,
+      0,
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM application_invitations WHERE id = ?").get(rejectedInvitationId).count,
+      0,
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM application_verifications WHERE session_hash = ?")
+        .get("rejected-delete-verification").count,
+      0,
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM notifications WHERE instr(message, ?) > 0")
+        .get(rejectedReference).count,
+      0,
+    );
+
+    // 3. People Directory: Restrict employee -> anonymize profile -> return and restore
     await adminPage.locator(".side-nav button:has-text('People directory')").click();
     const empRow = adminPage.locator("table tbody tr", { hasText: "Arjun Sharma" });
     await empRow.waitFor({ state: "visible" });
@@ -2676,8 +2764,25 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
       "Expected polite restriction email in outbox for Arjun Sharma.",
     );
 
-    const employeeRecord = db.prepare("SELECT id FROM employees WHERE full_name = ?").get("Arjun Sharma");
-    assert.ok(employeeRecord, "Expected Arjun Sharma's employee profile to remain in the database.");
+    const employeeRecord = db.prepare(`
+      SELECT id, user_id AS userId
+      FROM employees
+      WHERE full_name = ?
+    `).get("Arjun Sharma");
+    assert.ok(employeeRecord, "Expected Arjun Sharma's employee record to remain in the database.");
+    const attendanceCountBeforeArchive = db.prepare("SELECT COUNT(*) AS count FROM attendance_records").get().count;
+    db.prepare(`
+      INSERT INTO employee_self_profiles (
+        employee_id, phone, address, emergency_name, emergency_relationship, emergency_phone
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(employee_id) DO UPDATE SET
+        phone = excluded.phone,
+        address = excluded.address,
+        emergency_name = excluded.emergency_name,
+        emergency_relationship = excluded.emergency_relationship,
+        emergency_phone = excluded.emergency_phone
+    `).run(employeeRecord.id, "9876543210", "Private test address", "Test Contact", "Sibling", "9876543200");
+    db.prepare("INSERT INTO employee_skills(employee_id, skill) VALUES (?, ?)").run(employeeRecord.id, "Archive test skill");
     const applicationId = db.prepare(`
       INSERT INTO employee_applications (
         reference, full_name, email, mobile, employment_type, position, department,
@@ -2713,15 +2818,37 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
     );
     await empRow.getByRole("button", { name: "Archive employee Arjun Sharma" }).click();
     await empRow.getByRole("button", { name: "Confirm archive employee Arjun Sharma" }).click();
-    await empRow.locator(".status-archived").waitFor({ state: "visible" });
-    assert.ok(
-      db.prepare("SELECT archived_at FROM employees WHERE id = ?").get(employeeRecord.id)?.archived_at,
-      "Expected archival to retain and mark the employee profile.",
-    );
+    const archivedEmpRow = adminPage.locator("table tbody tr", { hasText: "MM-2026-0001" });
+    await archivedEmpRow.locator(".status-archived").waitFor({ state: "visible" });
+    const archivedEmployee = db.prepare(`
+      SELECT full_name, first_name, last_name, position, department_id, team_id,
+             photo_url, phone, discussed_salary, education, work_mode, archived_at
+      FROM employees
+      WHERE id = ?
+    `).get(employeeRecord.id);
+    assert.equal(archivedEmployee.archived_at ? true : false, true, "Expected the anonymized employee reference to be archived.");
+    assert.equal(archivedEmployee.full_name, "Former Employee");
+    assert.equal(archivedEmployee.first_name, "");
+    assert.equal(archivedEmployee.last_name, "");
+    assert.equal(archivedEmployee.position, "Archived");
+    assert.equal(archivedEmployee.department_id, null);
+    assert.equal(archivedEmployee.team_id, null);
+    assert.equal(archivedEmployee.photo_url, null);
+    assert.equal(archivedEmployee.phone, "");
+    assert.equal(archivedEmployee.discussed_salary, "");
+    assert.equal(archivedEmployee.education, "");
+    assert.equal(archivedEmployee.work_mode, "");
+    const anonymizedEmail = `former-employee-${employeeRecord.userId}@redacted.invalid`;
     assert.equal(
       db.prepare("SELECT COUNT(*) AS count FROM users WHERE email = ?").get("worker@metaminds.local").count,
+      0,
+      "Archiving must remove the employee's original email from the active database.",
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM users WHERE id = ? AND email = ? AND password_hash IS NULL")
+        .get(employeeRecord.userId, anonymizedEmail).count,
       1,
-      "Archiving must retain the employee's user record.",
+      "Archiving must retain a non-login tombstone user without the original identity or credentials.",
     );
     assert.equal(
       db.prepare("SELECT COUNT(*) AS count FROM application_documents WHERE application_id = ?").get(applicationId).count,
@@ -2729,9 +2856,24 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
       "Archiving must remove encrypted KYC document records.",
     );
     assert.equal(
-      db.prepare("SELECT aadhar_front FROM employee_applications WHERE id = ?").get(applicationId).aadhar_front,
-      null,
-      "Archiving must clear legacy KYC document fields.",
+      db.prepare("SELECT COUNT(*) AS count FROM employee_applications WHERE id = ?").get(applicationId).count,
+      0,
+      "Archiving must remove the identity-bearing application record, including legacy KYC fields.",
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM employee_self_profiles WHERE employee_id = ?").get(employeeRecord.id).count,
+      0,
+      "Archiving must remove personal contact details from the active database.",
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM employee_skills WHERE employee_id = ?").get(employeeRecord.id).count,
+      0,
+      "Archiving must remove profile skills from the active database.",
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM attendance_records").get().count,
+      attendanceCountBeforeArchive,
+      "Archiving must preserve the employee's operational attendance history.",
     );
     const archiveDb = new DatabaseSync(join(dataDir, "employee-profile-archive.sqlite"));
     try {
@@ -2748,12 +2890,33 @@ test("Scenario 30 — Invitation revoke, employee restrict, archive, and restore
       archiveDb.close();
     }
 
-    await empRow.getByRole("button", { name: "Return Arjun Sharma to restricted employees" }).click();
-    await empRow.locator(".status-restricted").waitFor({ state: "visible" });
+    await archivedEmpRow.getByRole("button", { name: "Return Former Employee to restricted employees" }).click();
+    const restoredProfileRow = adminPage.locator("table tbody tr", { hasText: "Arjun Sharma" });
+    await restoredProfileRow.locator(".status-restricted").waitFor({ state: "visible" });
+    assert.equal(
+      db.prepare("SELECT email FROM users WHERE id = ?").get(employeeRecord.userId).email,
+      "worker@metaminds.local",
+      "Returning the employee must restore their original email and profile.",
+    );
+    assert.equal(
+      db.prepare("SELECT address FROM employee_self_profiles WHERE employee_id = ?").get(employeeRecord.id).address,
+      "Private test address",
+      "Returning the employee must restore the encrypted contact profile.",
+    );
+    assert.equal(
+      db.prepare("SELECT skill FROM employee_skills WHERE employee_id = ?").get(employeeRecord.id).skill,
+      "Archive test skill",
+      "Returning the employee must restore profile skills.",
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM employee_applications WHERE id = ?").get(applicationId).count,
+      0,
+      "Restoring the employee must not restore their deleted application or KYC records.",
+    );
 
     // Restore access so worker@metaminds.local returns to the current employee section
-    await empRow.getByRole("button", { name: "Restore login access for Arjun Sharma" }).click();
-    await empRow.locator(".status-active").waitFor({ state: "visible" });
+    await restoredProfileRow.getByRole("button", { name: "Restore login access for Arjun Sharma" }).click();
+    await restoredProfileRow.locator(".status-active").waitFor({ state: "visible" });
   } finally {
     await adminContext.close();
     await candidateContext.close();

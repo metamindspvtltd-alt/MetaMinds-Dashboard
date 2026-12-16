@@ -47,6 +47,8 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [reason, setReason] = useState("");
   const [customEmployeeId, setCustomEmployeeId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmDeleteApplicationId, setConfirmDeleteApplicationId] = useState<number | null>(null);
+  const [deletingApplicationId, setDeletingApplicationId] = useState<number | null>(null);
   const [invitations, setInvitations] = useState<Array<{
     id: number; email: string; fullName: string; expiresAt: string; status: string;
   }>>([]);
@@ -215,6 +217,25 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
       notify(error instanceof Error ? error.message : "Unable to update application.", "error");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function deleteRejectedApplication(application: Application) {
+    setDeletingApplicationId(application.id);
+    try {
+      await api(`/api/applications/${application.id}`, { method: "DELETE" });
+      setRows((current) => current.filter((row) => row.id !== application.id));
+      setConfirmDeleteApplicationId(null);
+      if (selected?.id === application.id) {
+        closeInspector();
+        setSelected(null);
+      }
+      window.dispatchEvent(new CustomEvent("metaminds:invitations-updated"));
+      notify(`Rejected application for ${application.name} was permanently deleted.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to delete this rejected application.", "error");
+    } finally {
+      setDeletingApplicationId(null);
     }
   }
 
@@ -491,6 +512,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                 onClick={() => {
                   setFilter(status);
                   setSelected(null);
+                  setConfirmDeleteApplicationId(null);
                 }}
                 key={status}
               >
@@ -596,13 +618,63 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                       <StatusPill status={row.status} />
                     </td>
                     <td>
-                      <button
-                        className="icon-button table-open"
-                        onClick={() => setSelected(row)}
-                        aria-label={`Open application for ${row.name}`}
-                      >
-                        <ArrowUpRight size={16} />
-                      </button>
+                      <div className="apps-row-actions">
+                        {row.status === "rejected" && (
+                          confirmDeleteApplicationId === row.id ? (
+                            <span className="application-delete-confirm">
+                              <button
+                                type="button"
+                                className="inline-link is-danger-link"
+                                disabled={deletingApplicationId === row.id}
+                                aria-label={`Confirm delete application for ${row.name}`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void deleteRejectedApplication(row);
+                                }}
+                              >
+                                {deletingApplicationId === row.id ? "Deleting…" : "Delete"}
+                              </button>
+                              <button
+                                type="button"
+                                className="inline-link"
+                                disabled={deletingApplicationId === row.id}
+                                aria-label={`Cancel delete application for ${row.name}`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setConfirmDeleteApplicationId(null);
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="icon-button application-delete-button"
+                              disabled={deletingApplicationId !== null}
+                              aria-label={`Delete rejected application for ${row.name}`}
+                              title="Permanently delete rejected application and uploaded documents"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setConfirmDeleteApplicationId(row.id);
+                              }}
+                            >
+                              <Trash2 size={19} aria-hidden="true" />
+                            </button>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          className="icon-button table-open"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelected(row);
+                          }}
+                          aria-label={`Open application for ${row.name}`}
+                        >
+                          <ArrowUpRight size={16} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
