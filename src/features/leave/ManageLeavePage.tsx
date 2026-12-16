@@ -7,6 +7,11 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
 
+function truncatedEmployeeName(name?: string, employeeId?: string) {
+  const value = name ?? employeeId ?? "Employee";
+  return value.length > 16 ? `${value.slice(0, 16).trimEnd()}…` : value;
+}
+
 export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn }) {
   const [rows, setRows] = useState<Leave[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
@@ -175,9 +180,19 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                           <UserAvatar user={{ name: row.name ?? row.employeeId ?? "Employee", photoUrl: row.photoUrl }} className="table-avatar" />
                           <div>
                             <strong className="emp-name-with-id">
-                              <span>{row.name ?? row.employeeId ?? "Employee"}</span>
+                              <span
+                                className="leave-employee-name"
+                                title={row.name ?? row.employeeId ?? "Employee"}
+                              >
+                                {truncatedEmployeeName(row.name, row.employeeId)}
+                              </span>
                               {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
                             </strong>
+                            {(row.position || row.department) && (
+                              <small className="leave-employee-meta">
+                                {[row.position, row.department].filter(Boolean).join(" · ")}
+                              </small>
+                            )}
                           </div>
                         </button>
                       ) : (
@@ -185,9 +200,19 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                           <UserAvatar user={{ name: row.name ?? row.employeeId ?? "Employee", photoUrl: row.photoUrl }} className="table-avatar" />
                           <div>
                             <strong className="emp-name-with-id">
-                              <span>{row.name ?? row.employeeId ?? "Employee"}</span>
+                              <span
+                                className="leave-employee-name"
+                                title={row.name ?? row.employeeId ?? "Employee"}
+                              >
+                                {truncatedEmployeeName(row.name, row.employeeId)}
+                              </span>
                               {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
                             </strong>
+                            {(row.position || row.department) && (
+                              <small className="leave-employee-meta">
+                                {[row.position, row.department].filter(Boolean).join(" · ")}
+                              </small>
+                            )}
                           </div>
                         </div>
                       )}

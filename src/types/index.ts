@@ -171,6 +171,8 @@ export type Leave = {
   name?: string;
   employeeId?: string;
   photoUrl?: string | null;
+  position?: string | null;
+  department?: string | null;
   leaveType: string;
   startDate: string;
   endDate: string;

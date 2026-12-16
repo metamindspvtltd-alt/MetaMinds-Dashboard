@@ -23,17 +23,69 @@ body {
   width: 100%;
 }
 
-/* Exact 100vh opening band so hero + stats strip fill the entire initial viewport cleanly */
+/* Keep the home hero and stats compact so the main content appears sooner. */
 .site-hero-band {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  min-height: 100svh;
+  min-height: auto;
 }
 
 .site-home-hero {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 0 0 auto;
+  min-height: clamp(520px, 66svh, 660px);
+}
+
+.site-home-hero > .relative {
+  padding-top: clamp(5rem, 10svh, 7rem);
+  padding-bottom: clamp(3rem, 6svh, 4.5rem);
+}
+
+.site-home-hero h1 {
+  max-width: 62rem;
+  font-size: clamp(2.5rem, 4.6vw, 4.1rem) !important;
+  line-height: 1.06 !important;
+}
+
+.site-home-hero p {
+  font-size: clamp(1rem, 1.35vw, 1.125rem);
+}
+
+.site-hero-band > section:last-child {
+  padding-top: 1.5rem;
+  padding-bottom: 1.5rem;
+}
+
+.site-hero-band > section:last-child .text-gradient {
+  font-size: clamp(1.75rem, 2.8vw, 2.5rem);
+  line-height: 1.1;
+}
+
+@media (max-width: 640px) {
+  .site-home-hero {
+    min-height: auto;
+  }
+
+  .site-home-hero > .relative {
+    padding-top: 5.5rem;
+    padding-bottom: 3rem;
+  }
+
+  .site-home-hero h1 {
+    font-size: clamp(2.25rem, 8vw, 3rem) !important;
+  }
+
+  .site-hero-band > section:last-child {
+    padding-top: 1.25rem;
+    padding-bottom: 1.25rem;
+  }
+
+  .site-hero-band > section:last-child .grid {
+    gap: 1rem 0.75rem;
+  }
+
+  .site-hero-band > section:last-child .text-gradient {
+    font-size: 1.75rem;
+  }
 }
 
 /* Home hero immediate background video & content entrance animation */

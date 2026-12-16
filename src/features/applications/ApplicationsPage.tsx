@@ -41,6 +41,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [filter, setFilter] = useState("pending");
   const [searchQuery, setSearchQuery] = useState("");
   const [selected, setSelected] = useState<Application | null>(null);
+  const [applicantPhotoOpen, setApplicantPhotoOpen] = useState(false);
   const [inspectingDoc, setInspectingDoc] = useState<DecryptedPreviewDoc | null>(null);
   const [loadingDocType, setLoadingDocType] = useState<ApplicationDocumentType | null>(null);
   const [reason, setReason] = useState("");
@@ -74,7 +75,17 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   useEffect(() => {
     setCustomEmployeeId("");
     setReason("");
+    if (!selected) setApplicantPhotoOpen(false);
   }, [selected?.id]);
+
+  useEffect(() => {
+    if (!applicantPhotoOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setApplicantPhotoOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [applicantPhotoOpen]);
 
   const loadInvitations = useCallback(async () => {
     try {
@@ -435,11 +446,12 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                           </button>
                           <button
                             type="button"
-                            className="inline-link is-danger-link"
+                            className="inline-link is-danger-link invite-revoke-button"
+                            aria-label={`Revoke invitation for ${row.fullName}`}
                             title={`Revoke invitation for ${row.fullName}`}
                             onClick={() => void revokeInvitation(row.id)}
                           >
-                            Revoke
+                            <Trash2 size={18} aria-hidden="true" />
                           </button>
                         </div>
                       ) : (row.status === "revoked" || row.status === "expired") ? (
@@ -452,7 +464,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                             title={`Delete invitation for ${row.fullName}`}
                             onClick={() => void deleteInvitation(row.id)}
                           >
-                            <Trash2 size={16} aria-hidden="true" />
+                            <Trash2 size={18} aria-hidden="true" />
                           </button>
                         </div>
                       ) : null}
@@ -525,20 +537,37 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                     onClick={() => setSelected(row)}
                   >
                     <td>
-                      <button
-                        type="button"
-                        className="table-person"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setSelected(row);
-                        }}
-                      >
-                        <UserAvatar user={{ name: row.name, photoUrl: row.photoUrl }} className="tiny-avatar" />
-                        <span>
-                          <strong>{row.name}</strong>
-                          <small>{row.email}</small>
-                        </span>
-                      </button>
+                      <div className="table-person applicant-table-person">
+                        {row.photoUrl ? (
+                          <button
+                            type="button"
+                            className="applicant-list-photo-button"
+                            aria-label={`View ${row.name}'s profile photo`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelected(row);
+                              setApplicantPhotoOpen(true);
+                            }}
+                          >
+                            <UserAvatar user={{ name: row.name, photoUrl: row.photoUrl }} className="applicant-list-avatar" />
+                          </button>
+                        ) : (
+                          <UserAvatar user={{ name: row.name }} className="applicant-list-avatar" />
+                        )}
+                        <button
+                          type="button"
+                          className="applicant-list-details-button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelected(row);
+                          }}
+                        >
+                          <span>
+                            <strong>{row.name}</strong>
+                            <small>{row.email}</small>
+                          </span>
+                        </button>
+                      </div>
                     </td>
                     <td>
                       <span className="category-tag">
@@ -623,7 +652,27 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
             {selected.photoUrl && (
               <div className="modal-photo-preview">
                 <div className="modal-photo-card">
-                  <img src={selected.photoUrl} alt={selected.name} className="modal-applicant-img" />
+                  <button
+                    type="button"
+                    className="modal-photo-image-button"
+                    aria-label={`View ${selected.name}'s profile photo`}
+                    onClick={() => setApplicantPhotoOpen(true)}
+                  >
+                    <img
+                      src={selected.photoUrl}
+                      alt={selected.name}
+                      className="modal-applicant-img"
+                      draggable={false}
+                      onContextMenu={(event) => event.preventDefault()}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    className="modal-photo-zoom-btn"
+                    onClick={() => setApplicantPhotoOpen(true)}
+                  >
+                    <ZoomIn size={14} aria-hidden="true" /> View larger
+                  </button>
                 </div>
                 <div className="modal-photo-meta">
                   <span className="modal-photo-badge">Official Applicant Photograph</span>
@@ -847,6 +896,39 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
               <Button onClick={closeInspector}>Close Viewer</Button>
             </div>
           </div>
+        </div>
+      )}
+      {applicantPhotoOpen && selected?.photoUrl && (
+        <div
+          className="applicant-photo-lightbox"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setApplicantPhotoOpen(false);
+          }}
+        >
+          <section
+            className="applicant-photo-lightbox-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${selected.name} profile photo`}
+          >
+            <button
+              type="button"
+              className="icon-button applicant-photo-lightbox-close"
+              aria-label="Close profile photo"
+              onClick={() => setApplicantPhotoOpen(false)}
+            >
+              <X size={20} />
+            </button>
+            <img
+              src={selected.photoUrl}
+              alt={`${selected.name} profile`}
+              className="applicant-photo-lightbox-img"
+              draggable={false}
+              onContextMenu={(event) => event.preventDefault()}
+            />
+            <p>{selected.name} · Profile photo</p>
+          </section>
         </div>
       )}
     </div>
