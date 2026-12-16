@@ -117,7 +117,7 @@ test("Resend HTTPS mail configuration validates key, verified sender, and defaul
   assert.equal(missing.configured, false);
   assert.match(missing.message, /RESEND_API_KEY/);
   assert.equal(missing.fromEmail, WEBSITE_SUPPORT_EMAIL);
-  assert.equal(missing.replyTo, COMPANY_SUPPORT_EMAIL);
+  assert.equal(missing.replyTo, WEBSITE_SUPPORT_EMAIL);
 
   const invalidSender = getResendConfiguration({
     RESEND_API_KEY: "re_test_12345",
@@ -134,6 +134,6 @@ test("Resend HTTPS mail configuration validates key, verified sender, and defaul
   assert.equal(ready.configured, true);
   assert.equal(ready.fromEmail, "support@metamindspvtltd.in");
   assert.equal(ready.fromHeader, "MetaMinds HR <support@metamindspvtltd.in>");
-  assert.equal(ready.replyTo, COMPANY_SUPPORT_EMAIL);
+  assert.equal(ready.replyTo, WEBSITE_SUPPORT_EMAIL);
   assert.equal(ready.apiBaseUrl, "https://api.resend.com");
 });

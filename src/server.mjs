@@ -1057,15 +1057,22 @@ async function sendViaEmailJs(emailjsConfig, { to, toName, subject, text, html, 
  * Dispatches full HTML & plain-text transactional email via Resend HTTPS API.
  */
 async function sendViaResend(resendConfig, { to, subject, text, html, extraAttachments = [] }) {
-  const logoSrc = resolveEmailLogoSrc(appUrl.origin, resolvedCompanyLogoUrl());
-  const normalizedHtml = html && html.includes(COMPANY_LOGO_DATA_URI)
-    ? html.replaceAll(COMPANY_LOGO_DATA_URI, logoSrc)
-    : html;
+  const normalizedHtml = html?.replace(
+    /(<img\b(?=[^>]*\bdata-company-logo=["']true["'])[^>]*\bsrc=["'])[^"']+(["'][^>]*>)/i,
+    `$1cid:${COMPANY_LOGO_CID}$2`,
+  );
   const resendAttachments = Array.isArray(extraAttachments)
     ? extraAttachments
       .filter((att) => att?.filename && Buffer.isBuffer(att.content))
       .map((att) => ({ filename: att.filename, content: att.content.toString("base64") }))
     : [];
+  if (normalizedHtml?.includes(`cid:${COMPANY_LOGO_CID}`)) {
+    resendAttachments.unshift({
+      filename: "Company_Logo.png",
+      content: COMPANY_LOGO_BUFFER.toString("base64"),
+      content_id: COMPANY_LOGO_CID,
+    });
+  }
   try {
     const response = await fetch(`${resendConfig.apiBaseUrl}/emails`, {
       method: "POST",
