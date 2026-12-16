@@ -2395,6 +2395,21 @@ tbody tr.table-row-interactive:hover {
   cursor: pointer;
   padding: 0;
 }
+.directory-person {
+  max-width: 100%;
+  min-width: 0;
+}
+.directory-person > span {
+  min-width: 0;
+  max-width: 16ch;
+  overflow: hidden;
+}
+.directory-person strong {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .table-person strong {
   display: block;
   color: #1e293b;
@@ -2416,6 +2431,10 @@ tbody tr.table-row-interactive:hover {
   font-size: 12.5px;
   border-radius: 50%;
   flex-shrink: 0;
+}
+.directory-person-avatar {
+  width: 42px;
+  height: 42px;
 }
 .table-open {
   width: 30px;
@@ -14671,10 +14690,15 @@ dialog::backdrop {
 }
 
 .profile-hero-avatar-wrap {
+  display: block;
   position: relative;
   width: 112px;
   height: 112px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
   margin-bottom: 14px;
   transition: transform 0.18s ease;
@@ -14682,6 +14706,15 @@ dialog::backdrop {
 
 .profile-hero-avatar-wrap:hover {
   transform: scale(1.03);
+}
+
+.profile-hero-avatar-wrap:focus-visible {
+  outline: 3px solid #818cf8;
+  outline-offset: 4px;
+}
+
+.profile-hero-avatar-wrap:disabled {
+  cursor: wait;
 }
 
 .profile-hero-avatar-img {
@@ -14746,13 +14779,23 @@ dialog::backdrop {
   text-transform: uppercase;
 }
 
-.profile-photo-toolbar {
+.profile-photo-dialog {
+  width: min(100%, 480px);
+}
+
+.profile-photo-dialog-description {
+  margin: 14px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.profile-photo-dialog-actions {
   display: flex;
-  align-items: center;
-  justify-content: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 24px;
 }
 
 /* Inner Card: All Employee Information */
@@ -15708,7 +15751,6 @@ pre,
 .hub-card,
 .hub-policy-card,
 .profile-main-card,
-.profile-info-subcard,
 .apps-kpi-card,
 .dir-admin-card,
 .quota-metric-card,
@@ -15741,7 +15783,6 @@ pre,
 }
 
 .fe-card:hover,
-.profile-info-subcard:hover,
 .people-status-group:hover {
   transform: translateY(-2px);
   border-color: #cbd5e1 !important;
@@ -18729,7 +18770,7 @@ label.consent-row input[type="checkbox"] {
 .profile-hero-center {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
-  grid-template-rows: auto auto auto auto;
+  grid-template-rows: auto auto auto;
   align-items: center;
   justify-items: start;
   column-gap: 16px;
@@ -18742,7 +18783,7 @@ label.consent-row input[type="checkbox"] {
 
 .profile-hero-avatar-wrap {
   grid-column: 1;
-  grid-row: 1 / span 4;
+  grid-row: 1 / span 3;
   width: 80px;
   height: 80px;
   margin: 0;
@@ -18767,13 +18808,6 @@ label.consent-row input[type="checkbox"] {
   grid-row: 3;
   justify-self: start;
   font-size: 11px;
-}
-
-.profile-photo-toolbar {
-  grid-column: 2;
-  grid-row: 4;
-  justify-content: flex-start;
-  margin-top: 7px;
 }
 
 .profile-info-subcard {
@@ -18815,6 +18849,7 @@ label.consent-row input[type="checkbox"] {
 
   .profile-hero-center {
     grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
     column-gap: 12px;
   }
 

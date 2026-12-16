@@ -541,6 +541,7 @@ export function EmployeeProfilePage({
   const [headerPhotoFailed, setHeaderPhotoFailed] = useState(false);
   const [photoDragOver, setPhotoDragOver] = useState(false);
   const [photoSaving, setPhotoSaving] = useState(false);
+  const [photoOptionsOpen, setPhotoOptionsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -693,6 +694,7 @@ export function EmployeeProfilePage({
       setPhotoUrl(result.photoUrl);
       setHeaderPhotoFailed(false);
       onPhotoChange?.(result.photoUrl);
+      setPhotoOptionsOpen(false);
       notify("Your profile image was removed.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to remove profile image.");
@@ -820,20 +822,14 @@ const displayStatus = "APPROVED";
 
         {/* Centered Profile Identity Hero */}
         <div className="profile-hero-center">
-          <div
+          <button
+            type="button"
             className="profile-hero-avatar-wrap"
-            role="button"
-            tabIndex={0}
-            aria-label={activePhotoUrl ? "Change profile photo" : "Upload profile photo"}
-            title="Click or drop an image to update photo"
+            aria-label={photoUrl ? "Change profile photo" : "Add profile photo"}
+            title="Click to update your profile photo"
+            disabled={photoSaving}
             onClick={() => {
-              if (!photoSaving) fileInputRef.current?.click();
-            }}
-            onKeyDown={(event) => {
-              if ((event.key === "Enter" || event.key === " ") && !photoSaving) {
-                event.preventDefault();
-                fileInputRef.current?.click();
-              }
+              setPhotoOptionsOpen(true);
             }}
           >
             {activePhotoUrl ? (
@@ -851,7 +847,7 @@ const displayStatus = "APPROVED";
             <span className="profile-hero-cam-badge" aria-hidden="true">
               <Camera size={14} />
             </span>
-          </div>
+          </button>
 
           <input
             ref={fileInputRef}
@@ -870,41 +866,6 @@ const displayStatus = "APPROVED";
           <h3 className="profile-hero-name">{displayName}</h3>
           <p className="profile-hero-role">{displayDesignation}</p>
           <span className="profile-approved-pill">{displayStatus}</span>
-
-          {isEditing && (
-            <div className="profile-photo-toolbar">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={photoSaving}
-                onClick={() => void openCamera()}
-              >
-                <Camera size={14} aria-hidden="true" />
-                Camera
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={photoSaving}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload size={14} aria-hidden="true" />
-                {photoSaving ? "Saving…" : "Upload Photo"}
-              </Button>
-              {activePhotoUrl && (
-                <Button
-                  type="button"
-                  variant="quiet"
-                  className="photo-remove-btn"
-                  disabled={photoSaving}
-                  onClick={() => void removePhoto()}
-                >
-                  <X size={14} aria-hidden="true" />
-                  Remove
-                </Button>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Inner Information Box matching template */}
@@ -1056,6 +1017,82 @@ const displayStatus = "APPROVED";
           )}
         </div>
       </section>
+
+      {photoOptionsOpen && (
+        <div
+          className="modal-backdrop profile-photo-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !photoSaving) {
+              setPhotoOptionsOpen(false);
+            }
+          }}
+        >
+          <section
+            className="modal-card profile-photo-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="profile-photo-dialog-title"
+          >
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">PROFILE PHOTO</p>
+                <h2 id="profile-photo-dialog-title">Update your profile photo</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close photo options"
+                disabled={photoSaving}
+                onClick={() => setPhotoOptionsOpen(false)}
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <p className="profile-photo-dialog-description">
+              Take a new photo with your camera or choose an image from this device.
+            </p>
+            <div className="profile-photo-dialog-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={photoSaving}
+                onClick={() => {
+                  setPhotoOptionsOpen(false);
+                  void openCamera();
+                }}
+              >
+                <Camera size={15} aria-hidden="true" />
+                Take photo
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={photoSaving}
+                onClick={() => {
+                  setPhotoOptionsOpen(false);
+                  fileInputRef.current?.click();
+                }}
+              >
+                <Upload size={15} aria-hidden="true" />
+                Choose image
+              </Button>
+              {photoUrl && (
+                <Button
+                  type="button"
+                  variant="quiet"
+                  className="photo-remove-btn"
+                  disabled={photoSaving}
+                  onClick={() => void removePhoto()}
+                >
+                  <X size={14} aria-hidden="true" />
+                  Remove photo
+                </Button>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
 
       {cameraOpen && (
         <div
