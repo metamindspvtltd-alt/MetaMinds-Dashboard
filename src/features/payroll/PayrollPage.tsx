@@ -54,7 +54,7 @@ export function PayrollPage() {
     },
     {
       title: "Statutory deductions & audit controls",
-      detail: "Tax withholding, PF/ESI rules, payment reconciliation, and CEO sign-off.",
+      detail: "Tax withholding, PF/ESI rules, payment reconciliation, and HR sign-off.",
       icon: <Lock size={18} />,
     },
   ];

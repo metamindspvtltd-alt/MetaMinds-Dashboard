@@ -56,46 +56,43 @@ function fixture({ activatedAt = "2026-11-01T00:00:00.000Z" } = {}) {
   return { db, notifications, emails, audits, run };
 }
 
-test("policy completes after eight active work hours", () => {
+test("the configured daily target remains eight active work hours", () => {
   assert.equal(ATTENDANCE_TARGET_MINUTES, 480);
 });
 
-test("tracked breaks extend the session until eight active work hours are complete", () => {
+test("the background worker never checks out an open session", () => {
   const f = fixture();
   f.db.prepare("INSERT INTO attendance_breaks(attendance_record_id, break_start, break_end) VALUES (17, ?, ?)")
     .run(at(30), at(60)); // 30-minute break
   assert.equal(sessionDurations(f.db, { id: 17, check_in: start }, at(480)).activeWorkMinutes, 450);
-  assert.equal(f.run(480).closed, 0);
-  assert.equal(f.run(510).closed, 1);
+  assert.equal(f.run(510).closed, 0);
   assert.equal(f.run(520).closed, 0);
   const record = f.db.prepare("SELECT * FROM attendance_records WHERE id=17").get();
-  assert.equal(record.check_out, at(510));
-  assert.equal(record.worked_minutes, 480);
-  assert.equal(record.break_minutes, 30);
-  assert.equal(f.emails.length, 1);
-  assert.equal(f.db.prepare("SELECT standard_notified_at FROM attendance_automation WHERE attendance_record_id=17").get().standard_notified_at, at(510));
+  assert.equal(record.check_out, null);
+  assert.equal(record.worked_minutes, null);
+  assert.equal(record.break_minutes, 0);
+  assert.equal(f.emails.length, 0);
+  assert.equal(f.db.prepare("SELECT COUNT(*) AS count FROM attendance_automation").get().count, 0);
   f.db.close();
 });
 
-test("an open break pauses the eight-hour target and the worker closes at the exact active-work cutoff", () => {
+test("an open break does not trigger an automatic checkout", () => {
   const f = fixture();
   f.db.prepare("INSERT INTO attendance_breaks(attendance_record_id, break_start, break_end) VALUES (17, ?, NULL)")
     .run(at(450));
   assert.equal(f.run(900).closed, 0);
   f.db.prepare("UPDATE attendance_breaks SET break_end = ? WHERE attendance_record_id = 17").run(at(480));
-  assert.equal(f.run(1000).closed, 1);
+  assert.equal(f.run(1000).closed, 0);
   assert.equal(f.run(1010).closed, 0);
   const record = f.db.prepare("SELECT * FROM attendance_records WHERE id=17").get();
-  assert.equal(record.check_out, at(510));
-  assert.equal(record.checkout_reason, "automatic_timeout");
-  assert.equal(record.worked_minutes, 480);
-  assert.equal(record.break_minutes, 30);
+  assert.equal(record.check_out, null);
+  assert.equal(record.checkout_reason, null);
+  assert.equal(record.worked_minutes, null);
+  assert.equal(record.break_minutes, 0);
   assert.equal(f.db.prepare("SELECT break_end FROM attendance_breaks WHERE attendance_record_id=17").get().break_end, at(480));
-  const status = f.db.prepare("SELECT report_due_at, report_submitted_at FROM attendance_automation WHERE attendance_record_id=17").get();
-  assert.equal(status.report_due_at, "2026-11-17T18:29:00.000Z");
-  assert.equal(status.report_submitted_at, null);
-  assert.equal(f.emails.length, 1);
-  assert.equal(f.notifications.filter(x => x[0] === 1).length, 1);
+  assert.equal(f.db.prepare("SELECT COUNT(*) AS count FROM attendance_automation").get().count, 0);
+  assert.equal(f.emails.length, 0);
+  assert.equal(f.notifications.length, 0);
   f.db.close();
 });
 
@@ -108,8 +105,10 @@ test("pre-activation sessions are preserved and not retroactively auto-closed", 
 
 test("overdue-report notices are sent once and do not alter attendance", () => {
   const f = fixture();
-  f.run(600);
-  const due = f.db.prepare("SELECT report_due_at FROM attendance_automation WHERE attendance_record_id=17").get().report_due_at;
+  const due = at(600);
+  f.db.prepare("UPDATE attendance_records SET check_out = ?, checkout_reason = 'automatic_timeout' WHERE id = 17").run(at(510));
+  f.db.prepare("INSERT INTO attendance_automation(attendance_record_id, auto_closed_at, report_due_at) VALUES (17, ?, ?)")
+    .run(at(510), due);
   const deadlinePassed = new Date(Date.parse(due) + 60_000);
   const first = runAttendanceAutomation({ db: f.db,
     withTransaction: f.run ? ((fn) => { f.db.exec("BEGIN IMMEDIATE"); try { const v=fn(); f.db.exec("COMMIT"); return v; } catch(e) { f.db.exec("ROLLBACK"); throw e; } }) : null,

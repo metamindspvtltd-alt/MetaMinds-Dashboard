@@ -408,7 +408,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                 <p>
                   {isManagement
                     ? "No active employees, interns, or team leads are available yet. Once candidates are approved or active staff join, you can assign work here."
-                    : "No active employee or intern members are assigned to your team yet. Ask the CEO to assign your team and members in People Directory."}
+                    : "No active employee or intern members are assigned to your team yet. Ask HR to assign your team and members in People Directory."}
                 </p>
               </div>
             ) : (

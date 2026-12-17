@@ -98,7 +98,7 @@ function roleLabel(employee: DetailEmployee) {
   if (employee.employmentType === "intern") return "Intern";
   if (employee.role === "team_lead") return "Team Lead";
   if (employee.role === "hr") return "HR";
-  if (employee.role === "ceo") return "CEO";
+  if (employee.role === "ceo") return "HR";
   return "Employee";
 }
 

@@ -41,6 +41,8 @@ type DirectoryEmployee = {
   position?: string | null;
   department?: string | null;
   photoUrl?: string | null;
+  restrictedAt?: string | null;
+  archivedAt?: string | null;
 };
 
 type HolidayRow = {
@@ -139,7 +141,7 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
       ]);
 
       setRows(records);
-      setEmployees(empList);
+      setEmployees(empList.filter((employee) => !employee.restrictedAt && !employee.archivedAt));
       setLeaves(leaveList);
       setHolidays(holidayList);
       setExpectedMinutes(policy.expectedWorkingMinutes);

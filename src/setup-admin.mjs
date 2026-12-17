@@ -16,9 +16,9 @@ if (envPassword) {
     password: envPassword,
   });
   if (result.created) {
-    console.log(`CEO account created for ${result.email}. Sign in at /admin/ and change the bootstrap password in Settings once configuration is complete.`);
+    console.log(`HR account created for ${result.email}. Sign in at /admin/ and change the bootstrap password in Settings once configuration is complete.`);
   } else {
-    console.log(`A CEO account already exists (${result.email}). Use the authenticated portal to manage access or rotate its password in Settings.`);
+    console.log(`An HR account already exists (${result.email}). Use the authenticated portal to manage access or rotate its password in Settings.`);
   }
   process.exit(0);
 }
@@ -30,9 +30,9 @@ if (!stdin.isTTY || typeof stdin.setRawMode !== "function") {
 const rl = createInterface({ input: stdin, output: stdout });
 try {
   if (db.prepare("SELECT 1 FROM users WHERE role = 'ceo' LIMIT 1").get()) {
-    throw new Error("A CEO account already exists. Use the authenticated portal to manage access.");
+    throw new Error("An HR account already exists. Use the authenticated portal to manage access.");
   }
-  const enteredEmail = (await rl.question(`CEO/MD email [${DEFAULT_ADMIN_EMAIL}]: `)).trim();
+  const enteredEmail = (await rl.question(`HR email [${DEFAULT_ADMIN_EMAIL}]: `)).trim();
   const email = (enteredEmail || DEFAULT_ADMIN_EMAIL).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid email address.");
   rl.close();
@@ -72,7 +72,7 @@ try {
   const passwordHash = hashPassword(password);
   db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)").run(email, passwordHash);
   db.prepare("INSERT OR REPLACE INTO company_settings(key, value) VALUES ('admin_bootstrap_password_pending', 'true')").run();
-  console.log("CEO account created. Sign in at /admin/ and update your password after setup.");
+  console.log("HR account created. Sign in at /admin/ and update your password after setup.");
 } finally {
   rl.close();
 }

@@ -132,7 +132,7 @@ function SummaryMetricCard({
 }
 
 /**
- * Shared password rotation card available in both CEO and Team Lead settings security views.
+ * Shared password rotation card available in both HR and Team Lead settings security views.
  */
 function SecurityPasswordCard({
   notify,
@@ -659,7 +659,7 @@ function TeamLeadSettingsStudio({
 }
 
 /**
- * Completely redesigned executive Settings Studio for the CEO Portal.
+ * Completely redesigned Settings Studio for the HR Portal.
  */
 function CeoSettingsStudio({
   notify,
@@ -860,7 +860,7 @@ function CeoSettingsStudio({
       </div>
 
       <div className="settings-studio-shell">
-        <aside className="settings-rail" aria-label="CEO settings sections">
+        <aside className="settings-rail" aria-label="HR settings sections">
           <span className="settings-rail-caption">SETTINGS WORKSPACE</span>
           {[
             { id: "all" as const, label: "All settings", hint: "Overview of all controls", icon: <LayoutGrid size={17} /> },
@@ -905,7 +905,7 @@ function CeoSettingsStudio({
                 <div className="notice notice-info">
                   <ShieldCheck size={17} />
                   <span>
-                    Employees can check in at any time on a working day. Eight active work hours complete the workday.
+                    Employees can check in at any time on a working day. Eight active hours are the daily target; employees check out manually.
                   </span>
                 </div>
               )}
@@ -978,10 +978,10 @@ function CeoSettingsStudio({
           )}
 
           {showSection("holidays") && (
-            <section className="panel settings-panel settings-card-modern ceo-holiday-manager" aria-label="CEO company holidays">
+            <section className="panel settings-panel settings-card-modern ceo-holiday-manager" aria-label="HR company holidays">
               <div className="panel-heading">
                 <div>
-                  <h2>Company holidays &amp; CEO-declared days off</h2>
+                  <h2>Company holidays &amp; HR-declared days off</h2>
                   <p>Declare single-day or multi-day office closures and maintain verified holiday schedules.</p>
                 </div>
                 <div className="holiday-header-right">
@@ -1077,7 +1077,7 @@ function CeoSettingsStudio({
                             <div className="holiday-row-title-line">
                               <h3>{holiday.name}</h3>
                               <span className={`holiday-kind-pill ${isCeo ? "is-ceo" : isGov ? "is-gov" : "is-cfg"}`}>
-                                {isGov ? "Government" : isCeo ? "CEO-declared" : "Configured"}
+                                {isGov ? "Government" : isCeo ? "HR-declared" : "Configured"}
                               </span>
                             </div>
                             <div className="holiday-row-meta">
@@ -1200,7 +1200,7 @@ function CeoSettingsStudio({
                 <div className="panel-heading">
                   <div>
                     <h2>Employee ID Standard</h2>
-                    <p>Used as suggested convention; CEOs can assign exact custom IDs on candidate approval.</p>
+                    <p>Used as suggested convention; HR can assign exact custom IDs on candidate approval.</p>
                   </div>
                   <span className="settings-section-icon tone-blue"><Fingerprint size={18} /></span>
                 </div>

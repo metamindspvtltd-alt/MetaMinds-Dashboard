@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   CalendarDays,
+  Download,
   FileText,
+  Pencil,
+  Save,
   FolderGit2,
   Search,
   X,
@@ -25,15 +28,20 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
   const [automaticReports, setAutomaticReports] = useState<AutoWorkReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [dateFilter, setDateFilter] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [selectedReport, setSelectedReport] = useState<DailyWorkReport | null>(null);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
+  const [editingReportId, setEditingReportId] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState({ workSummary: "", projectReference: "", blockers: "" });
+  const [savingReport, setSavingReport] = useState(false);
 
   const loadReports = useCallback(async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (dateFilter) params.set("date", dateFilter);
+      if (dateFrom) params.set("from", dateFrom);
+      if (dateTo) params.set("to", dateTo);
       if (search.trim()) params.set("employeeId", search.trim());
       const query = params.toString() ? `?${params.toString()}` : "";
       const [data, automation] = await Promise.all([
@@ -47,7 +55,7 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
     } finally {
       setLoading(false);
     }
-  }, [dateFilter, search, notify]);
+  }, [dateFrom, dateTo, search, notify]);
 
   useEffect(() => {
     void loadReports();
@@ -63,6 +71,60 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
       (r.projectReference?.toLowerCase().includes(term) ?? false)
     );
   });
+
+  function beginEdit(report: DailyWorkReport) {
+    setEditingReportId(report.id);
+    setEditDraft({
+      workSummary: report.workSummary,
+      projectReference: report.projectReference ?? "",
+      blockers: report.blockers ?? "",
+    });
+  }
+
+  async function saveReport() {
+    if (!selectedReport || savingReport) return;
+    setSavingReport(true);
+    try {
+      const updated = await api<DailyWorkReport>(`/api/daily-work-reports/${selectedReport.id}`, {
+        method: "POST",
+        body: JSON.stringify(editDraft),
+      });
+      setReports((current) => current.map((report) => report.id === updated.id ? updated : report));
+      setSelectedReport(updated);
+      setEditingReportId(null);
+      notify("Daily work report updated.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to update your daily work report.", "error");
+    } finally {
+      setSavingReport(false);
+    }
+  }
+
+  function exportReports() {
+    const escapeCell = (value: string | number | null | undefined) => {
+      const text = String(value ?? "");
+      const safe = /^[\t\r ]*[=+\-@]/.test(text) ? `'${text}` : text;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const columns = ["Work date", "Employee", "Employee ID", "Worked minutes", "Work summary", "Project / task", "Blockers", "Submitted at"];
+    const rows = filteredReports.map((report) => [
+      report.workDate,
+      report.employeeName || user.name,
+      report.companyEmployeeId || user.employeeId || "",
+      report.workedMinutes ?? "",
+      report.workSummary,
+      report.projectReference ?? "",
+      report.blockers ?? "",
+      report.submittedAt,
+    ]);
+    const csv = [columns, ...rows].map((row) => row.map(escapeCell).join(",")).join("\r\n");
+    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `daily-work-reports-${dateFrom || "all"}-to-${dateTo || "all"}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div className="daily-work-reports-view">
@@ -138,26 +200,36 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
             className="reports-search-input"
           />
         </div>
-        <div className="reports-date-filter">
+        <label className="reports-date-filter">
           <CalendarDays size={16} className="reports-date-icon" />
           <input
             type="date"
-            value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
             className="reports-date-input"
-            aria-label="Filter by date"
+            aria-label="Reports from date"
           />
-          {dateFilter && (
-            <button
-              type="button"
-              className="reports-clear-btn"
-              onClick={() => setDateFilter("")}
-              title="Clear date filter"
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
+          <span>From</span>
+        </label>
+        <label className="reports-date-filter">
+          <CalendarDays size={16} className="reports-date-icon" />
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            className="reports-date-input"
+            aria-label="Reports through date"
+          />
+          <span>To</span>
+        </label>
+        <button
+          type="button"
+          className="reports-export-btn"
+          onClick={exportReports}
+          disabled={loading || filteredReports.length === 0 || Boolean(dateFrom && dateTo && dateFrom > dateTo)}
+        >
+          <Download size={15} /> Export Excel CSV
+        </button>
       </div>
 
       {loading ? (
@@ -174,6 +246,7 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                 <th>Project / Task</th>
                 <th>Submitted</th>
                 <th>Details</th>
+                {user.role === "employee" && <th>Edit</th>}
               </tr>
             </thead>
             <tbody>
@@ -244,6 +317,23 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                       View
                     </button>
                   </td>
+                  {user.role === "employee" && (
+                    <td>
+                      <button
+                        type="button"
+                        className="btn-view-report"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedReport(report);
+                          beginEdit(report);
+                        }}
+                        title="Edit submitted report"
+                        aria-label={`Edit report for ${formatDate(report.workDate)}`}
+                      >
+                        <Pencil size={14} /> Edit
+                      </button>
+                    </td>
+                  )}
                 </tr>
                 );
               })}
@@ -254,7 +344,7 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
         <EmptyState
           title="No daily work reports"
           detail={
-            dateFilter || search
+            dateFrom || dateTo || search
               ? "No work reports match your search criteria. Try adjusting your filters."
               : "Completed daily work summaries will be visible here after check-out."
           }
@@ -268,7 +358,10 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
           className="modal-backdrop"
           role="presentation"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setSelectedReport(null);
+            if (e.target === e.currentTarget) {
+              setSelectedReport(null);
+              setEditingReportId(null);
+            }
           }}
         >
           <div className="modal-dialog report-details-modal" role="dialog" aria-modal="true" aria-labelledby="report-modal-title">
@@ -285,7 +378,10 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                 type="button"
                 className="checkout-close-btn"
                 aria-label="Close"
-                onClick={() => setSelectedReport(null)}
+                onClick={() => {
+                  setSelectedReport(null);
+                  setEditingReportId(null);
+                }}
               >
                 <X size={18} />
               </button>
@@ -317,39 +413,89 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                 <h4 className="detail-section-title">
                   <FileText size={16} /> Work Summary
                 </h4>
-                <div className="detail-summary-box">
-                  {selectedReport.workSummary}
-                </div>
+                {editingReportId === selectedReport.id ? (
+                  <textarea
+                    className="report-edit-textarea"
+                    minLength={20}
+                    maxLength={2000}
+                    required
+                    value={editDraft.workSummary}
+                    onChange={(event) => setEditDraft((current) => ({ ...current, workSummary: event.target.value }))}
+                    aria-label="Edit work summary"
+                  />
+                ) : (
+                  <div className="detail-summary-box">{selectedReport.workSummary}</div>
+                )}
               </div>
 
-              {selectedReport.projectReference && (
+              {(selectedReport.projectReference || editingReportId === selectedReport.id) && (
                 <div className="report-detail-section" style={{ marginTop: "14px" }}>
                   <h4 className="detail-section-title">
                     <FolderGit2 size={16} /> Project / Task Reference
                   </h4>
-                  <div className="detail-meta-box">
-                    {selectedReport.projectReference}
-                  </div>
+                  {editingReportId === selectedReport.id ? (
+                    <input
+                      className="report-edit-input"
+                      maxLength={255}
+                      value={editDraft.projectReference}
+                      onChange={(event) => setEditDraft((current) => ({ ...current, projectReference: event.target.value }))}
+                      aria-label="Edit project or task reference"
+                    />
+                  ) : <div className="detail-meta-box">{selectedReport.projectReference}</div>}
                 </div>
               )}
 
-              {selectedReport.blockers && (
+              {(selectedReport.blockers || editingReportId === selectedReport.id) && (
                 <div className="report-detail-section" style={{ marginTop: "14px" }}>
                   <h4 className="detail-section-title" style={{ color: "#d97706" }}>
                     <AlertCircle size={16} /> Challenges / Blockers
                   </h4>
-                  <div className="detail-meta-box blocker-box">
-                    {selectedReport.blockers}
-                  </div>
+                  {editingReportId === selectedReport.id ? (
+                    <textarea
+                      className="report-edit-textarea"
+                      maxLength={1000}
+                      value={editDraft.blockers}
+                      onChange={(event) => setEditDraft((current) => ({ ...current, blockers: event.target.value }))}
+                      aria-label="Edit blockers"
+                    />
+                  ) : <div className="detail-meta-box blocker-box">{selectedReport.blockers}</div>}
                 </div>
               )}
             </div>
 
             <div className="modal-actions" style={{ marginTop: "20px", display: "flex", justifyContent: "flex-end" }}>
+              {editingReportId === selectedReport.id && (
+                <button
+                  type="button"
+                  className="checkout-btn-cancel"
+                  disabled={savingReport}
+                  onClick={() => setEditingReportId(null)}
+                >
+                  Cancel edit
+                </button>
+              )}
+              {user.role === "employee" && editingReportId !== selectedReport.id && (
+                <button type="button" className="btn-view-report" onClick={() => beginEdit(selectedReport)}>
+                  <Pencil size={14} /> Edit report
+                </button>
+              )}
+              {editingReportId === selectedReport.id ? (
+                <button
+                  type="button"
+                  className="btn-view-report"
+                  disabled={savingReport || editDraft.workSummary.trim().length < 20}
+                  onClick={() => void saveReport()}
+                >
+                  <Save size={14} /> {savingReport ? "Saving…" : "Save report"}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="checkout-btn-cancel"
-                onClick={() => setSelectedReport(null)}
+                onClick={() => {
+                  setSelectedReport(null);
+                  setEditingReportId(null);
+                }}
               >
                 Close
               </button>

@@ -189,7 +189,7 @@ export function EmployeeLeavePage({ user, notify }: {
       });
       notify(outcome.exemption
         ?"Your annual exemption day was recorded."
-        :"Your leave request was submitted for CEO approval.");
+        :"Your leave request was submitted for HR approval.");
       setForm({reasonCategory:"",details:"",startDate:"",endDate:""});
       await load();
     } catch (err) {setError(err instanceof Error?err.message:"Unable to submit leave.");}
@@ -224,7 +224,7 @@ export function EmployeeLeavePage({ user, notify }: {
                 <label>From date<CustomDatePicker required value={form.startDate} onChange={value=>setForm({...form,startDate:value})} placeholder="Start date"/></label>
                 <label>To date<CustomDatePicker required value={form.endDate} minDate={form.startDate||undefined} onChange={value=>setForm({...form,endDate:value})} placeholder="End date"/></label>
               </div>
-              {requestWorkingDays>0&&<p className="hub-workdays-preview">{requestWorkingDays} scheduled working day(s) requested. {requestWorkingDays===1&&quota?.remaining?"Eligible for your annual exemption.":"Requires CEO approval."}</p>}
+              {requestWorkingDays>0&&<p className="hub-workdays-preview">{requestWorkingDays} scheduled working day(s) requested. {requestWorkingDays===1&&quota?.remaining?"Eligible for your annual exemption.":"Requires HR approval."}</p>}
               {hasCheckedInToday && (
                 <p className="notice notice-info compact-notice" role="status">
                   Attendance is already recorded for today. Leave requests cannot include {formatDate(today)}.
@@ -243,14 +243,14 @@ export function EmployeeLeavePage({ user, notify }: {
           </section>
 
           <section className="hub-card">
-            <div className="hub-card-title"><ShieldCheck size={19}/><div><h2>My leave requests</h2><p>Track exemption days and CEO decisions.</p></div></div>
+            <div className="hub-card-title"><ShieldCheck size={19}/><div><h2>My leave requests</h2><p>Track exemption days and HR decisions.</p></div></div>
             {rows.length? <div className="hub-request-list">
               {rows.map(row=><div key={row.id} className="hub-request-row">
                 <div><strong>{row.reason}</strong><small>{formatDate(row.startDate)} – {formatDate(row.endDate)}</small></div>
                 <span className={`hub-request-status ${row.status}`}>{row.exemptionDay?"Exemption · ":""}{row.status==="cancelled"?"revoked":row.status}</span>
               </div>)}
             </div>:<div className="hub-empty-state"><CalendarDays size={40}/><h3>No leave requests yet</h3>
-              <p>Your personal leaves and CEO decisions will appear here when you apply.</p></div>}
+              <p>Your personal leaves and HR decisions will appear here when you apply.</p></div>}
           </section>
         </div>
 
@@ -308,7 +308,7 @@ export function EmployeeLeavePage({ user, notify }: {
             </div>
             {chosen&&<div className="hub-selected-date" role="status">
               <strong>{formatDate(selectedDate!)}</strong>
-              {chosen.holiday&&<span>Company holiday: {chosen.holiday.name}{chosen.holiday.kind==="ceo"?" (declared by CEO)":""}</span>}
+              {chosen.holiday&&<span>Company holiday: {chosen.holiday.name}{chosen.holiday.kind==="ceo"?" (declared by HR)":""}</span>}
               {chosen.observances.map(item=><span key={item.name}>Festival observance: {item.icon} {item.name}</span>)}
               {chosen.leaves.map(row=><span key={row.id}>Your leave: {row.reason} — {row.status}</span>)}
               {!chosen.holiday&&!chosen.leaves.length&&!chosen.observances.length&&<span>No leave or holiday recorded.</span>}
@@ -319,7 +319,7 @@ export function EmployeeLeavePage({ user, notify }: {
             <div className="hub-card-title"><ShieldCheck size={19}/><div><h2>Company leave policy</h2><p>Annual exemption rules</p></div></div>
             <p><CircleCheck size={15}/> Government holidays are non-working days.</p>
             <p><Umbrella size={15}/> 1 annual exemption day per calendar year.</p>
-            <p><Clock3 size={15}/> Additional leave requests go to CEO review.</p>
+            <p><Clock3 size={15}/> Additional leave requests go to HR review.</p>
             <div className="hub-quota"><strong>{quota?.remaining??"—"} of 1</strong><span>Exemption day left in {quota?.year??new Date().getFullYear()}</span></div>
             <small>Company timezone: {companyTimezone}.</small>
           </aside>

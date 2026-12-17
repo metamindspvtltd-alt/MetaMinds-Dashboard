@@ -29,7 +29,7 @@ export function employeeSelfService({
   const ensureEmployeeForProfile = () => {
     const existing = findEmployee();
     if (existing) return existing;
-    const roleLabel = user.role === "ceo" ? "Chief Executive Officer" : user.role === "hr" ? "Human Resources" : "Team Member";
+    const roleLabel = user.role === "ceo" ? "HR" : user.role === "hr" ? "Human Resources" : "Team Member";
     const empCode = `MM-ADMIN-${user.user_id}`;
     const today = currentDateInZone();
     db.prepare(`
@@ -49,7 +49,7 @@ export function employeeSelfService({
         firstName: "",
         lastName: "",
         email: user.email,
-        position: user.role === "ceo" ? "Chief Executive Officer" : user.role,
+        position: user.role === "ceo" ? "HR" : user.role,
         employmentType: "employee",
         department: "Executive",
         proposedJoiningDate: "",
@@ -243,7 +243,7 @@ export function employeeSelfService({
         user.user_id,
         "leave",
         "Leave request submitted",
-        `Your leave request for ${dateText} is awaiting CEO approval.`,
+        `Your leave request for ${dateText} is awaiting HR approval.`,
         employee.id,
         leaveMeta,
       );
@@ -266,7 +266,7 @@ export function employeeSelfService({
 
       for(const recipient of recipientUsers.values()){
         const titleText=recipient.role==="ceo"
-          ?"Personal leave awaiting CEO approval"
+          ?"Personal leave awaiting HR approval"
           :"Team leave request submitted";
         const msgText=`${employee.full_name}${empBadge} requested ${labels[category]} for ${dateText} (${workingDays} ${dayUnit})${detailSuffix}.`;
         notifyUser(recipient.id,"leave",titleText,msgText,employee.id,leaveMeta);

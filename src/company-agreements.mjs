@@ -137,6 +137,7 @@ export function companyAgreementService({
   const employeeAgreementSubmitMatch = path.match(/^\/api\/me\/agreements\/(\d+)\/submit$/);
   const adminAgreementDetailMatch = path.match(/^\/api\/employees\/(\d+)\/agreements\/(\d+)$/);
   const adminAgreementApproveMatch = path.match(/^\/api\/employees\/(\d+)\/agreements\/(\d+)\/approve$/);
+  const adminAgreementDeleteMatch = path.match(/^\/api\/employees\/(\d+)\/agreements\/(\d+)$/);
 
   if (method === "GET" && path === "/api/company-agreements") {
     const user = requireUser(context);
@@ -260,49 +261,70 @@ export function companyAgreementService({
     return { status: 201, body: { ok: true, templates: savedTemplates } };
   }
 
-  if (method === "POST" && path === "/api/company-agreements/assign") {
+  if (method === "POST" && path === "/api/company-agreements/send-all") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const employeeId = requiredPositiveInteger(body.employeeId, "Employee");
-    const employee = db.prepare(`
-      SELECT e.id, e.full_name AS name, e.employment_type AS employmentType,
-             e.position, u.active, u.role, u.restricted_at AS restrictedAt, e.archived_at AS archivedAt
-      FROM employees e JOIN users u ON u.id = e.user_id
-      WHERE e.id = ?
-    `).get(employeeId);
-    if (!employee) fail(404, "Employee not found.");
-    if (employee.role !== "employee" || employee.employmentType === null) {
-      fail(400, "Company agreements can only be assigned to employee and intern accounts.");
+    expireAgreements(db, timestamp());
+    const templates = new Map(db.prepare(`
+      SELECT id, employment_type AS employmentType
+      FROM company_agreement_templates
+      WHERE is_current = 1
+    `).all().map((template) => [template.employmentType, template.id]));
+    if (!templates.has("employee") || !templates.has("intern")) {
+      fail(409, "Upload both the employee and intern agreement templates before sending agreements.");
     }
-    if (!employee.active || employee.restrictedAt || employee.archivedAt) {
-      fail(409, "Agreements cannot be assigned to inactive, restricted, or archived accounts.");
-    }
-    const template = db.prepare(`
-      SELECT id FROM company_agreement_templates
-      WHERE employment_type = ? AND is_current = 1
-    `).get(employee.employmentType);
-    if (!template) fail(409, `Upload the current ${employee.employmentType} agreement before sending it.`);
-    const outstanding = db.prepare(`
-      SELECT id FROM employee_agreements
-      WHERE employee_id = ? AND (
-        status IN ('sent', 'pending')
-        OR (status = 'done' AND review_status = 'submitted')
-      )
-    `).get(employeeId);
-    if (outstanding) fail(409, "This employee already has an agreement awaiting completion.");
-
+    const recipients = db.prepare(`
+      SELECT e.id, e.employment_type AS employmentType, e.full_name AS name, u.id AS userId
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE u.role = 'employee' AND u.active = 1 AND u.restricted_at IS NULL
+        AND e.archived_at IS NULL AND e.employment_type IN ('employee', 'intern')
+      ORDER BY e.id
+    `).all();
     const sentAt = timestamp();
-    const assignment = withTransaction(() => {
-      const result = db.prepare(`
+    const result = withTransaction(() => {
+      const findExisting = db.prepare(`
+        SELECT id FROM employee_agreements
+        WHERE employee_id = ? AND (
+          status IN ('sent', 'pending', 'done')
+          OR (status = 'done' AND review_status = 'submitted')
+        )
+        LIMIT 1
+      `);
+      const insert = db.prepare(`
         INSERT INTO employee_agreements(
           employee_id, template_id, assigned_by, status, sent_at, created_at
         ) VALUES (?, ?, ?, 'sent', ?, ?)
-      `).run(employeeId, template.id, user.user_id, sentAt, sentAt);
-      const id = Number(result.lastInsertRowid);
-      audit(user.user_id, "company_agreement.sent", "employee_agreement", id);
-      return id;
+      `);
+      let sent = 0;
+      let skipped = 0;
+      for (const employee of recipients) {
+        if (findExisting.get(employee.id)) {
+          skipped += 1;
+          continue;
+        }
+        const inserted = insert.run(
+          employee.id,
+          templates.get(employee.employmentType),
+          user.user_id,
+          sentAt,
+          sentAt,
+        );
+        audit(user.user_id, "company_agreement.sent", "employee_agreement", Number(inserted.lastInsertRowid));
+        notifyUser(
+          employee.userId,
+          "agreement",
+          "Company agreement assigned",
+          `Your ${employee.employmentType} agreement is ready to review in the portal. The 48-hour completion window begins at your next check-in.`,
+          employee.id,
+          { kind: "company_agreement", agreementId: Number(inserted.lastInsertRowid) },
+        );
+        sent += 1;
+      }
+      audit(user.user_id, "company_agreements.sent_to_all", "company_agreement", sentAt, { sent, skipped });
+      return { sent, skipped };
     });
-    return { status: 201, body: { ok: true, id: assignment, status: "sent" } };
+    return { status: 200, body: { ok: true, ...result } };
   }
 
   if (method === "GET" && path === "/api/me/agreements") {
@@ -450,6 +472,44 @@ export function companyAgreementService({
     expireAgreements(db, timestamp());
     const row = getAgreement(db, agreementId, employeeId, fail);
     return { status: 200, body: buildAgreementDetail(row, decryptPayload) };
+  }
+
+  if (method === "DELETE" && adminAgreementDeleteMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(adminAgreementDeleteMatch[1], "Employee ID");
+    const agreementId = requiredPositiveInteger(adminAgreementDeleteMatch[2], "Agreement ID");
+    const agreement = db.prepare(`
+      SELECT a.id, u.id AS userId
+      FROM employee_agreements a
+      JOIN employees e ON e.id = a.employee_id
+      JOIN users u ON u.id = e.user_id
+      WHERE a.id = ? AND a.employee_id = ?
+    `).get(agreementId, employeeId);
+    if (!agreement) fail(404, "Company agreement not found.");
+    withTransaction(() => {
+      const notifications = db.prepare(`
+        SELECT id, metadata_json AS metadataJson
+        FROM notifications
+        WHERE user_id = ? AND category IN ('agreement', 'agreement_completed')
+      `).all(agreement.userId);
+      for (const notification of notifications) {
+        let metadata;
+        try {
+          metadata = JSON.parse(notification.metadataJson || "null");
+        } catch {
+          continue;
+        }
+        if (Number(metadata?.agreementId) === agreementId) {
+          db.prepare("DELETE FROM notifications WHERE id = ? AND user_id = ?")
+            .run(notification.id, agreement.userId);
+        }
+      }
+      db.prepare("DELETE FROM employee_agreements WHERE id = ? AND employee_id = ?")
+        .run(agreementId, employeeId);
+      audit(user.user_id, "company_agreement.deleted", "employee_agreement", agreementId);
+    });
+    return { status: 200, body: { ok: true, id: agreementId } };
   }
 
   if (method === "GET" && /^\/api\/employees\/\d+\/company-agreements$/.test(path)) {

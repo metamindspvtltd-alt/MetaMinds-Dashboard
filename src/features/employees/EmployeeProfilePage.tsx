@@ -1034,7 +1034,7 @@ const displayStatus = "APPROVED";
                   minLength={isAdminUser ? 2 : undefined}
                   maxLength={120}
                   onChange={isAdminUser ? (event) => update("position", event.target.value) : undefined}
-                  placeholder={isAdminUser ? "e.g. Chief Executive Officer" : undefined}
+                  placeholder={isAdminUser ? "e.g. HR" : undefined}
                 />
               </label>
 

@@ -293,7 +293,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
             ? "Update employee positions, create teams, manage team assignments, and configure Team Lead or HR portal access."
             : user.role === "hr"
             ? "Review the employee directory and authorized attendance access for all active people."
-            : "Your assigned team and its active members. Ask the CEO to change team membership or Team Lead assignments."
+            : "Your assigned team and its active members. Ask HR to change team membership or Team Lead assignments."
         }
         action={
           <span className="count-chip">
@@ -620,7 +620,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                       {person.department || "—"}
                     </td>
                     <td>{person.team || "—"}</td>
-                    <td>{person.role === "team_lead" ? "Team Lead" : person.role === "ceo" ? "CEO" : person.role === "hr" ? "HR" : "Employee"}</td>
+                    <td>{person.role === "team_lead" ? "Team Lead" : person.role === "ceo" || person.role === "hr" ? "HR" : "Employee"}</td>
                     <td>
                       <div className="directory-account-cell">
                         <StatusPill

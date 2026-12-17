@@ -35,14 +35,14 @@ type ActiveStackPerson = NonNullable<Dashboard["activePeople"]>[number];
 type ShiftStatusKind = "working" | "on_break" | "completed" | "off_day" | "idle";
 
 function portalMeta(role: User["role"]) {
-  if (role === "ceo") return { label: "Executive Portal", tone: "tone-ceo", title: "Chief Executive Officer" };
+  if (role === "ceo") return { label: "HR Portal", tone: "tone-ceo", title: "HR" };
   if (role === "hr") return { label: "HR Portal", tone: "tone-hr", title: "Human Resources" };
   if (role === "team_lead") return { label: "Team Lead Portal", tone: "tone-lead", title: "Team Lead" };
   return { label: "Employee Portal", tone: "tone-emp", title: "Employee" };
 }
 
 function formattedDisplayName(user: User): string {
-  if (user.role === "ceo" && user.name.toLowerCase() === "ceo") return "CEO";
+  if (user.role === "ceo" && user.name.toLowerCase() === "ceo") return "HR";
   return user.name;
 }
 

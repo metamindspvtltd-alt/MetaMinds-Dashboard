@@ -141,7 +141,7 @@ function activePersonRole(person: NonNullable<Dashboard["activePeople"]>[number]
   if (person.employmentType === "intern") return { key: "intern", label: "Intern" };
   if (person.role === "team_lead") return { key: "team-lead", label: "Team Lead" };
   if (person.role === "hr") return { key: "hr", label: "HR" };
-  if (person.role === "ceo") return { key: "ceo", label: "CEO" };
+  if (person.role === "ceo") return { key: "ceo", label: "HR" };
   return { key: "employee", label: "Employee" };
 }
 
@@ -385,8 +385,8 @@ function OverviewCharts({
 
   const trend = data?.personalAttendanceTrend ?? data?.attendanceTrend ?? [];
   const report = data?.personalAttendanceReport ?? data?.attendanceReport ?? [];
-  const targetConfigured = data?.settings?.attendance_policy_confirmed === "true";
   const expectedTargetMinutes = data?.attendanceAutomation?.standardWorkMinutes ?? 480;
+  const targetConfigured = expectedTargetMinutes > 0;
 
   const activeToday = data?.today || new Date().toISOString().slice(0, 10);
   const trendMap = new Map(trend.map((item) => [item.date, item]));
@@ -670,20 +670,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   const [busy, setBusy] = useState(false);
   const [chartPeriod, setChartPeriod] = useState<"daily" | "weekly" | "monthly">("daily");
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
-  const [isMobileDevice, setIsMobileDevice] = useState(() => {
-    if (typeof window === "undefined") return false;
-    const ua = navigator.userAgent || "";
-    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua) || window.innerWidth <= 768;
-  });
-
-  useEffect(() => {
-    const checkDevice = () => {
-      const ua = navigator.userAgent || "";
-      setIsMobileDevice(/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua) || window.innerWidth <= 768);
-    };
-    window.addEventListener("resize", checkDevice);
-    return () => window.removeEventListener("resize", checkDevice);
-  }, []);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
   const [employeeDetailOpen, setEmployeeDetailOpen] = useState(false);
 
@@ -843,7 +829,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         <OverviewHero
           user={user}
           today={data?.today}
-          label={user.role === "ceo" ? "EXECUTIVE OVERVIEW" : "HR OVERVIEW"}
+          label="HR OVERVIEW"
           description="Your central view of people, attendance, and onboarding at MetaMinds Pvt. Ltd."
         />
         {!data?.emailConfigured && (
@@ -878,7 +864,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           <StatCard
             label="Pending applications"
             value={data?.pendingApplications ?? 0}
-            detail="Awaiting CEO review"
+            detail="Awaiting HR review"
             icon={<FileCheck2 size={20} />}
             tone="tone-purple"
             onClick={user.role === "ceo" ? () => onNavigate("applications") : undefined}
@@ -907,7 +893,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           <div className="panel-heading">
             <div>
               <h2>Today’s attendance</h2>
-              <p>Most recent check-ins · each employee completes eight active work hours</p>
+              <p>Most recent check-ins · employees check out manually after their workday</p>
             </div>
             <button className="text-button" onClick={() => onNavigate("attendance")}>
               View attendance <ArrowUpRight size={15} />
@@ -1026,7 +1012,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                 </span>
                 <div>
                   <strong>No applications yet</strong>
-                  <p>New candidate submissions appear here for CEO review.</p>
+                  <p>New candidate submissions appear here for HR review.</p>
                 </div>
               </div>
             )}
@@ -1044,7 +1030,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             <Clock3 size={18} />
             <span>
               <strong>{data?.attendanceExceptions} attendance exception(s) need review.</strong> Potential
-              unpaid absences are flagged for CEO review only; no deduction is calculated or applied
+              unpaid absences are flagged for HR review only; no deduction is calculated or applied
               automatically.
             </span>
             <button className="inline-link" onClick={() => onNavigate("attendance")}>
@@ -1078,7 +1064,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             <h2>Today at work</h2>
             <p>
               {subtitlePrefix ? `${subtitlePrefix} · ` : ""}
-              {data?.settings?.timezone || "Company timezone"} · {data?.settings?.attendance_policy_confirmed === "true" ? "8 hours/day standard" : "Target not configured"}
+              {data?.settings?.timezone || "Company timezone"} · 8 hours/day standard
             </p>
           </div>
           <span
@@ -1180,17 +1166,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                   : `Active work: ${durationLabel(currentWorkedMins)} / 8h target`}
               </strong>
               <small style={{ display: "block" }}>
-                Your check-in stays active if you close the browser. The session ends after eight active work hours; breaks pause the work-hour count.
+                Your check-in stays active until you manually check out. Breaks pause the active work-hour count.
               </small>
             </span>
           </div>
         )}
         <div className="attendance-actions">
-          {isMobileDevice ? (
-            <p className="muted-note" style={{ margin: 0 }}>
-              Check-in and check-out are only available on a PC.
-            </p>
-          ) : isApprovedLeaveToday && !todayAttendance ? (
+          {isApprovedLeaveToday && !todayAttendance ? (
             <Button type="button" disabled title="Approved leave must be revoked by management before check-in">
               <CalendarDays size={16} /> On approved leave
             </Button>
@@ -1253,7 +1235,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         )}
         {isCompleted && todayAttendance?.checkoutReason && (
           <p style={{ fontSize: "12px", color: "#64748b", margin: "10px 0 0", textAlign: "center" }}>
-            Finalized ({todayAttendance.checkoutReason === "automatic_timeout" ? "Automatically checked out — report required" : todayAttendance.checkoutReason === "leaving_early" ? "Leaving Early" : todayAttendance.checkoutReason === "other" ? "Other Reason" : "Workday Complete"}).
+            Finalized ({todayAttendance.checkoutReason === "automatic_timeout" ? "Previous automatic check-out — report required" : todayAttendance.checkoutReason === "leaving_early" ? "Leaving Early" : todayAttendance.checkoutReason === "other" ? "Other Reason" : "Workday Complete"}).
           </p>
         )}
         {!isWorkingDay && !isWorking && !isOnBreak && !isCompleted && (
@@ -1394,7 +1376,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             <Clock3 size={18} />
             <span>
               <strong>{data?.attendanceExceptions} exception(s) need follow-up.</strong> Any salary
-              treatment requires CEO authorization and is never automatic.
+              treatment requires HR authorization and is never automatic.
             </span>
           </div>
         )}

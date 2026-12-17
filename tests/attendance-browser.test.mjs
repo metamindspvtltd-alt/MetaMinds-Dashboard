@@ -138,6 +138,7 @@ before(async () => {
 
   // Initialize and seed database
   db = new DatabaseSync(join(dataDir, "portal.sqlite"));
+  db.exec("PRAGMA busy_timeout = 10000;");
 
   // Create department and team
   db.prepare("INSERT OR IGNORE INTO departments(id, name) VALUES (1, 'Engineering')").run();
@@ -458,7 +459,7 @@ test("Scenario 5 — 296m Completed Session (18:21 to 23:17 = 4h 56m) & Lollipop
   await capture("07_work_hours_chart_296m.png");
 });
 
-test("Scenario 6 — Unified Avg. Work Hours Completion (62% and Unconfigured Target) & No Redundant Report Card", async () => {
+test("Scenario 6 — Unified Avg. Work Hours Completion (62% and standard target) & No Redundant Report Card", async () => {
   // Verify employee analytics + Future Events side-by-side layout and full-section chart occupancy
   const sideGrid = page.locator(".employee-analytics-events-grid");
   await sideGrid.waitFor({ state: "visible" });
@@ -501,20 +502,21 @@ test("Scenario 6 — Unified Avg. Work Hours Completion (62% and Unconfigured Ta
   // Capture Screenshot 8
   await capture("08_attendance_report_62_percent.png");
 
-  // Test unconfigured target state
+  // Attendance uses the established eight-hour target even before policy confirmation.
   db.prepare("UPDATE company_settings SET value = 'false' WHERE key = 'attendance_policy_confirmed'").run();
 
   await page.reload();
   await page.waitForLoadState("networkidle");
 
-  const unconfiguredHeader = await page.locator(".work-hours-lollipop-card .chart-heading-controls p").innerText();
+  const standardTargetHeader = await page.locator(".work-hours-lollipop-card .chart-heading-controls p").innerText();
   assert.ok(
-    unconfiguredHeader.includes("Target not configured"),
-    `Expected unconfigured target message, got: ${unconfiguredHeader}`
+    standardTargetHeader.includes("62%") &&
+      standardTargetHeader.includes("8h completed") &&
+      !/not configured/i.test(standardTargetHeader),
+    `Expected the eight-hour target to remain visible, got: ${standardTargetHeader}`
   );
 
-  // Capture Screenshot 9
-  await capture("09_attendance_report_unconfigured_target.png");
+  await capture("09_attendance_standard_target.png");
 
   // Restore policy confirmation
   db.prepare("UPDATE company_settings SET value = 'true' WHERE key = 'attendance_policy_confirmed'").run();
@@ -1335,16 +1337,13 @@ test("Scenario 18 — Classic Login with moving background icons and Team Lead w
     await page.locator(".side-nav button:has-text('My team')").click();
     await page.getByRole("heading", { name: "My team", exact: true }).waitFor({ state: "visible" });
     const teamEmployees = await page.evaluate(async () => (await (await fetch("/api/employees")).json()));
-    assert.ok(
-      teamEmployees.some((employee) => employee.employeeId === "MM-2026-0001" && employee.restrictedAt),
-      "Team Lead directory API should include restricted people from their team.",
+    assert.equal(
+      teamEmployees.some((employee) => employee.employeeId === "MM-2026-0001"),
+      false,
+      "Restricted people should be omitted from the Team Lead directory API.",
     );
-    const restrictedSection = page.getByRole("button", { name: /Restricted \/ former/ });
-    await restrictedSection.waitFor({ state: "visible" });
-    await restrictedSection.click();
-    const restrictedRow = page.locator("table tbody tr", { hasText: "Arjun Sharma" });
-    await restrictedRow.locator(".status-restricted").waitFor({ state: "visible" });
-    assert.equal(await restrictedRow.getByRole("button", { name: /Restrict login|Delete employee data/ }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /Restricted \/ former/ }).count(), 0);
+    assert.equal(await page.locator("table tbody tr", { hasText: "Arjun Sharma" }).count(), 0);
   } finally {
     db.prepare("UPDATE users SET active = ?, restricted_at = ? WHERE id = ?")
       .run(employeeUser.active, employeeUser.restrictedAt, employeeUser.id);
@@ -3150,15 +3149,16 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
     return { status: response.status, payload: await response.json() };
   }, { csrfToken: csrf, pdf: pdfDataUrl });
   assert.equal(templatesResponse.status, 201);
-  const assignmentResponse = await page.evaluate(async ({ csrfToken, id }) => {
-    const response = await fetch("/api/company-agreements/assign", {
+  const assignmentResponse = await page.evaluate(async ({ csrfToken }) => {
+    const response = await fetch("/api/company-agreements/send-all", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify({ employeeId: id }),
+      body: JSON.stringify({}),
     });
     return { status: response.status, payload: await response.json() };
-  }, { csrfToken: csrf, id: employeeId });
-  assert.equal(assignmentResponse.status, 201, JSON.stringify(assignmentResponse.payload));
+  }, { csrfToken: csrf });
+  assert.equal(assignmentResponse.status, 200, JSON.stringify(assignmentResponse.payload));
+  assert.ok(assignmentResponse.payload.sent >= 1);
 
   await page.locator(".side-nav button:has-text('Agreements')").click();
   await page.getByRole("heading", { name: "Agreement status by team member" }).waitFor({ state: "visible" });

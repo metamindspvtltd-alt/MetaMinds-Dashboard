@@ -53,7 +53,7 @@ function formatRoleSubtitle(person: ActivePerson): string {
   if (person.employmentType === "intern") return "Intern";
   if (person.role === "team_lead") return "Team Lead";
   if (person.role === "hr") return "Human Resources";
-  if (person.role === "ceo") return "Chief Executive Officer";
+  if (person.role === "ceo") return "HR";
   return person.team || "Employee";
 }
 
