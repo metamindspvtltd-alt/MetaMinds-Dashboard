@@ -146,7 +146,6 @@ export type Attendance = {
   activeBreakStart?: string | null;
   activeWorkMinutes?: number | null;
   elapsedSessionMinutes?: number | null;
-  autoCheckoutAt?: string | null;
   checkoutReason?: CheckoutReason | null;
   checkout_reason?: CheckoutReason | null;
   checkoutNote?: string | null;
@@ -189,29 +188,9 @@ export type Leave = {
   createdAt: string;
 };
 
-export type LateArrival = {
-  id: number;
-  name: string;
-  employeeId: string;
-  role: string;
-  employmentType: EmploymentType;
-  position?: string | null;
-  department?: string | null;
-  team?: string | null;
-  photoUrl?: string | null;
-  checkIn: string;
-  checkOut?: string | null;
-  workedMinutes?: number | null;
-  lateMinutes: number;
-  scheduledStart: string;
-  lateGraceMinutes?: number;
-};
-
 export type Dashboard = {
   role: string;
   today: string;
-  scheduledStart?: string;
-  lateGraceMinutes?: number;
   settings: Record<string, string>;
   emailConfigured?: boolean;
   employees?: number;
@@ -238,7 +217,6 @@ export type Dashboard = {
     todayBreakMinutes?: number | null;
   }>;
   present?: number;
-  lateArrivals?: LateArrival[];
   pendingApplications?: number;
   attendanceExceptions?: number;
   teamMembers?: number;
@@ -252,13 +230,11 @@ export type Dashboard = {
   personalAttendanceTrend?: Array<{ date: string; present: number; averageMinutes: number | null; status?: string; checkIn?: string; checkOut?: string | null; breakMinutes?: number }>;
   personalAttendanceReport?: Array<{ date: string; present: number; expected: number; approvedLeave: number; reviewRequired: number; attendancePercent: number | null; status?: string; workedMinutes?: number | null; holidayName?: string | null; breakMinutes?: number }>;
   attendanceDayPolicy?: AttendanceDayPolicy;
+  approvedLeaveToday?: boolean;
   attendanceAutomation?: {
     standardWorkMinutes: number;
-    warningAfterElapsedMinutes: number;
-    autoCloseAfterElapsedMinutes: number;
     activeWorkMinutes?: number | null;
     elapsedSessionMinutes?: number | null;
-    autoCheckoutAt?: string | null;
   };
   pendingAutoReports?: AutoWorkReport[];
   pendingLeaves?: number;
@@ -278,9 +254,6 @@ export type PolicyResponse = {
   today: string;
   attendanceDayPolicy?: AttendanceDayPolicy;
   expectedWorkingMinutes: number | null;
-  scheduledStart: string;
-  scheduledEnd: string;
-  absenceWarningHours: number;
 };
 
 export type Section =
@@ -298,12 +271,12 @@ export type Section =
   | "audit";
 
 export const sectionTitles: Record<Section, string> = {
-  overview: "Overview",
+  overview: "Dashboard",
   // intelligence: "People Intelligence",
   team_work: "Team Work",
   profile: "My Profile",
   applications: "Applications",
-  agreements: "Agreements & Policies",
+  agreements: "Agreements",
   employees: "People directory",
   attendance: "Attendance",
   leave: "Leave management",

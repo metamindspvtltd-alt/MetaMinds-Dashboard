@@ -46,11 +46,11 @@ export function Sidebar({
   onToggleCollapse,
 }: SidebarProps) {
   const items: Array<{ id: Section; label: string; icon: ReactNode; roles: User["role"][] }> = [
-    { id: "overview", label: "Overview", icon: <LayoutDashboard size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
+    { id: "overview", label: "Dashboard", icon: <LayoutDashboard size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     // { id: "intelligence", label: "People Intelligence", icon: <BrainCircuit size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "team_work", label: "Team Work", icon: <ClipboardList size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "applications", label: "Applications", icon: <FileCheck2 size={20} />, roles: ["ceo"] },
-    { id: "agreements", label: "Agreements & Policies", icon: <FileSignature size={20} />, roles: ["ceo"] },
+    { id: "agreements", label: "Agreements", icon: <FileSignature size={20} />, roles: ["ceo"] },
     {
       id: "employees",
       label: user.role === "ceo" || user.role === "hr" ? "People directory" : "My team",

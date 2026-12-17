@@ -51,6 +51,14 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [deletingApplicationId, setDeletingApplicationId] = useState<number | null>(null);
   const [invitations, setInvitations] = useState<Array<{
     id: number; email: string; fullName: string; expiresAt: string; status: string;
+    registeredEmployeeId?: string | null;
+    registeredFullName?: string | null;
+    registeredPhotoUrl?: string | null;
+    registeredPosition?: string | null;
+    registeredDepartment?: string | null;
+    applicationPosition?: string | null;
+    applicationDepartment?: string | null;
+    applicationStatus?: string | null;
   }>>([]);
   const [deletingInviteId, setDeletingInviteId] = useState<number | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -445,8 +453,9 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                 <tr>
                   <th>Candidate</th>
                   <th>Email</th>
-                  <th>Expires</th>
+                  <th>Department</th>
                   <th>Status</th>
+                  <th>Expires</th>
                   <th />
                 </tr>
               </thead>
@@ -455,13 +464,29 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                   <tr key={row.id}>
                     <td>
                       <div className="employee-cell-with-avatar">
-                        <UserAvatar user={{ name: row.fullName }} className="table-avatar" />
-                        <strong>{row.fullName}</strong>
+                        <UserAvatar
+                          user={{
+                            name: row.registeredFullName || row.fullName,
+                            photoUrl: row.registeredPhotoUrl,
+                          }}
+                          className="table-avatar"
+                        />
+                        <span className="candidate-invitation-profile">
+                          <strong>{row.registeredFullName || row.fullName}</strong>
+                          <small>
+                            {row.registeredEmployeeId
+                              ? `${row.registeredPosition || row.applicationPosition || "Employee"} · ${row.registeredEmployeeId}`
+                              : row.applicationStatus
+                                ? `${row.applicationPosition || "Applicant"} · Application ${row.applicationStatus}`
+                                : "Registration not completed"}
+                          </small>
+                        </span>
                       </div>
                     </td>
                     <td>{row.email}</td>
+                    <td>{row.registeredDepartment || row.applicationDepartment || "—"}</td>
+                    <td><StatusPill status={row.status === "used" ? "registered" : row.status} /></td>
                     <td>{formatDate(row.expiresAt)}</td>
-                    <td><StatusPill status={row.status} /></td>
                     <td>
                       {row.status === "active" ? (
                         <div className="hub-save-actions">

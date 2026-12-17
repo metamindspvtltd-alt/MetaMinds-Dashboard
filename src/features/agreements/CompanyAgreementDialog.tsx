@@ -8,10 +8,13 @@ import type { NotifyFn } from "../../types";
 type AgreementDetail = {
   id: number;
   status: "sent" | "pending" | "done" | "expired";
+  reviewStatus: "submitted" | "approved";
   sentAt: string;
   deadlineStartedAt: string | null;
   dueAt: string | null;
   completedAt: string | null;
+  submittedAt: string | null;
+  approvedAt: string | null;
   employmentType: "employee" | "intern";
   templateVersion: number;
   employee: {
@@ -33,6 +36,12 @@ type AgreementDetail = {
     acceptedTerms: boolean;
     signatureDataUrl: string;
     completedAt: string;
+  } | null;
+  approval: {
+    authorizedSignatory: string;
+    designation: string;
+    signatureDataUrl: string;
+    approvedAt: string;
   } | null;
 };
 
@@ -70,12 +79,14 @@ function timeRemaining(dueAt: string, now: number) {
 export function CompanyAgreementDialog({
   agreementId,
   employeeId,
+  reviewMode = false,
   notify,
   onClose,
   onSubmitted,
 }: {
   agreementId: number;
   employeeId?: number;
+  reviewMode?: boolean;
   notify: NotifyFn;
   onClose: () => void;
   onSubmitted?: () => void;
@@ -83,15 +94,19 @@ export function CompanyAgreementDialog({
   const [detail, setDetail] = useState<AgreementDetail | null>(null);
   const [address, setAddress] = useState("");
   const [signatureDataUrl, setSignatureDataUrl] = useState("");
+  const [approvalSignatureDataUrl, setApprovalSignatureDataUrl] = useState("");
   const [readAndUnderstood, setReadAndUnderstood] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [signatureName, setSignatureName] = useState("");
+  const [authorizedSignatory, setAuthorizedSignatory] = useState("");
+  const [designation, setDesignation] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
 
   const readOnly = employeeId !== undefined || detail?.status === "done" || detail?.status === "expired";
+  const isAdminReview = reviewMode && detail?.status === "done" && detail.reviewStatus === "submitted";
   const pdfPreview = useMemo(
     () => detail ? toViewOnlyPdfUrl(detail.template.dataUrl) : null,
     [detail?.template.dataUrl],
@@ -119,6 +134,9 @@ export function CompanyAgreementDialog({
         setReadAndUnderstood(completion?.readAndUnderstood ?? false);
         setAcceptedTerms(completion?.acceptedTerms ?? false);
         setSignatureName(completion ? result.employee.fullName : "");
+        setAuthorizedSignatory(result.approval?.authorizedSignatory ?? "");
+        setDesignation(result.approval?.designation ?? "");
+        setApprovalSignatureDataUrl(result.approval?.signatureDataUrl ?? "");
       })
       .catch((cause) => {
         if (active) setError(cause instanceof Error ? cause.message : "Could not load this agreement.");
@@ -139,16 +157,23 @@ export function CompanyAgreementDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (readOnly || submitting) return;
+    if ((readOnly && !isAdminReview) || submitting) return;
     setSubmitting(true);
     setError("");
     try {
-      const result = await api<{ ok: boolean }>(`/api/me/agreements/${agreementId}/submit`, {
-        method: "POST",
-        body: JSON.stringify({ address, signatureDataUrl, readAndUnderstood, acceptedTerms }),
-      });
+      const result = isAdminReview
+        ? await api<{ ok: boolean }>(`/api/employees/${employeeId}/agreements/${agreementId}/approve`, {
+          method: "POST",
+          body: JSON.stringify({ authorizedSignatory, designation, signatureDataUrl: approvalSignatureDataUrl }),
+        })
+        : await api<{ ok: boolean }>(`/api/me/agreements/${agreementId}/submit`, {
+          method: "POST",
+          body: JSON.stringify({ address, signatureDataUrl, readAndUnderstood, acceptedTerms }),
+        });
       if (!result.ok) throw new Error("Agreement submission was not confirmed.");
-      notify("Your company agreement was submitted and saved to your documents.");
+      notify(isAdminReview
+        ? "Agreement approved and sent to the employee."
+        : "Your agreement was submitted and is waiting for authorized company approval.");
       onSubmitted?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not submit the company agreement.");
@@ -157,7 +182,7 @@ export function CompanyAgreementDialog({
     }
   }
 
-  function handleSignature(file: File | undefined) {
+  function handleSignature(file: File | undefined, isApproval = false) {
     if (!file) return;
     if (!allowedSignatureTypes.has(file.type)) {
       setError("Choose a PNG, JPG, or WebP signature image.");
@@ -169,7 +194,7 @@ export function CompanyAgreementDialog({
     }
     setError("");
     void readFileAsDataUrl(file)
-      .then(setSignatureDataUrl)
+      .then(isApproval ? setApprovalSignatureDataUrl : setSignatureDataUrl)
       .catch((cause) => setError(cause instanceof Error ? cause.message : "Could not read the signature image."));
   }
 
@@ -193,7 +218,11 @@ export function CompanyAgreementDialog({
             <div>
               <p className="eyebrow">METAMINDS · COMPANY DOCUMENTS</p>
               <h2 id="agreement-dialog-title">
-                {detail?.status === "done" ? "Accepted company agreement" : "Company agreement"}
+                {detail?.status === "done" && detail.reviewStatus === "submitted"
+                  ? "Agreement pending company approval"
+                  : detail?.status === "done"
+                    ? "Approved employment agreement"
+                    : "Employee employment agreement"}
               </h2>
             </div>
           </div>
@@ -212,8 +241,10 @@ export function CompanyAgreementDialog({
               <Clock3 size={17} aria-hidden="true" />
               <div>
                 <strong>
-                  {detail.status === "done"
-                    ? `Completed ${formatDateTime(detail.completedAt)}`
+                  {detail.status === "done" && detail.reviewStatus === "submitted"
+                    ? `Submitted ${formatDateTime(detail.submittedAt)} · waiting for company approval`
+                    : detail.status === "done"
+                    ? `Approved ${formatDateTime(detail.approvedAt ?? detail.completedAt)}`
                     : detail.status === "expired"
                       ? "This agreement has expired"
                       : detail.status === "pending" && detail.dueAt
@@ -225,27 +256,14 @@ export function CompanyAgreementDialog({
                     ? `Due ${formatDateTime(detail.dueAt)}`
                     : detail.status === "expired"
                       ? "Contact HR to request a new agreement."
-                      : "Your agreement and signature are stored securely in your employee documents."}
+                      : detail.status === "done" && detail.reviewStatus === "submitted"
+                        ? "Your submitted agreement is with the administrator for authorized signatory review. Preview access will be enabled after approval."
+                        : "Your agreement and signature are stored securely in your employee documents."}
                 </span>
               </div>
             </div>
 
             <div className="agreement-dialog-grid">
-              <section className="agreement-preview-panel" aria-label="Agreement document preview">
-                <div className="agreement-preview-heading">
-                  <div>
-                    <span className="agreement-section-kicker">DOCUMENT PREVIEW</span>
-                    <h3>{detail.template.originalName}</h3>
-                  </div>
-                  <span className="agreement-version">v{detail.templateVersion}</span>
-                </div>
-                <iframe
-                  src={pdfPreview?.previewUrl}
-                  title={`${detail.employmentType} company agreement`}
-                  className="agreement-pdf-frame"
-                />
-              </section>
-
               <form className="agreement-form-panel" onSubmit={(event) => void submit(event)}>
                 <section className="agreement-document-parties" aria-labelledby="agreement-document-heading">
                   <span className="agreement-section-kicker">DIGITAL AGREEMENT</span>
@@ -278,7 +296,7 @@ export function CompanyAgreementDialog({
                       A company incorporated under the Companies Act, 2013, having its registered office at:
                     </p>
                     <p className="agreement-registered-address">
-                      <b>Registered Address:</b> Mangalagiri, Vijayawada, Andhra Pradesh, India
+                      <b>Registered Address:</b> Mangalagiri, Guntur, Andhra Pradesh, India.
                     </p>
                     <small>Hereinafter referred to as the “Company” or “Employer”.</small>
                   </div>
@@ -323,6 +341,21 @@ export function CompanyAgreementDialog({
                     <input value={detail.employee.dateOfJoining || "—"} readOnly />
                   </label>
                 </div>
+
+                <section className="agreement-preview-panel agreement-preview-panel-inline" aria-label="Agreement PDF preview">
+                  <div className="agreement-preview-heading">
+                    <div>
+                      <span className="agreement-section-kicker">AGREEMENT PDF</span>
+                      <h3>{detail.template.originalName}</h3>
+                    </div>
+                    <span className="agreement-version">v{detail.templateVersion}</span>
+                  </div>
+                  <iframe
+                    src={pdfPreview?.previewUrl}
+                    title={`${detail.employmentType} company agreement`}
+                    className="agreement-pdf-frame"
+                  />
+                </section>
 
                 <p className="agreement-legal-intro">
                   Hereinafter referred to as the “Employee”. Both parties voluntarily agree to the terms and conditions in this document.
@@ -383,13 +416,93 @@ export function CompanyAgreementDialog({
                   )}
                 </div>
 
+                {isAdminReview && (
+                  <section className="agreement-authorized-signatory" aria-labelledby="agreement-signatory-heading">
+                    <div>
+                      <span className="agreement-section-kicker">COMPANY APPROVAL</span>
+                      <h3 id="agreement-signatory-heading">Authorized signatory</h3>
+                      <p>Complete the company signature details to approve and release this agreement to the employee.</p>
+                    </div>
+                    <div className="agreement-signatory-fields">
+                      <label>
+                        <span>Authorized Signatory</span>
+                        <input
+                          value={authorizedSignatory}
+                          maxLength={160}
+                          required
+                          onChange={(event) => setAuthorizedSignatory(event.target.value)}
+                        />
+                      </label>
+                      <label>
+                        <span>Designation</span>
+                        <input
+                          value={designation}
+                          maxLength={120}
+                          required
+                          onChange={(event) => setDesignation(event.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div className="agreement-signature-label agreement-authorized-signature-label">
+                      <div>
+                        <strong>Sign upload input</strong>
+                        <span>Upload a PNG, JPG, or WebP signature image (2 MB maximum).</span>
+                      </div>
+                      <label className="agreement-signature-upload">
+                        <Upload size={15} aria-hidden="true" />
+                        {approvalSignatureDataUrl ? "Replace signature" : "Upload signature"}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          aria-label="Upload authorized signatory signature"
+                          onChange={(event) => {
+                            handleSignature(event.currentTarget.files?.[0], true);
+                            event.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {approvalSignatureDataUrl ? (
+                      <div className="agreement-signature-preview">
+                        <img src={approvalSignatureDataUrl} alt="Authorized signatory signature" />
+                        <span>{authorizedSignatory || "Authorized signatory"}</span>
+                      </div>
+                    ) : (
+                      <div className="agreement-signature-empty">Authorized signature preview will appear here</div>
+                    )}
+                  </section>
+                )}
+
+                {detail.approval && !isAdminReview && (
+                  <section className="agreement-authorized-signatory" aria-label="Company authorized signatory">
+                    <div>
+                      <span className="agreement-section-kicker">COMPANY APPROVAL</span>
+                      <h3>Authorized signatory</h3>
+                      <p>{detail.approval.authorizedSignatory} · {detail.approval.designation}</p>
+                    </div>
+                    <div className="agreement-signature-preview">
+                      <img src={detail.approval.signatureDataUrl} alt="Authorized signatory signature" />
+                      <span>{detail.approval.authorizedSignatory}</span>
+                    </div>
+                  </section>
+                )}
+
                 {error && <p className="agreement-inline-error" role="alert">{error}</p>}
 
                 <footer className="agreement-submit-row">
-                  {readOnly ? (
+                  {isAdminReview ? (
+                    <Button type="submit" disabled={submitting || !approvalSignatureDataUrl || !authorizedSignatory.trim() || !designation.trim()}>
+                      <CheckCircle2 size={16} aria-hidden="true" />
+                      {submitting ? "Approving and sending…" : "Approve & send to employee"}
+                    </Button>
+                  ) : readOnly ? (
                     <span className="agreement-readonly-note">
                       <ShieldCheck size={16} aria-hidden="true" />
-                      {detail.status === "done" ? "Signed record · view only" : "Read-only agreement"}
+                      {detail.status === "done" && detail.reviewStatus === "submitted"
+                        ? "Pending company approval · preview disabled in your documents"
+                        : detail.status === "done"
+                          ? "Approved signed record · view only"
+                          : "Read-only agreement"}
                     </span>
                   ) : (
                     <Button type="submit" disabled={submitting || !signatureDataUrl}>

@@ -591,7 +591,13 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                         </form>
                       ) : (
                         <span className="directory-position-display">
-                          <span>{person.position || "—"}</span>
+                          <span
+                            className="directory-position-name"
+                            data-tooltip={person.position || "Position not set"}
+                            title={person.position || "Position not set"}
+                          >
+                            {person.position || "—"}
+                          </span>
                           {user.role === "ceo" && person.role !== "ceo" && (
                             <button
                               type="button"

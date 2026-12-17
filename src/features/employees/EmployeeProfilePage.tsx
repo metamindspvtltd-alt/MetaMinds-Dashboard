@@ -453,10 +453,13 @@ import { CompanyAgreementDialog } from "../agreements/CompanyAgreementDialog";
 type CompanyAgreementDocument = {
   id: number;
   status: "sent" | "pending" | "done" | "expired";
+  reviewStatus: "submitted" | "approved";
   sentAt: string;
   deadlineStartedAt: string | null;
   dueAt: string | null;
   completedAt: string | null;
+  submittedAt: string | null;
+  approvedAt: string | null;
   employmentType: "employee" | "intern";
   templateName: string;
   templateVersion: number;
@@ -554,7 +557,6 @@ export function EmployeeProfilePage({
   const [headerPhotoFailed, setHeaderPhotoFailed] = useState(false);
   const [photoDragOver, setPhotoDragOver] = useState(false);
   const [photoSaving, setPhotoSaving] = useState(false);
-  const [photoOptionsOpen, setPhotoOptionsOpen] = useState(false);
   const [companyAgreements, setCompanyAgreements] = useState<CompanyAgreementDocument[]>([]);
   const [agreementsLoading, setAgreementsLoading] = useState(true);
   const [openAgreementId, setOpenAgreementId] = useState<number | null>(null);
@@ -671,7 +673,7 @@ export function EmployeeProfilePage({
     setAgreementsLoading(true);
     try {
       const result = await api<{ agreements: CompanyAgreementDocument[] }>("/api/me/agreements");
-      setCompanyAgreements(result.agreements.filter((agreement) => agreement.status === "done"));
+      setCompanyAgreements(result.agreements);
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : "Could not load your company agreements.", "error");
     } finally {
@@ -716,26 +718,6 @@ export function EmployeeProfilePage({
       notify("Your profile image was updated.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to update profile image.");
-    } finally {
-      setPhotoSaving(false);
-    }
-  }
-
-  async function removePhoto() {
-    setPhotoSaving(true);
-    setError("");
-    try {
-      const result = await api<{ ok: boolean; photoUrl: string | null }>("/api/me/profile/photo", {
-        method: "POST",
-        body: JSON.stringify({ photoUrl: null }),
-      });
-      setPhotoUrl(result.photoUrl);
-      setHeaderPhotoFailed(false);
-      onPhotoChange?.(result.photoUrl);
-      setPhotoOptionsOpen(false);
-      notify("Your profile image was removed.");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to remove profile image.");
     } finally {
       setPhotoSaving(false);
     }
@@ -818,11 +800,15 @@ const displayStatus = "APPROVED";
       <section
         className={`profile-main-card ${photoDragOver ? "is-dragover" : ""}`}
         onDragOver={(event) => {
+          if (!isEditing) return;
           event.preventDefault();
           if (!photoSaving) setPhotoDragOver(true);
         }}
-        onDragLeave={() => setPhotoDragOver(false)}
+        onDragLeave={() => {
+          if (isEditing) setPhotoDragOver(false);
+        }}
         onDrop={(event) => {
+          if (!isEditing) return;
           event.preventDefault();
           setPhotoDragOver(false);
           const file = event.dataTransfer.files?.[0];
@@ -860,32 +846,50 @@ const displayStatus = "APPROVED";
 
         {/* Centered Profile Identity Hero */}
         <div className="profile-hero-center">
-          <button
-            type="button"
-            className="profile-hero-avatar-wrap"
-            aria-label={photoUrl ? "Change profile photo" : "Add profile photo"}
-            title="Click to update your profile photo"
-            disabled={photoSaving}
-            onClick={() => {
-              setPhotoOptionsOpen(true);
-            }}
-          >
-            {activePhotoUrl ? (
-              <img
-                src={activePhotoUrl}
-                alt={`${displayName} profile`}
-                className="profile-hero-avatar-img"
-                onError={() => setHeaderPhotoFailed(true)}
-              />
-            ) : (
-              <div className="profile-hero-avatar-fallback">
-                <UserRound size={42} aria-hidden="true" />
+          <div className="profile-hero-photo-row">
+            <div className="profile-hero-avatar-wrap">
+              {activePhotoUrl ? (
+                <img
+                  src={activePhotoUrl}
+                  alt={`${displayName} profile`}
+                  className="profile-hero-avatar-img"
+                  onError={() => setHeaderPhotoFailed(true)}
+                />
+              ) : (
+                <div className="profile-hero-avatar-fallback">
+                  <UserRound size={42} aria-hidden="true" />
+                </div>
+              )}
+              {isEditing && (
+                <span className="profile-hero-cam-badge" aria-hidden="true">
+                  <Camera size={14} />
+                </span>
+              )}
+            </div>
+
+            {isEditing && (
+              <div className="profile-hero-edit-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={photoSaving}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload size={15} aria-hidden="true" />
+                  {photoSaving ? "Saving…" : "Upload image"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={photoSaving}
+                  onClick={() => void openCamera()}
+                >
+                  <Camera size={15} aria-hidden="true" />
+                  {photoUrl ? "Retake photo" : "Take photo"}
+                </Button>
               </div>
             )}
-            <span className="profile-hero-cam-badge" aria-hidden="true">
-              <Camera size={14} />
-            </span>
-          </button>
+          </div>
 
           <input
             ref={fileInputRef}
@@ -1060,9 +1064,9 @@ const displayStatus = "APPROVED";
         <section className="hub-card agreement-documents-card" aria-labelledby="company-agreements-title">
           <div className="hub-card-title agreement-documents-heading">
             <div>
-              <span className="agreement-section-kicker">SIGNED EMPLOYEE RECORDS</span>
+              <span className="agreement-section-kicker">EMPLOYEE RECORDS</span>
               <h2 id="company-agreements-title">Company Agreements</h2>
-              <p>Completed company policies and agreements are stored separately from your onboarding documents.</p>
+              <p>Review assigned agreements and track approval of your signed records.</p>
             </div>
             <ShieldCheck size={21} aria-hidden="true" />
           </div>
@@ -1076,11 +1080,25 @@ const displayStatus = "APPROVED";
                   <div>
                     <strong>{agreement.employmentType === "intern" ? "Intern Agreement" : "Employee Agreement"}</strong>
                     <span>{agreement.templateName} · Version {agreement.templateVersion}</span>
-                    <small>Signed {agreement.completedAt ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(agreement.completedAt)) : "—"}</small>
+                    <small>
+                      {agreement.status === "done" && agreement.reviewStatus === "submitted"
+                        ? `Submitted ${agreement.submittedAt ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(agreement.submittedAt)) : "—"} · Pending admin approval`
+                        : agreement.status === "done"
+                          ? `Approved ${agreement.approvedAt ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(agreement.approvedAt)) : "—"}`
+                          : agreement.status === "expired"
+                            ? "Expired · contact HR for a new agreement"
+                            : "Awaiting your signature"}
+                    </small>
                   </div>
-                  <Button type="button" variant="secondary" onClick={() => setOpenAgreementId(agreement.id)}>
-                    View signed agreement
-                  </Button>
+                  {agreement.status === "done" && agreement.reviewStatus === "submitted" ? (
+                    <Button type="button" variant="secondary" disabled>
+                      Pending approval
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="secondary" onClick={() => setOpenAgreementId(agreement.id)}>
+                      {agreement.status === "done" ? "View approved agreement" : "Review agreement"}
+                    </Button>
+                  )}
                 </article>
               ))}
             </div>
@@ -1095,83 +1113,11 @@ const displayStatus = "APPROVED";
           agreementId={openAgreementId}
           notify={notify}
           onClose={() => setOpenAgreementId(null)}
-        />
-      )}
-
-      {photoOptionsOpen && (
-        <div
-          className="modal-backdrop profile-photo-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !photoSaving) {
-              setPhotoOptionsOpen(false);
-            }
+          onSubmitted={() => {
+            setOpenAgreementId(null);
+            window.dispatchEvent(new CustomEvent("metaminds:agreements-updated"));
           }}
-        >
-          <section
-            className="modal-card profile-photo-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="profile-photo-dialog-title"
-          >
-            <div className="modal-heading">
-              <div>
-                <p className="eyebrow">PROFILE PHOTO</p>
-                <h2 id="profile-photo-dialog-title">Update your profile photo</h2>
-              </div>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Close photo options"
-                disabled={photoSaving}
-                onClick={() => setPhotoOptionsOpen(false)}
-              >
-                <X size={19} />
-              </button>
-            </div>
-            <p className="profile-photo-dialog-description">
-              Take a new photo with your camera or choose an image from this device.
-            </p>
-            <div className="profile-photo-dialog-actions">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={photoSaving}
-                onClick={() => {
-                  setPhotoOptionsOpen(false);
-                  void openCamera();
-                }}
-              >
-                <Camera size={15} aria-hidden="true" />
-                Take photo
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={photoSaving}
-                onClick={() => {
-                  setPhotoOptionsOpen(false);
-                  fileInputRef.current?.click();
-                }}
-              >
-                <Upload size={15} aria-hidden="true" />
-                Choose image
-              </Button>
-              {photoUrl && (
-                <Button
-                  type="button"
-                  variant="quiet"
-                  className="photo-remove-btn"
-                  disabled={photoSaving}
-                  onClick={() => void removePhoto()}
-                >
-                  <X size={14} aria-hidden="true" />
-                  Remove photo
-                </Button>
-              )}
-            </div>
-          </section>
-        </div>
+        />
       )}
 
       {cameraOpen && (

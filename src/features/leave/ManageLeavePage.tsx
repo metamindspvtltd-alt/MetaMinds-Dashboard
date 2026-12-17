@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarCheck2, CalendarClock, Check, CheckCircle2, Search, ShieldCheck, X } from "lucide-react";
+import { CalendarCheck2, CalendarClock, Check, CheckCircle2, RotateCcw, Search, ShieldCheck, X } from "lucide-react";
 import type { Leave, NotifyFn, User } from "../../types";
 import { api, formatDate, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
@@ -35,7 +35,7 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
   const [rows, setRows] = useState<Leave[]>([]);
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected" | "revoked">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
 
@@ -70,6 +70,25 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
     }
   }
 
+  async function revoke(id: number) {
+    if (!window.confirm("Revoke this approved leave? The employee will be notified.")) return;
+    setBusy(id);
+    setError("");
+    try {
+      await api(`/api/leave/${id}/revoke`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      notify("Approved leave revoked.");
+      window.dispatchEvent(new Event("metaminds:refresh-notifications"));
+      await reload();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to revoke approved leave.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const pendingCount = rows.filter((r) => r.status === "pending").length;
   const approvedCount = rows.filter((r) => r.status === "approved").length;
   const exemptionCount = rows.filter((r) => Boolean(r.exemptionDay)).length;
@@ -77,7 +96,8 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return rows.filter((row) => {
-      if (statusFilter !== "all" && row.status !== statusFilter) return false;
+      if (statusFilter === "revoked" && row.status !== "cancelled") return false;
+      if (statusFilter !== "all" && statusFilter !== "revoked" && row.status !== statusFilter) return false;
       if (!q) return true;
       return (
         (row.name || "").toLowerCase().includes(q) ||
@@ -127,7 +147,7 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
       <section className="panel table-panel apps-section-card">
         <div className="apps-toolbar">
           <div className="tab-pill-group" role="tablist" aria-label="Leave status filter">
-            {(["all", "pending", "approved", "rejected"] as const).map((status) => (
+            {(["all", "pending", "approved", "rejected", "revoked"] as const).map((status) => (
               <button
                 key={status}
                 type="button"
@@ -245,7 +265,7 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                     <td>
                       <span className={`hub-request-status ${row.status}`}>
                         {row.exemptionDay ? "Exemption · " : ""}
-                        {row.status}
+                        {row.status === "cancelled" ? "revoked" : row.status}
                       </span>
                     </td>
                     <td>
@@ -267,6 +287,15 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                         ) : (
                           <span className="muted-cell">Awaiting CEO decision</span>
                         )
+                      ) : row.status === "approved" && (user.role === "ceo" || user.role === "hr") ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={busy === row.id}
+                          onClick={() => void revoke(row.id)}
+                        >
+                          <RotateCcw size={15} /> {busy === row.id ? "Revoking…" : "Revoke"}
+                        </Button>
                       ) : (
                         <span className="muted-cell">—</span>
                       )}

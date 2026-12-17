@@ -329,7 +329,7 @@ assert.deepEqual(
   [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
   ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
@@ -385,8 +385,6 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
 
   const ceoDashboard = await request("/api/dashboard", { jar: adminJar });
   assert.equal(ceoDashboard.payload.role, "ceo");
-  assert.equal(ceoDashboard.payload.settings.scheduled_start, "10:00");
-  assert.equal(ceoDashboard.payload.settings.scheduled_end, "18:00");
   assert.equal(ceoDashboard.payload.settings.expected_working_minutes, "480");
   // Payroll endpoints temporarily commented out
   // assert.equal((await request("/api/payroll", { jar: adminJar })).status, 503);
@@ -491,13 +489,11 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     method: "POST",
     body: {
       timezone: "Asia/Kolkata",
-      scheduled_start: "10:00",
-      scheduled_end: "17:00",
-      expected_working_minutes: "",
-      absence_warning_hours: "3",
+      attendance_policy_confirmed: "true",
     },
   });
   assert.equal(settings.status, 200);
+  assert.equal(settings.payload.settings.expected_working_minutes, "480");
   const settingsSnapshot = await request("/api/settings", { jar: adminJar });
   assert.equal(settingsSnapshot.payload.settings.employee_id_prefix, undefined);
   const holidayList = await request("/api/company-holidays", { jar: adminJar });
@@ -840,12 +836,65 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   assert.equal(agreementSubmission.status, 200, JSON.stringify(agreementSubmission.payload));
   const completedEmployeeAgreements = await request("/api/me/agreements", { jar: employeeJar });
   assert.equal(completedEmployeeAgreements.payload.agreements[0].status, "done");
+  assert.equal(completedEmployeeAgreements.payload.agreements[0].reviewStatus, "submitted");
   const completedAgreementDetail = await request(`/api/employees/${approvedEmpRow.id}/agreements/${assignment.payload.id}`, { jar: adminJar });
   assert.equal(completedAgreementDetail.status, 200);
   assert.equal(completedAgreementDetail.payload.response.address, "100 Synthetic Test Street");
+  assert.equal(completedAgreementDetail.payload.reviewStatus, "submitted");
+  const pendingAdminAgreements = await request("/api/company-agreements", { jar: adminJar });
+  assert.equal(pendingAdminAgreements.payload.agreements[0].status, "submitted");
+  assert.equal(pendingAdminAgreements.payload.counts.submitted, 1);
+  const employeeCannotApproveAgreement = await request(
+    `/api/employees/${approvedEmpRow.id}/agreements/${assignment.payload.id}/approve`,
+    {
+      jar: employeeJar,
+      csrf: employeeCsrf,
+      method: "POST",
+      body: {
+        authorizedSignatory: "Synthetic Admin",
+        designation: "Director",
+        signatureDataUrl: SAMPLE_PNG_DATA_URL,
+      },
+    },
+  );
+  assert.equal(employeeCannotApproveAgreement.status, 403);
+  const missingCompanySignature = await request(
+    `/api/employees/${approvedEmpRow.id}/agreements/${assignment.payload.id}/approve`,
+    {
+      jar: adminJar,
+      csrf: adminCsrf,
+      method: "POST",
+      body: { authorizedSignatory: "Synthetic Admin", designation: "Director" },
+    },
+  );
+  assert.equal(missingCompanySignature.status, 400);
+  const agreementApproval = await request(
+    `/api/employees/${approvedEmpRow.id}/agreements/${assignment.payload.id}/approve`,
+    {
+      jar: adminJar,
+      csrf: adminCsrf,
+      method: "POST",
+      body: {
+        authorizedSignatory: "Synthetic Admin",
+        designation: "Director",
+        signatureDataUrl: SAMPLE_PNG_DATA_URL,
+      },
+    },
+  );
+  assert.equal(agreementApproval.status, 200, JSON.stringify(agreementApproval.payload));
+  assert.equal(agreementApproval.payload.reviewStatus, "approved");
+  const approvedAgreementDetail = await request(`/api/employees/${approvedEmpRow.id}/agreements/${assignment.payload.id}`, { jar: adminJar });
+  assert.equal(approvedAgreementDetail.payload.approval.authorizedSignatory, "Synthetic Admin");
+  assert.equal(approvedAgreementDetail.payload.approval.designation, "Director");
+  assert.equal(approvedAgreementDetail.payload.approval.signatureDataUrl, SAMPLE_PNG_DATA_URL);
+  const employeeAgreementNotifications = await request("/api/notifications", { jar: employeeJar });
+  assert.ok(employeeAgreementNotifications.payload.some((entry) =>
+    entry.category === "agreement" && entry.metadata?.kind === "company_agreement_approved" &&
+    entry.metadata?.agreementId === assignment.payload.id));
   const adminAgreementDocuments = await request(`/api/employees/${approvedEmpRow.id}/company-agreements`, { jar: adminJar });
   assert.equal(adminAgreementDocuments.status, 200);
   assert.equal(adminAgreementDocuments.payload.agreements[0].status, "done");
+  assert.equal(adminAgreementDocuments.payload.agreements[0].reviewStatus, "approved");
   const employeeCannotReadAdminAgreements = await request(`/api/employees/${approvedEmpRow.id}/company-agreements`, { jar: employeeJar });
   assert.equal(employeeCannotReadAdminAgreements.status, 403);
   const reassignment = await request("/api/company-agreements/assign", {
@@ -1301,10 +1350,9 @@ test("self-service profile is owner-scoped and personal leave follows the one-da
     jar, csrf, method: "POST",
     body: { photoUrl: null },
   });
-  assert.equal(removedPhoto.status, 200);
-  assert.equal(removedPhoto.payload.photoUrl, null);
-  const meWithoutPhoto = await request("/api/auth/me", { jar });
-  assert.equal(meWithoutPhoto.payload.user.photoUrl, null);
+  assert.equal(removedPhoto.status, 400);
+  const meAfterRemovalAttempt = await request("/api/auth/me", { jar });
+  assert.equal(meAfterRemovalAttempt.payload.user.photoUrl, samplePngDataUrl);
 
   const invalid = await request("/api/personal-leave", {
     jar, csrf, method: "POST",
@@ -1317,8 +1365,45 @@ test("self-service profile is owner-scoped and personal leave follows the one-da
     body: { reasonCategory: "medical", details: "Development-only medical absence", startDate: "2027-02-03", endDate: "2027-02-03" },
   });
   assert.equal(first.status, 201);
-  assert.equal(first.payload.status, "approved");
+  assert.equal(first.payload.status, "pending");
   assert.equal(first.payload.exemption, true);
+  adminDb.prepare(`
+    INSERT INTO attendance_records(employee_id, attendance_date, check_in, status)
+    VALUES (?, '2027-02-03', '2027-02-03T03:30:00.000Z', 'active')
+  `).run(adminDb.prepare("SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = 'applicant@example.test')").get().id);
+  const leaveRequestAfterAttendance = await request("/api/personal-leave", {
+    jar, csrf, method: "POST",
+    body: {
+      reasonCategory: "medical", details: "Synthetic leave after attendance",
+      startDate: "2027-02-03", endDate: "2027-02-03",
+    },
+  });
+  assert.equal(leaveRequestAfterAttendance.status, 409);
+  const attendanceConflictApproval = await request(`/api/leave/${first.payload.id}/approve`, {
+    jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
+  });
+  assert.equal(attendanceConflictApproval.status, 409);
+  adminDb.prepare("DELETE FROM attendance_records WHERE attendance_date = '2027-02-03' AND employee_id = (SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = 'applicant@example.test'))").run();
+  const firstApproved = await request(`/api/leave/${first.payload.id}/approve`, {
+    jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
+  });
+  assert.equal(firstApproved.status, 200);
+  assert.equal(adminDb.prepare("SELECT status FROM leave_requests WHERE id=?").get(first.payload.id).status, "approved");
+  const checkInOnApprovedLeave = await request("/api/attendance/check-in", {
+    jar, csrf, method: "POST", headers: { "x-test-date": "2027-02-03" }, body: {},
+  });
+  assert.equal(checkInOnApprovedLeave.status, 409);
+  const revokedLeave = await request(`/api/leave/${first.payload.id}/revoke`, {
+    jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
+  });
+  assert.equal(revokedLeave.status, 200);
+  assert.equal(revokedLeave.payload.status, "cancelled");
+  assert.equal(adminDb.prepare("SELECT status FROM leave_requests WHERE id=?").get(first.payload.id).status, "cancelled");
+  const checkInAfterRevocation = await request("/api/attendance/check-in", {
+    jar, csrf, method: "POST", headers: { "x-test-date": "2027-02-03" }, body: {},
+  });
+  assert.equal(checkInAfterRevocation.status, 201);
+  adminDb.prepare("DELETE FROM attendance_records WHERE attendance_date = '2027-02-03' AND employee_id = (SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = 'applicant@example.test'))").run();
 
   const second = await request("/api/personal-leave", {
     jar, csrf, method: "POST",
@@ -1326,7 +1411,7 @@ test("self-service profile is owner-scoped and personal leave follows the one-da
   });
   assert.equal(second.status, 201);
   assert.equal(second.payload.status, "pending");
-  assert.equal(second.payload.exemption, false);
+  assert.equal(second.payload.exemption, true);
   const row = adminDb.prepare("SELECT policy_mode, requires_ceo_approval, reason_category FROM leave_requests WHERE id=?").get(second.payload.id);
   assert.equal(row.policy_mode, "personal");
   assert.equal(row.requires_ceo_approval, 1);
@@ -1438,52 +1523,27 @@ test("skills are self-managed and attendance corrections require scoped human re
 });
 */
 
-test("CEO and HR dashboard reports late arrivals after 15m grace (10:15 AM) and HR can assign work", async () => {
+test("CEO and HR dashboard no longer reports late arrivals and HR can assign work", async () => {
   const dashPolicy = await request("/api/policy", { jar: adminJar });
   const todayStr = dashPolicy.payload.today;
   const existingEmp = adminDb.prepare("SELECT e.id, e.user_id FROM employees e JOIN users u ON u.id = e.user_id WHERE u.role = 'employee' LIMIT 1").get();
   assert.ok(existingEmp);
 
-  // Check-in at 10:15 AM IST (04:45 UTC) is within the 15-minute grace window -> NOT counted late
   adminDb.prepare("DELETE FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").run(existingEmp.id, todayStr);
   adminDb.prepare(`
     INSERT INTO attendance_records(employee_id, attendance_date, check_in, check_out, worked_minutes, break_minutes, status)
     VALUES (?, ?, ?, NULL, NULL, 0, 'active')
   `).run(existingEmp.id, todayStr, `${todayStr}T04:45:00.000Z`);
 
-  const graceDash = await request("/api/dashboard", { jar: adminJar });
-  assert.equal(graceDash.status, 200);
-  assert.equal(graceDash.payload.lateGraceMinutes, 15);
-  assert.ok(!graceDash.payload.lateArrivals.some((row) => row.id === existingEmp.id), "10:15 AM check-in must be within 15m grace period");
-
-  // Monthly employee detail for that month should also count 0 lateClockIn for 10:15 AM check-in
-  const monthParam = todayStr.slice(0, 7);
-  const graceDetail = await request(`/api/employees/${existingEmp.id}/attendance?month=${monthParam}`, { jar: adminJar });
-  assert.equal(graceDetail.status, 200);
-  const todayDetailRow = graceDetail.payload.days.find((d) => d.date === todayStr);
-  assert.equal(todayDetailRow?.timeline?.lateMinutes ?? 0, 0);
-
-  // Ensure a check-in just past grace (10:16 IST = 04:46 UTC) and 10:25 IST (04:55 UTC) ARE flagged late
-  adminDb.prepare("DELETE FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").run(existingEmp.id, todayStr);
-  adminDb.prepare(`
-    INSERT INTO attendance_records(employee_id, attendance_date, check_in, check_out, worked_minutes, break_minutes, status)
-    VALUES (?, ?, ?, NULL, NULL, 0, 'active')
-  `).run(existingEmp.id, todayStr, `${todayStr}T04:46:00.000Z`);
-
-  const minLateDash = await request("/api/dashboard", { jar: adminJar });
-  assert.equal(minLateDash.status, 200);
-  assert.ok(minLateDash.payload.lateArrivals.some((row) => row.id === existingEmp.id && row.lateMinutes === 16));
-
-  adminDb.prepare("DELETE FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").run(existingEmp.id, todayStr);
-  adminDb.prepare(`
-    INSERT INTO attendance_records(employee_id, attendance_date, check_in, check_out, worked_minutes, break_minutes, status)
-    VALUES (?, ?, ?, NULL, NULL, 0, 'active')
-  `).run(existingEmp.id, todayStr, `${todayStr}T04:55:00.000Z`);
-
   const dash = await request("/api/dashboard", { jar: adminJar });
   assert.equal(dash.status, 200);
-  assert.ok(Array.isArray(dash.payload.lateArrivals));
-  assert.ok(dash.payload.lateArrivals.some((row) => row.id === existingEmp.id && row.lateMinutes >= 25));
+  assert.equal(Object.hasOwn(dash.payload, "lateArrivals"), false);
+
+  const monthParam = todayStr.slice(0, 7);
+  const detail = await request(`/api/employees/${existingEmp.id}/attendance?month=${monthParam}`, { jar: adminJar });
+  assert.equal(detail.status, 200);
+  const todayDetailRow = detail.payload.days.find((d) => d.date === todayStr);
+  assert.equal(Object.hasOwn(todayDetailRow?.timeline ?? {}, "lateMinutes"), false);
 
   // Promote an employee to HR temporarily or create HR access via team assignment and verify HR work assignment
   const hrTeam = adminDb.prepare("SELECT id FROM teams LIMIT 1").get();
@@ -1509,7 +1569,7 @@ test("CEO and HR dashboard reports late arrivals after 15m grace (10:15 AM) and 
 
   const hrDash = await request("/api/dashboard", { jar: hrJar });
   assert.equal(hrDash.status, 200);
-  assert.ok(Array.isArray(hrDash.payload.lateArrivals));
+  assert.equal(Object.hasOwn(hrDash.payload, "lateArrivals"), false);
 
   const hrPolicy = await request("/api/policy", { jar: hrJar });
   const hrTask = await request("/api/tasks", {
@@ -1836,7 +1896,6 @@ test("EmailJS sender and mail-provider selection work, and Team Lead settings re
     csrf: localLeadCsrf,
     method: "POST",
     body: {
-      notifyLateArrivals: false,
       notifyLeaveRequests: true,
       notifyTaskUpdates: true,
       workdayReminder: false,
@@ -1844,7 +1903,6 @@ test("EmailJS sender and mail-provider selection work, and Team Lead settings re
     },
   });
   assert.equal(savedLeadPrefs.status, 200);
-  assert.equal(savedLeadPrefs.payload.preferences.notifyLateArrivals, false);
   assert.equal(savedLeadPrefs.payload.preferences.defaultChartPeriod, "weekly");
 
   // Team Lead can also update password securely via /api/auth/change-password with 4-digit email verification code

@@ -95,7 +95,7 @@ export function Topbar({
         if (user.role === "employee") {
           const att = dash.attendance && !Array.isArray(dash.attendance) ? dash.attendance : null;
           if (att?.checkOut) {
-            setEmployeeShift({ kind: "completed", label: "Shift Completed" });
+            setEmployeeShift({ kind: "completed", label: "Workday Completed" });
           } else if (att?.status === "on_break") {
             setEmployeeShift({ kind: "on_break", label: "On Break" });
           } else if (att?.checkIn) {

@@ -22,11 +22,14 @@ function mapAgreement(row) {
     employmentType: row.employmentType,
     position: row.position,
     department: row.department,
-    status: row.status,
+    status: row.status === "done" && row.reviewStatus === "submitted" ? "submitted" : row.status,
+    reviewStatus: row.reviewStatus,
     sentAt: row.sentAt,
     deadlineStartedAt: row.deadlineStartedAt,
     dueAt: row.dueAt,
     completedAt: row.completedAt,
+    submittedAt: row.submittedAt,
+    approvedAt: row.approvedAt,
     templateName: row.templateName,
     templateVersion: row.templateVersion,
   };
@@ -45,12 +48,14 @@ function getAgreement(db, agreementId, employeeId, fail) {
     SELECT a.id, a.employee_id AS employeeId, a.status, a.sent_at AS sentAt,
            a.deadline_started_at AS deadlineStartedAt, a.due_at AS dueAt,
            a.completed_at AS completedAt, a.response_enc AS responseEnc,
+           a.review_status AS reviewStatus, a.submitted_at AS submittedAt,
+           a.approval_enc AS approvalEnc, a.approved_at AS approvedAt,
            t.employment_type AS employmentType, t.version AS templateVersion,
            t.original_name AS templateName, t.mime_type AS templateMimeType,
            t.encrypted_content AS templateContent,
            e.full_name AS employeeName, e.employee_id AS employeeCode,
            e.position, e.proposed_joining_date AS dateOfJoining, d.name AS department,
-           u.email, COALESCE(p.address, '') AS address
+           u.id AS userId, u.email, COALESCE(p.address, '') AS address
     FROM employee_agreements a
     JOIN company_agreement_templates t ON t.id = a.template_id
     JOIN employees e ON e.id = a.employee_id
@@ -71,6 +76,9 @@ function buildAgreementDetail(row, decryptPayload) {
     deadlineStartedAt: row.deadlineStartedAt,
     dueAt: row.dueAt,
     completedAt: row.completedAt,
+    reviewStatus: row.reviewStatus,
+    submittedAt: row.submittedAt,
+    approvedAt: row.approvedAt,
     employmentType: row.employmentType,
     templateVersion: row.templateVersion,
     employee: {
@@ -87,6 +95,7 @@ function buildAgreementDetail(row, decryptPayload) {
       dataUrl: decryptPayload(row.templateContent).dataUrl,
     },
     response: row.responseEnc ? decryptPayload(row.responseEnc) : null,
+    approval: row.approvalEnc ? decryptPayload(row.approvalEnc) : null,
   };
 }
 
@@ -94,6 +103,8 @@ function getEmployeeAgreementRows(db, employeeId) {
   return db.prepare(`
     SELECT a.id, a.status, a.sent_at AS sentAt, a.deadline_started_at AS deadlineStartedAt,
            a.due_at AS dueAt, a.completed_at AS completedAt,
+           a.review_status AS reviewStatus, a.submitted_at AS submittedAt,
+           a.approved_at AS approvedAt,
            t.employment_type AS employmentType, t.version AS templateVersion,
            t.original_name AS templateName
     FROM employee_agreements a
@@ -125,6 +136,7 @@ export function companyAgreementService({
   const employeeAgreementDetailMatch = path.match(/^\/api\/me\/agreements\/(\d+)$/);
   const employeeAgreementSubmitMatch = path.match(/^\/api\/me\/agreements\/(\d+)\/submit$/);
   const adminAgreementDetailMatch = path.match(/^\/api\/employees\/(\d+)\/agreements\/(\d+)$/);
+  const adminAgreementApproveMatch = path.match(/^\/api\/employees\/(\d+)\/agreements\/(\d+)\/approve$/);
 
   if (method === "GET" && path === "/api/company-agreements") {
     const user = requireUser(context);
@@ -152,9 +164,11 @@ export function companyAgreementService({
     const agreements = db.prepare(`
       SELECT a.id, a.employee_id AS employeeId, e.full_name AS employeeName,
              e.employee_id AS employeeCode, e.photo_url AS photoUrl, u.email, t.employment_type AS employmentType,
-             e.position, d.name AS department, a.status, a.sent_at AS sentAt,
+             e.position, d.name AS department, a.status,
+             a.review_status AS reviewStatus, a.sent_at AS sentAt,
              a.deadline_started_at AS deadlineStartedAt, a.due_at AS dueAt,
-             a.completed_at AS completedAt, t.original_name AS templateName,
+             a.completed_at AS completedAt, a.submitted_at AS submittedAt,
+             a.approved_at AS approvedAt, t.original_name AS templateName,
              t.version AS templateVersion
       FROM employee_agreements a
       JOIN employees e ON e.id = a.employee_id
@@ -164,12 +178,18 @@ export function companyAgreementService({
       ORDER BY a.id DESC
       LIMIT 200
     `).all().map(mapAgreement);
-    const counts = { pending: 0, sent: 0, done: 0, expired: 0 };
+    const counts = { pending: 0, sent: 0, submitted: 0, done: 0, expired: 0 };
     for (const count of db.prepare(`
-      SELECT status, COUNT(*) AS count
+      SELECT status, review_status AS reviewStatus, COUNT(*) AS count
       FROM employee_agreements
-      GROUP BY status
-    `).all()) counts[count.status] = count.count;
+      GROUP BY status, review_status
+    `).all()) {
+      if (count.status === "done") {
+        counts[count.reviewStatus === "submitted" ? "submitted" : "done"] += count.count;
+      } else {
+        counts[count.status] += count.count;
+      }
+    }
     return { status: 200, body: { templates, employees, agreements, counts } };
   }
 
@@ -264,7 +284,10 @@ export function companyAgreementService({
     if (!template) fail(409, `Upload the current ${employee.employmentType} agreement before sending it.`);
     const outstanding = db.prepare(`
       SELECT id FROM employee_agreements
-      WHERE employee_id = ? AND status IN ('sent', 'pending')
+      WHERE employee_id = ? AND (
+        status IN ('sent', 'pending')
+        OR (status = 'done' AND review_status = 'submitted')
+      )
     `).get(employeeId);
     if (outstanding) fail(409, "This employee already has an agreement awaiting completion.");
 
@@ -342,27 +365,81 @@ export function companyAgreementService({
     withTransaction(() => {
       const result = db.prepare(`
         UPDATE employee_agreements
-        SET status = 'done', completed_at = ?, response_enc = ?
+        SET status = 'done', review_status = 'submitted',
+            submitted_at = ?, completed_at = ?, response_enc = ?
         WHERE id = ? AND employee_id = ? AND status IN ('sent', 'pending')
           AND (due_at IS NULL OR due_at > ?)
-      `).run(now, encryptPayload(completion), agreementId, employee.id, now);
+      `).run(now, now, encryptPayload(completion), agreementId, employee.id, now);
       if (result.changes !== 1) fail(409, "This agreement is no longer available for completion.");
-      audit(user.user_id, "company_agreement.completed", "employee_agreement", agreementId);
+      audit(user.user_id, "company_agreement.submitted", "employee_agreement", agreementId);
       const assignedBy = db.prepare("SELECT assigned_by AS userId FROM employee_agreements WHERE id = ?")
         .get(agreementId)?.userId;
       if (assignedBy) {
         notifyUser(
           assignedBy,
           "agreement_completed",
-          "Company agreement completed",
-          `${row.employeeName} submitted the ${row.employmentType} company agreement.`,
+          "Agreement awaiting company approval",
+          `${row.employeeName} submitted the ${row.employmentType} company agreement for authorized signatory review.`,
           employee.id,
-          { kind: "company_agreement_completed", agreementId },
+          { kind: "company_agreement_submitted", agreementId },
         );
       }
       return result;
     });
-    return { status: 200, body: { ok: true, status: "done", completedAt: now } };
+    return { status: 200, body: { ok: true, status: "done", reviewStatus: "submitted", submittedAt: now } };
+  }
+
+  if (method === "POST" && adminAgreementApproveMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(adminAgreementApproveMatch[1], "Employee ID");
+    const agreementId = requiredPositiveInteger(adminAgreementApproveMatch[2], "Agreement ID");
+    const row = getAgreement(db, agreementId, employeeId, fail);
+    if (row.status !== "done" || row.reviewStatus !== "submitted") {
+      fail(409, "Only employee-submitted agreements awaiting review can be approved.");
+    }
+    const authorizedSignatory = typeof body.authorizedSignatory === "string" ? body.authorizedSignatory.trim() : "";
+    const designation = typeof body.designation === "string" ? body.designation.trim() : "";
+    if (!authorizedSignatory || authorizedSignatory.length > 160) {
+      fail(400, "Enter the authorized signatory name (up to 160 characters).");
+    }
+    if (!designation || designation.length > 120) {
+      fail(400, "Enter the signatory designation (up to 120 characters).");
+    }
+    let signature;
+    try {
+      signature = validateUploadedDataUrl(body.signatureDataUrl, {
+        allowPdf: false,
+        maxBytes: MAX_SIGNATURE_BYTES,
+        fieldLabel: "Authorized signatory signature",
+      });
+    } catch (error) {
+      fail(400, error instanceof Error ? error.message : "Upload a valid authorized signatory signature image.");
+    }
+    if (!["image/png", "image/jpeg", "image/webp"].includes(signature.mimeType)) {
+      fail(400, "Upload a PNG, JPG, or WebP authorized signatory signature image.");
+    }
+
+    const now = timestamp();
+    const approval = { authorizedSignatory, designation, signatureDataUrl: signature.dataUrl, approvedAt: now };
+    withTransaction(() => {
+      const result = db.prepare(`
+        UPDATE employee_agreements
+        SET review_status = 'approved', approval_enc = ?, approved_at = ?, approved_by = ?
+        WHERE id = ? AND employee_id = ? AND status = 'done' AND review_status = 'submitted'
+      `).run(encryptPayload(approval), now, user.user_id, agreementId, employeeId);
+      if (result.changes !== 1) fail(409, "This agreement is no longer awaiting approval.");
+      audit(user.user_id, "company_agreement.approved", "employee_agreement", agreementId);
+      notifyUser(
+        row.userId,
+        "agreement",
+        "Company agreement approved",
+        "Your agreement has been signed by the authorized company representative and is ready to view.",
+        employeeId,
+        { kind: "company_agreement_approved", agreementId },
+      );
+    });
+    return { status: 200, body: { ok: true, status: "done", reviewStatus: "approved", approvedAt: now } };
   }
 
   if (method === "GET" && adminAgreementDetailMatch) {

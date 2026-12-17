@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   BriefcaseBusiness,
   CalendarDays,
+  ClipboardList,
   Clock3,
   FileCheck2,
   ShieldCheck,
@@ -22,7 +23,7 @@ import {
 } from "recharts";
 */
 import type { Attendance, Dashboard, NotifyFn, Section, User } from "../../types";
-import { api, durationLabel, formatTime, shortEmployeeId } from "../../services/api";
+import { api, durationLabel, formatDate, formatTime, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
@@ -41,7 +42,94 @@ import { AttendanceAnalyticsChart } from "./AttendanceAnalyticsChart";
 import { PlannedAbsencesBoard } from "./PlannedAbsencesBoard";
 import { FutureEventsCard } from "./FutureEventsCard";
 import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
-import { LateArrivalsDialog, formatShiftClock } from "./LateArrivalsDialog";
+
+type AssignedWorkItem = {
+  id: number;
+  title: string;
+  description: string;
+  priority: "low" | "normal" | "high" | "urgent";
+  status: "assigned" | "in_progress" | "blocked" | "completed";
+  dueDate: string;
+  teamName: string;
+  assignedByName?: string;
+};
+
+function AssignedWorkSummary({
+  onNavigate,
+  notify,
+}: {
+  onNavigate: (section: Section) => void;
+  notify: NotifyFn;
+}) {
+  const [tasks, setTasks] = useState<AssignedWorkItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      setTasks(await api<AssignedWorkItem[]>("/api/tasks?scope=mine"));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Assigned work could not be loaded.", "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    void load();
+    const interval = window.setInterval(() => void load(), 60_000);
+    return () => window.clearInterval(interval);
+  }, [load]);
+
+  const activeTasks = tasks
+    .filter((task) => task.status !== "completed")
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+    .slice(0, 4);
+
+  return (
+    <section className="panel employee-assigned-work">
+      <div className="panel-heading">
+        <div>
+          <h2>Assigned work</h2>
+          <p>Keep track of tasks assigned to you</p>
+        </div>
+        <button className="text-button" onClick={() => onNavigate("team_work")}>
+          Open Team Work <ArrowUpRight size={14} />
+        </button>
+      </div>
+      {loading ? (
+        <LoadingState />
+      ) : activeTasks.length ? (
+        <div className="employee-assigned-work-list">
+          {activeTasks.map((task) => (
+            <button
+              type="button"
+              className="employee-assigned-work-item"
+              key={task.id}
+              onClick={() => onNavigate("team_work")}
+            >
+              <span className={`employee-assigned-work-icon priority-${task.priority}`}>
+                <ClipboardList size={17} />
+              </span>
+              <span className="employee-assigned-work-copy">
+                <strong>{task.title}</strong>
+                <small>{task.teamName}{task.assignedByName ? ` · Assigned by ${task.assignedByName}` : ""}</small>
+              </span>
+              <span className="employee-assigned-work-meta">
+                <StatusPill status={task.status} />
+                <small>Due {formatDate(task.dueDate)}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="employee-assigned-work-empty">
+          <ClipboardList size={18} />
+          <span>No active work is assigned to you right now.</span>
+        </div>
+      )}
+    </section>
+  );
+}
 
 export interface OverviewProps {
   user: User;
@@ -298,9 +386,7 @@ function OverviewCharts({
   const trend = data?.personalAttendanceTrend ?? data?.attendanceTrend ?? [];
   const report = data?.personalAttendanceReport ?? data?.attendanceReport ?? [];
   const targetConfigured = data?.settings?.attendance_policy_confirmed === "true";
-  const expectedTargetMinutes = targetConfigured && Number(data?.settings?.expected_working_minutes) > 0
-    ? Number(data.settings.expected_working_minutes)
-    : 480;
+  const expectedTargetMinutes = data?.attendanceAutomation?.standardWorkMinutes ?? 480;
 
   const activeToday = data?.today || new Date().toISOString().slice(0, 10);
   const trendMap = new Map(trend.map((item) => [item.date, item]));
@@ -600,7 +686,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   }, []);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
   const [employeeDetailOpen, setEmployeeDetailOpen] = useState(false);
-  const [lateModalOpen, setLateModalOpen] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -753,12 +838,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   if (loading && !data) return <LoadingState />;
 
   if (user.role === "ceo" || user.role === "hr") {
-    const lateArrivals = data?.lateArrivals ?? [];
-    const scheduledStart = data?.scheduledStart || data?.settings?.scheduled_start || "10:00";
-    const graceMinutes = data?.lateGraceMinutes ?? Number(data?.settings?.late_grace_minutes ?? 15);
-    const lateCutoffLabel = formatShiftClock(scheduledStart, Number.isFinite(graceMinutes) ? graceMinutes : 15);
-    const companyTimezone = data?.settings?.timezone || "Asia/Kolkata";
-
     return (
       <div className="page-content">
         <OverviewHero
@@ -779,7 +858,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </span>
           </div>
         )}
-        <div className="stats-grid stats-five">
+        <div className="stats-grid">
           <StatCard
             label="Active people"
             value={data?.employees ?? 0}
@@ -795,14 +874,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             icon={<Activity size={20} />}
             tone="tone-green"
             onClick={() => onNavigate("attendance")}
-          />
-          <StatCard
-            label="Late arrivals"
-            value={lateArrivals.length}
-            detail={`After ${lateCutoffLabel} · Click to view`}
-            icon={<Clock3 size={20} />}
-            tone="tone-rose"
-            onClick={() => setLateModalOpen(true)}
           />
           <StatCard
             label="Pending applications"
@@ -836,7 +907,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           <div className="panel-heading">
             <div>
               <h2>Today’s attendance</h2>
-              <p>Most recent check-ins · 10:00 AM – 6:00 PM (8h shift)</p>
+              <p>Most recent check-ins · each employee completes eight active work hours</p>
             </div>
             <button className="text-button" onClick={() => onNavigate("attendance")}>
               View attendance <ArrowUpRight size={15} />
@@ -845,7 +916,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           <AttendanceTable
             rows={Array.isArray(data?.attendance) ? data.attendance : []}
             timezone={data?.settings?.timezone}
-            expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
+            expectedMinutes={480}
             onEmployeeClick={(employeeId) => {
               setSelectedEmployeeId(employeeId);
               setEmployeeDetailOpen(true);
@@ -981,20 +1052,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </button>
           </div>
         )}
-        <LateArrivalsDialog
-          open={lateModalOpen}
-          lateArrivals={lateArrivals}
-          scheduledStart={scheduledStart}
-          graceMinutes={Number.isFinite(graceMinutes) ? graceMinutes : 15}
-          timezone={companyTimezone}
-          today={data?.today}
-          onClose={() => setLateModalOpen(false)}
-          onSelectEmployee={(employeeId) => {
-            setLateModalOpen(false);
-            setSelectedEmployeeId(employeeId);
-            setEmployeeDetailOpen(true);
-          }}
-        />
         {employeeDetailOpen && selectedEmployeeId && (
           <EmployeeAttendanceDetail
             employeeId={selectedEmployeeId}
@@ -1011,6 +1068,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   const currentWorkedMins = isWorking ? liveElapsedMinutes : (todayAttendance?.workedMinutes ?? null);
   const dayPolicy = data?.attendanceDayPolicy;
   const isWorkingDay = dayPolicy?.isWorkingDay ?? true;
+  const isApprovedLeaveToday = data?.approvedLeaveToday ?? false;
 
   function renderTodayAtWorkPanel(subtitlePrefix?: string) {
     return (
@@ -1042,6 +1100,8 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                 ? "Working — Active session"
                 : isCompleted
                 ? `Completed — ${durationLabel(todayAttendance?.workedMinutes)}`
+                : isApprovedLeaveToday
+                ? "Approved leave"
                 : !isWorkingDay
                 ? dayPolicy?.message
                 : "Not checked in"
@@ -1067,6 +1127,16 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                   : `${dayPolicy?.holidayName ? `${dayPolicy.holidayName} is an official company holiday.` : "Today is a company holiday."} Attendance is unavailable.`}
               </p>
             </div>
+          </div>
+        )}
+        {isApprovedLeaveToday && (
+          <div className="notice notice-info compact-notice" role="status" style={{ marginBottom: "16px" }}>
+            <CalendarDays size={18} />
+            <span>
+              {todayAttendance
+                ? "Attendance is recorded on an approved leave date. Ask management to review the leave record."
+                : "You have approved leave today. Check-in is unavailable unless management revokes the leave."}
+            </span>
           </div>
         )}
         <div className="time-row">
@@ -1110,7 +1180,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                   : `Active work: ${durationLabel(currentWorkedMins)} / 8h target`}
               </strong>
               <small style={{ display: "block" }}>
-                Your check-in stays active continuously even if the browser closes, until office hours complete (9h reminder, 10h cutoff) or you check out manually.
+                Your check-in stays active if you close the browser. The session ends after eight active work hours; breaks pause the work-hour count.
               </small>
             </span>
           </div>
@@ -1120,6 +1190,10 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             <p className="muted-note" style={{ margin: 0 }}>
               Check-in and check-out are only available on a PC.
             </p>
+          ) : isApprovedLeaveToday && !todayAttendance ? (
+            <Button type="button" disabled title="Approved leave must be revoked by management before check-in">
+              <CalendarDays size={16} /> On approved leave
+            </Button>
           ) : !todayAttendance ? (
             <Button
               disabled={busy || !isWorkingDay}
@@ -1256,6 +1330,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           {renderTodayAtWorkPanel()}
           {renderYourProfilePanel()}
         </div>
+        <AssignedWorkSummary onNavigate={onNavigate} notify={notify} />
         <PendingAutoReport reports={data?.pendingAutoReports ?? []} notify={notify} onSubmitted={reload} timezone={data?.settings?.timezone} />
         <div className="employee-analytics-events-grid">
           <OverviewCharts
@@ -1294,7 +1369,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           <AttendanceTable
             rows={teamRows}
             timezone={data?.settings?.timezone}
-            expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
+            expectedMinutes={480}
             onEmployeeClick={(employeeId) => {
               setSelectedEmployeeId(employeeId);
               setEmployeeDetailOpen(true);
@@ -1350,6 +1425,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         {renderTodayAtWorkPanel()}
         {renderYourProfilePanel()}
       </div>
+      <AssignedWorkSummary onNavigate={onNavigate} notify={notify} />
       <PendingAutoReport reports={data?.pendingAutoReports ?? []} notify={notify} onSubmitted={reload} timezone={data?.settings?.timezone} />
       <div className="employee-analytics-events-grid">
         <OverviewCharts
@@ -1396,7 +1472,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             ownEmployeeId={user.employeeId}
             ownPosition={user.position}
             ownPhotoUrl={user.photoUrl}
-            expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
+            expectedMinutes={480}
           />
         ) : (
           <EmptyState

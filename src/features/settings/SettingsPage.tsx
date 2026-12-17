@@ -42,7 +42,6 @@ export interface SettingsPageProps {
 type CeoCategory = "all" | "general" | "holidays" | "security";
 type LeadCategory = "all" | "preferences" | "schedule" | "security";
 type AccountPrefs = {
-  notifyLateArrivals: boolean;
   notifyLeaveRequests: boolean;
   notifyTaskUpdates: boolean;
   workdayReminder: boolean;
@@ -59,8 +58,6 @@ type WorkspaceSummary = {
   teamMemberCount: number;
   branch: string;
   timezone: string;
-  scheduledStart: string;
-  scheduledEnd: string;
   expectedHours: number | null;
   attendancePolicyConfirmed: boolean;
 };
@@ -406,7 +403,6 @@ function TeamLeadSettingsStudio({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [prefs, setPrefs] = useState<AccountPrefs>({
-    notifyLateArrivals: true,
     notifyLeaveRequests: true,
     notifyTaskUpdates: true,
     workdayReminder: true,
@@ -477,9 +473,9 @@ function TeamLeadSettingsStudio({
           onClick={() => setCategory("schedule")}
         />
         <SummaryMetricCard
-          label="Company Shift Window"
-          value={`${workspace?.scheduledStart || "10:00"} – ${workspace?.scheduledEnd || "18:00"}`}
-          meta={workspace?.expectedHours ? `${workspace.expectedHours}h daily target` : "Target unconfirmed"}
+          label="Daily Work Target"
+          value="8 active work hours"
+          meta="Flexible check-in times"
           tone="tone-green"
           icon={<Clock3 size={18} />}
           selected={category === "preferences"}
@@ -511,7 +507,7 @@ function TeamLeadSettingsStudio({
           {[
             { id: "all" as const, label: "All preferences", hint: "Full workspace view", icon: <LayoutGrid size={17} /> },
             { id: "preferences" as const, label: "Alerts & Workspace", hint: "Notifications & charts", icon: <Bell size={17} /> },
-            { id: "schedule" as const, label: "Schedule & Team Policy", hint: "Shift & branch hours", icon: <CalendarDays size={17} /> },
+            { id: "schedule" as const, label: "Attendance & Team Policy", hint: "Daily target & branch", icon: <CalendarDays size={17} /> },
             { id: "security" as const, label: "Password & Security", hint: "Credentials & access", icon: <ShieldCheck size={17} /> },
           ].map((item) => (
             <button
@@ -543,18 +539,6 @@ function TeamLeadSettingsStudio({
               <div className="settings-toggle-list">
                 <label className="settings-toggle-row">
                   <div>
-                    <strong>Late check-in alerts</strong>
-                    <small>Highlight when an assigned team member checks in past scheduled shift start.</small>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={prefs.notifyLateArrivals}
-                    onChange={(e) => setPrefs((p) => ({ ...p, notifyLateArrivals: e.target.checked }))}
-                  />
-                </label>
-
-                <label className="settings-toggle-row">
-                  <div>
                     <strong>Leave request alerts</strong>
                     <small>Receive immediate bell alerts whenever team members submit leave requests.</small>
                   </div>
@@ -580,7 +564,7 @@ function TeamLeadSettingsStudio({
                 <label className="settings-toggle-row">
                   <div>
                     <strong>Personal workday reminder</strong>
-                    <small>Show daily check-in and pending work-report prompts at start and close of shift.</small>
+                    <small>Show daily attendance and pending work-report prompts.</small>
                   </div>
                   <input
                     type="checkbox"
@@ -626,8 +610,8 @@ function TeamLeadSettingsStudio({
             <section className="panel settings-panel settings-card-modern">
               <div className="panel-heading">
                 <div>
-                  <h2>Company Shift &amp; Team Scope</h2>
-                  <p>Company-wide hours and holidays are governed by the CEO Portal.</p>
+                  <h2>Attendance Policy &amp; Team Scope</h2>
+                  <p>Employees choose their check-in time and complete eight active work hours.</p>
                 </div>
                 <span className="settings-section-icon tone-green"><CalendarDays size={18} /></span>
               </div>
@@ -642,8 +626,8 @@ function TeamLeadSettingsStudio({
                   <strong>{workspace?.timezone || "Asia/Kolkata"}</strong>
                 </div>
                 <div>
-                  <small>Standard Shift</small>
-                  <strong>{workspace?.scheduledStart || "10:00"} – {workspace?.scheduledEnd || "18:00"}</strong>
+                  <small>Daily Work Target</small>
+                  <strong>8 active work hours</strong>
                 </div>
                 <div>
                   <small>Weekly Off Schedule</small>
@@ -755,10 +739,6 @@ function CeoSettingsStudio({
         body: JSON.stringify({
           timezone: settings.timezone,
           company_branch: settings.company_branch || "Head Office",
-          scheduled_start: settings.scheduled_start || "10:00",
-          scheduled_end: settings.scheduled_end || "18:00",
-          expected_working_minutes: attendancePolicyConfirmed ? settings.expected_working_minutes : "",
-          absence_warning_hours: settings.absence_warning_hours,
           attendance_policy_confirmed: attendancePolicyConfirmed ? "true" : "false",
         }),
       });
@@ -853,7 +833,7 @@ function CeoSettingsStudio({
         <SummaryMetricCard
           label="Attendance Policy"
           value={attendancePolicyConfirmed ? "Confirmed" : "Needs confirmation"}
-          meta={`${settings.scheduled_start || "10:00"} – ${settings.scheduled_end || "18:00"} shift`}
+          meta="Flexible check-in · 8 active work hours"
           tone={attendancePolicyConfirmed ? "tone-green" : "tone-amber"}
           icon={<Clock3 size={18} />}
           selected={category === "general"}
@@ -918,15 +898,14 @@ function CeoSettingsStudio({
                 <div className="notice notice-warning">
                   <ShieldCheck size={17} />
                   <span>
-                    Schedule policy is not confirmed. Automatic absence reminders and completion percentages stay
-                    disabled until confirmed below.
+                    Attendance policy is not confirmed. Attendance completion percentages stay disabled until confirmed below.
                   </span>
                 </div>
               ) : (
                 <div className="notice notice-info">
                   <ShieldCheck size={17} />
                   <span>
-                    Attendance policy confirmed. Automated reminders use the configured shift schedule and holiday calendar.
+                    Employees can check in at any time on a working day. Eight active work hours complete the workday.
                   </span>
                 </div>
               )}
@@ -965,59 +944,11 @@ function CeoSettingsStudio({
                   <small className="field-subhint">Authorized IANA zone used for day boundaries &amp; shift start.</small>
                 </div>
 
-                <label>
-                  Scheduled start
-                  <input
-                    required={attendancePolicyConfirmed}
-                    type="time"
-                    value={attendancePolicyConfirmed ? settings.scheduled_start || "" : ""}
-                    onChange={(event) => change("scheduled_start", event.target.value)}
-                  />
-                </label>
-                <label>
-                  Scheduled end
-                  <input
-                    required={attendancePolicyConfirmed}
-                    type="time"
-                    value={attendancePolicyConfirmed ? settings.scheduled_end || "" : ""}
-                    onChange={(event) => change("scheduled_end", event.target.value)}
-                  />
-                </label>
-                <label>
-                  Expected workday hours
-                  <input
-                    required={attendancePolicyConfirmed}
-                    type="number"
-                    min="0.25"
-                    max="24"
-                    step="0.25"
-                    value={
-                      attendancePolicyConfirmed && settings.expected_working_minutes
-                        ? Number(settings.expected_working_minutes) / 60
-                        : ""
-                    }
-                    onChange={(event) =>
-                      change(
-                        "expected_working_minutes",
-                        event.target.value ? String(Math.round(Number(event.target.value) * 60)) : "",
-                      )
-                    }
-                    placeholder="Set approved hours"
-                  />
-                  <small>Company-approved shift target duration.</small>
-                </label>
-                <label>
-                  Manager review threshold (hours)
-                  <input
-                    required
-                    type="number"
-                    min="1"
-                    max="24"
-                    value={settings.absence_warning_hours || "3"}
-                    onChange={(event) => change("absence_warning_hours", event.target.value)}
-                  />
-                  <small>Flags unresolved absence exceptions after this threshold.</small>
-                </label>
+                <div className="dir-field settings-fixed-work-target">
+                  <label>Daily work target</label>
+                  <strong>8 active work hours</strong>
+                  <small>Every employee has the same eight-hour target, regardless of check-in time.</small>
+                </div>
                 <label className="full-width consent-row">
                   <input
                     type="checkbox"
@@ -1027,12 +958,11 @@ function CeoSettingsStudio({
                       setSettings((current) => ({
                         ...current,
                         attendance_policy_confirmed: confirmed ? "true" : "false",
-                        ...(!confirmed ? { expected_working_minutes: "" } : {}),
                       }));
                     }}
                   />
                   <span>
-                    I confirm these working hours and attendance rules are approved company policy.
+                    I confirm the eight-hour daily attendance target and attendance rules are approved company policy.
                   </span>
                 </label>
               </div>

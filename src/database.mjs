@@ -87,11 +87,7 @@ for (const name of migrationFiles) {
 
 for (const [key, value] of [
   ["timezone", process.env.COMPANY_TIMEZONE || "Asia/Kolkata"],
-  ["scheduled_start", process.env.SCHEDULED_START || "10:00"],
-  ["scheduled_end", process.env.SCHEDULED_END || "18:00"],
-  ["late_grace_minutes", process.env.LATE_GRACE_MINUTES || "15"],
-  ["expected_working_minutes", process.env.EXPECTED_WORKING_HOURS ? String(Number(process.env.EXPECTED_WORKING_HOURS) * 60) : "480"],
-  ["absence_warning_hours", process.env.ABSENCE_WARNING_HOURS || "3"],
+  ["expected_working_minutes", "480"],
   ["attendance_policy_confirmed", "false"],
 ]) {
   db.prepare("INSERT OR IGNORE INTO company_settings(key, value) VALUES (?, ?)").run(key, value);

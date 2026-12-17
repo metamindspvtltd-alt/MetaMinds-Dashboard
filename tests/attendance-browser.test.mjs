@@ -253,7 +253,7 @@ test("Scenario 1 — Employee login and dashboard initial rendering", async () =
     0,
     `Employee restricted section should be hidden (role=${signedInUser?.role}).`,
   );
-  await page.locator(".side-nav button:has-text('Overview')").click();
+  await page.locator(".side-nav button:has-text('Dashboard')").click();
   await page.locator(".profile-panel").waitFor({ state: "visible" });
 });
 
@@ -676,9 +676,12 @@ await page.getByRole("heading", { name: "My Profile", exact: true }).waitFor({ s
   const employeeInformation = page.locator(".profile-info-subcard");
   await employeeInformation.hover();
   assert.equal(await employeeInformation.evaluate((element) => getComputedStyle(element).transform), "none");
+  assert.equal(await page.locator(".profile-edit-grid").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Upload image" }).count(), 0);
 
   // Enter edit mode first
   await page.getByRole("button", { name: /Edit Profile/i }).click();
+  await page.locator(".profile-edit-grid").waitFor({ state: "visible" });
   await page.getByLabel("Phone (Editable)").fill("+91 98765 43210");
   await page.getByRole("button", { name: "Save Changes" }).click();
   await page.locator(".profile-two-col-grid").getByText("+91 98765 43210").waitFor({ state: "visible" });
@@ -687,11 +690,15 @@ await page.getByRole("heading", { name: "My Profile", exact: true }).waitFor({ s
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
     "base64",
   );
-  await page.locator(".profile-hero-avatar-wrap").click();
-  const photoDialog = page.getByRole("dialog", { name: "Update your profile photo" });
-  await photoDialog.waitFor({ state: "visible" });
-  assert.equal(await photoDialog.getByRole("button", { name: "Take photo" }).count(), 1);
-  await photoDialog.getByRole("button", { name: "Choose image" }).click();
+  await page.getByRole("button", { name: /Edit Profile/i }).click();
+  assert.equal(await page.getByRole("button", { name: "Upload image" }).count(), 1);
+  assert.equal(
+    (await page.getByRole("button", { name: "Take photo" }).count()) +
+      (await page.getByRole("button", { name: "Retake photo" }).count()),
+    1,
+  );
+  assert.equal(await page.getByRole("button", { name: /Remove photo/i }).count(), 0);
+  await page.getByRole("button", { name: "Upload image" }).click();
   await page.locator("#profile-photo-upload").setInputFiles({
     name: "avatar.png",
     mimeType: "image/png",
@@ -704,19 +711,15 @@ await page.getByRole("heading", { name: "My Profile", exact: true }).waitFor({ s
   const topbarSrc = await page.locator(".profile-capsule-avatar").getAttribute("src");
   assert.equal(topbarSrc, headerSrc);
 
-await page.locator(".profile-trigger").click();
+  await page.locator(".profile-trigger").click();
   await page.locator(".profile-menu button").first().click();
-    await page.reload();
+  await page.reload();
   await page.waitForLoadState("networkidle");
   assert.equal(await page.locator(".profile-capsule-avatar").getAttribute("src"), headerSrc);
   await page.locator(".profile-trigger").click();
   await page.locator(".profile-menu button").first().click(); 
-await page.locator(".profile-hero-avatar-img").waitFor({ state: "visible" });
-  await page.locator(".profile-hero-avatar-wrap").click();
-  const removePhotoDialog = page.getByRole("dialog", { name: "Update your profile photo" });
-  await removePhotoDialog.getByRole("button", { name: "Remove photo" }).click();
-  await page.locator(".profile-hero-avatar-img").waitFor({ state: "hidden" });
-  assert.equal(await page.locator(".profile-capsule-avatar").getAttribute("src"), "/default-avatar.svg");
+  await page.locator(".profile-hero-avatar-img").waitFor({ state: "visible" });
+  assert.equal(await page.getByRole("button", { name: /Remove photo/i }).count(), 0);
 
   await page.locator(".side-nav button:has-text('Leave & Calendar')").first().click();
   await page.getByRole("heading", { name: "Leave & Calendar", exact: true }).waitFor({ state: "visible" });
@@ -938,20 +941,15 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.getByRole("button", { name: "Close attendance detail" }).click();
 });
 
-test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, and zero-gap attendance drawer", async () => {
-  await page.locator(".side-nav button:has-text('Overview')").click();
+test("Scenario 15 — CEO dashboard, work assigning, directory UI, and zero-gap attendance drawer", async () => {
+  await page.locator(".side-nav button:has-text('Dashboard')").click();
   await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
 
   // Payroll and People Intelligence navigation links are disabled/commented out
   assert.equal(await page.locator(".side-nav button:has-text('People Intelligence')").count(), 0);
   assert.equal(await page.locator(".side-nav button:has-text('Payroll')").count(), 0);
 
-  // Late arrivals stat card opens the dialog
-  const lateCard = page.locator("button.stat-card-interactive", { hasText: "Late arrivals" });
-  await lateCard.waitFor({ state: "visible" });
-  await lateCard.click();
-  await page.getByRole("heading", { name: "Late arrivals today" }).waitFor({ state: "visible" });
-  await page.getByRole("button", { name: "Close late arrivals dialog" }).click();
+  assert.equal(await page.locator("button.stat-card-interactive", { hasText: "Late arrivals" }).count(), 0);
 
   // CEO Work Assigning
   await page.locator(".side-nav button:has-text('Team Work')").click();
@@ -978,6 +976,15 @@ test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, 
     assert.equal(await directoryName.locator("strong").evaluate((element) => getComputedStyle(element).textOverflow), "ellipsis");
     const directoryAvatar = await longNameRow.locator(".directory-person-avatar").boundingBox();
     assert.ok(directoryAvatar && directoryAvatar.width >= 40 && directoryAvatar.height >= 40);
+    const nameCell = await longNameRow.locator("td").nth(0).boundingBox();
+    const positionCell = await longNameRow.locator("td").nth(3).boundingBox();
+    assert.ok(nameCell && positionCell && nameCell.width > positionCell.width);
+    const positionName = longNameRow.locator(".directory-position-name");
+    await positionName.hover();
+    assert.equal(
+      await positionName.evaluate((element) => getComputedStyle(element, "::after").visibility),
+      "visible",
+    );
   } finally {
     db.prepare("UPDATE employees SET full_name = ? WHERE id = ?").run(seededEmployee.fullName, seededEmployee.id);
     await page.reload();
@@ -1075,6 +1082,20 @@ test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance,
       && Math.abs(sidebar.getBoundingClientRect().width - 268) < 0.1;
   }, null, { timeout: 3000 });
 
+  const workerId = db.prepare("SELECT e.id FROM employees e JOIN users u ON u.id = e.user_id WHERE u.email = ?").get("worker@metaminds.local")?.id;
+  const ceoUserId = db.prepare("SELECT id FROM users WHERE role = 'ceo' LIMIT 1").get()?.id;
+  assert.ok(workerId && ceoUserId);
+  const assignedTask = db.prepare(`
+    INSERT INTO team_tasks(team_id, title, description, priority, status, due_date, assigned_to, created_by)
+    VALUES (NULL, ?, ?, 'high', 'assigned', ?, ?, ?)
+  `).run(
+    "Prepare onboarding checklist",
+    "Review the new employee onboarding steps.",
+    "2026-11-20",
+    workerId,
+    ceoUserId,
+  );
+
   // 2. CEO Manual Employee ID assignment on Applications modal
   db.prepare(`
     INSERT INTO employee_applications(
@@ -1117,12 +1138,15 @@ test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance,
   await page.click("button[type='submit']");
   await completeAuthenticatorChallenge();
   await page.waitForSelector(".profile-panel", { timeout: 10000 });
+  await page.getByRole("heading", { name: "Assigned work", exact: true }).waitFor({ state: "visible" });
+  await page.locator(".employee-assigned-work-item", { hasText: "Prepare onboarding checklist" }).waitFor({ state: "visible" });
+  db.prepare("DELETE FROM team_tasks WHERE id = ?").run(Number(assignedTask.lastInsertRowid));
 
   // Recent attendance shows all 6 columns cleanly without horizontal clipping
   const ownBoard = page.locator(".attendance-board.attendance-board-own");
   await ownBoard.waitFor({ state: "visible" });
   assert.equal(await ownBoard.locator("[role='columnheader']:has-text('Staff member')").count(), 0);
-  for (const col of ["Date", "Shift Timeline", "Check in", "Check out", "Duration", "Progress"]) {
+  for (const col of ["Date", "Work timeline", "Check in", "Check out", "Duration", "Progress"]) {
     await ownBoard.locator(`[role='columnheader']:has-text('${col}')`).waitFor({ state: "visible" });
   }
   const boardMetrics = await ownBoard.evaluate((el) => ({
@@ -1331,10 +1355,10 @@ test("Scenario 18 — Classic Login with moving background icons and Team Lead w
     assert.equal(await page.getByRole("button", { name: /Restricted \/ former/ }).count(), 0);
   }
 
-  await page.locator(".side-nav button:has-text('Overview')").click();
+  await page.locator(".side-nav button:has-text('Dashboard')").click();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   const teamBoard = page.locator(".attendance-board-panel .attendance-board");
-  for (const col of ["Staff member", "Date", "Shift Timeline", "Check in", "Check out", "Duration", "Progress"]) {
+  for (const col of ["Staff member", "Date", "Work timeline", "Check in", "Check out", "Duration", "Progress"]) {
     await teamBoard.locator(`[role='columnheader']:has-text('${col}')`).waitFor({ state: "visible" });
   }
   const boardMetrics = await teamBoard.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
@@ -1971,7 +1995,7 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
     }
   });
 
-  await page.locator(".side-nav button:has-text('Overview')").click();
+  await page.locator(".side-nav button:has-text('Dashboard')").click();
   await page.locator(".fe-scroll-region").waitFor({ state: "visible" });
   await page.waitForFunction(() => {
     const fe = document.querySelector(".fe-scroll-region");
@@ -3072,4 +3096,135 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
     await adminContext.close();
     await candidateContext.close();
   }
+});
+
+test("Scenario 31 — Employee agreement submission stays pending until CEO signs and approves", async () => {
+  await context.clearCookies();
+  await page.goto(`${baseUrl}/employee/`);
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+  await page.fill("#login-identifier", "ceo@metaminds.local");
+  await page.fill("#login-password", "Admin@SecurePassword123!");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await completeAuthenticatorChallenge();
+
+  const dashboardColumns = await page.locator(".stats-grid").evaluate((element) =>
+    getComputedStyle(element).gridTemplateColumns.split(" ").length,
+  );
+  assert.equal(dashboardColumns, 4, "The four CEO dashboard metrics should fit the available row.");
+  assert.equal(
+    await page.locator(".sidebar .sidebar-user .user-meta strong").evaluate((element) =>
+      getComputedStyle(element).color,
+    ),
+    "rgb(248, 250, 252)",
+    "Sidebar profile text should have sufficient contrast on the dark navigation.",
+  );
+
+  const agreementEmployeeName = "Agreement Flow Employee";
+  const agreementEmployeeEmail = "agreement-flow@metaminds.local";
+  const agreementEmployeePassword = "Agreement@SecurePassword123!";
+  const agreementEmployeeUserId = db.prepare(`
+    INSERT INTO users(email, password_hash, role, active)
+    VALUES (?, ?, 'employee', 1)
+    RETURNING id
+  `).get(agreementEmployeeEmail, hashPassword(agreementEmployeePassword)).id;
+  const employeeId = db.prepare(`
+    INSERT INTO employees (
+      user_id, employee_id, full_name, employment_type, position,
+      department_id, team_id, proposed_joining_date
+    ) VALUES (?, ?, ?, 'employee', 'Software Engineer', 1, 1, '2026-10-01')
+    RETURNING id
+  `).get(agreementEmployeeUserId, "MM-AGREEMENT-0001", agreementEmployeeName).id;
+  const pdfDataUrl = `data:application/pdf;base64,${Buffer.from("%PDF-1.4\n%%EOF\n").toString("base64")}`;
+  const csrf = await page.evaluate(async () => (await (await fetch("/api/auth/me")).json()).csrfToken);
+  const templatesResponse = await page.evaluate(async ({ csrfToken, pdf }) => {
+    const response = await fetch("/api/company-agreements/templates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+      body: JSON.stringify({
+        templates: [
+          { employmentType: "employee", originalName: "employee-agreement.pdf", dataUrl: pdf },
+          { employmentType: "intern", originalName: "intern-agreement.pdf", dataUrl: pdf },
+        ],
+      }),
+    });
+    return { status: response.status, payload: await response.json() };
+  }, { csrfToken: csrf, pdf: pdfDataUrl });
+  assert.equal(templatesResponse.status, 201);
+  const assignmentResponse = await page.evaluate(async ({ csrfToken, id }) => {
+    const response = await fetch("/api/company-agreements/assign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+      body: JSON.stringify({ employeeId: id }),
+    });
+    return { status: response.status, payload: await response.json() };
+  }, { csrfToken: csrf, id: employeeId });
+  assert.equal(assignmentResponse.status, 201, JSON.stringify(assignmentResponse.payload));
+
+  await page.locator(".side-nav button:has-text('Agreements')").click();
+  await page.getByRole("heading", { name: "Agreement status by team member" }).waitFor({ state: "visible" });
+  await capture("agreement-admin-workspace.png");
+  assert.equal(
+    await page.locator(".agreement-workspace-grid").evaluate((element) =>
+      getComputedStyle(element).gridTemplateColumns.split(" ").length,
+    ),
+    2,
+    "Agreement list and preview should use the available desktop window.",
+  );
+
+  await context.clearCookies();
+  await page.goto(`${baseUrl}/employee/`);
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+  await page.fill("#login-identifier", agreementEmployeeEmail);
+  await page.fill("#login-password", agreementEmployeePassword);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await completeAuthenticatorChallenge();
+  await page.getByRole("button", { name: `Open ${agreementEmployeeName}'s profile` }).click();
+  await page.getByRole("heading", { name: "Company Agreements" }).waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Review agreement" }).click();
+  await page.getByRole("heading", { name: "EMPLOYEE EMPLOYMENT AGREEMENT", exact: true }).waitFor({ state: "visible" });
+  await page.getByLabel("Residential Address").fill("100 Browser Test Road");
+  await page.locator(".agreement-consent-row input").nth(0).check();
+  await page.locator(".agreement-consent-row input").nth(1).check();
+  await page.getByLabel("Upload signature image").setInputFiles({
+    name: "employee-signature.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+  });
+  await page.getByRole("button", { name: "Submit agreement" }).click();
+  await page.getByRole("button", { name: "Pending approval" }).waitFor({ state: "visible" });
+  assert.equal(await page.getByRole("button", { name: "Pending approval" }).isDisabled(), true);
+
+  await context.clearCookies();
+  await page.goto(`${baseUrl}/employee/`);
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+  await page.fill("#login-identifier", "ceo@metaminds.local");
+  await page.fill("#login-password", "Admin@SecurePassword123!");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await completeAuthenticatorChallenge();
+  await page.locator(".side-nav button:has-text('Agreements')").click();
+  await page.getByRole("button", { name: "Review and approve" }).click();
+  await page.screenshot({ path: join(SCREENSHOTS_DIR, "agreement-admin-signoff-viewport.png") });
+  await capture("agreement-admin-signoff.png");
+  await page.getByLabel("Authorized Signatory", { exact: true }).fill("Vijay Meta");
+  await page.getByLabel("Designation", { exact: true }).last().fill("Director");
+  await page.getByLabel("Upload authorized signatory signature").setInputFiles({
+    name: "company-signature.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+  });
+  await page.getByRole("button", { name: "Approve & send to employee" }).click();
+  await page.getByText("Approved", { exact: true }).first().waitFor({ state: "visible" });
+
+  await context.clearCookies();
+  await page.goto(`${baseUrl}/employee/`);
+  await page.locator("#login-identifier").waitFor({ state: "visible" });
+  await page.fill("#login-identifier", agreementEmployeeEmail);
+  await page.fill("#login-password", agreementEmployeePassword);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await completeAuthenticatorChallenge();
+  await page.getByRole("button", { name: `Open ${agreementEmployeeName}'s profile` }).click();
+  await page.getByRole("button", { name: "View approved agreement" }).waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "View approved agreement" }).click();
+  await page.getByRole("heading", { name: "Approved employment agreement" }).waitFor({ state: "visible" });
+  await page.getByText("Vijay Meta · Director").waitFor({ state: "visible" });
 });
