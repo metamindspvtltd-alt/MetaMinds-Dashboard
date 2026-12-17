@@ -42,7 +42,7 @@ import {
   portalNoticeEmail,
   resolveEmailLogoSrc,
 } from "./email-templates.mjs";
-import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_ELAPSED_MINUTES, ATTENDANCE_MAX_ELAPSED_MINUTES } from "./attendance-automation.mjs";
+import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES } from "./attendance-automation.mjs";
 import { employeeSelfService } from "./hr-self-service.mjs";
 import { companyAgreementService } from "./company-agreements.mjs";
 import { clearBootstrapPasswordPending, ensureBootstrapAdminAccount } from "./admin-bootstrap.mjs";
@@ -383,10 +383,7 @@ function settingsObject() {
 }
 
 function attendancePolicyConfigured(settings = settingsObject()) {
-  return settings.attendance_policy_confirmed === "true" &&
-    Number.isInteger(Number(settings.expected_working_minutes)) &&
-    Number(settings.expected_working_minutes) > 0 &&
-    Number(settings.expected_working_minutes) <= 1440;
+  return settings.attendance_policy_confirmed === "true";
 }
 
 function getCompanyHolidaysMap() {
@@ -1486,12 +1483,6 @@ function buildPersonalAttendanceSnapshot(employee, today, settings, holidaysMap,
         ? (attendance.worked_minutes ?? 0)
         : Math.max(0, elapsedSessionMinutes - totalBreakMinutes))
     : null;
-  const automationStart = db.prepare("SELECT activated_at FROM attendance_automation_policy WHERE id = 1").get()?.activated_at;
-  const automationEligible = attendance && automationStart && attendance.check_in >= automationStart;
-  const autoCheckoutAt = automationEligible
-    ? new Date(Date.parse(attendance.check_in) + ATTENDANCE_MAX_ELAPSED_MINUTES * 60_000).toISOString()
-    : null;
-
   const sessionStatus = attendance
     ? (attendance.check_out ? "completed" : (activeBreak ? "on_break" : "active"))
     : null;
@@ -1511,7 +1502,6 @@ function buildPersonalAttendanceSnapshot(employee, today, settings, holidaysMap,
         activeBreakStart: activeBreak?.break_start ?? null,
         activeWorkMinutes: liveWorkedMinutes,
         elapsedSessionMinutes,
-        autoCheckoutAt,
         progress,
       }
     : null;
@@ -1636,16 +1626,12 @@ function buildPersonalAttendanceSnapshot(employee, today, settings, holidaysMap,
     liveAttendance,
     liveWorkedMinutes,
     elapsedSessionMinutes,
-    autoCheckoutAt,
     attendanceTrend,
     attendanceReport,
     attendanceAutomation: {
       standardWorkMinutes: ATTENDANCE_TARGET_MINUTES,
-      warningAfterElapsedMinutes: ATTENDANCE_WARNING_ELAPSED_MINUTES,
-      autoCloseAfterElapsedMinutes: ATTENDANCE_MAX_ELAPSED_MINUTES,
       activeWorkMinutes: liveWorkedMinutes,
       elapsedSessionMinutes,
-      autoCheckoutAt,
     },
     pendingAutoReports: db.prepare(`
       SELECT r.id AS attendanceRecordId, r.attendance_date AS workDate,
@@ -1671,40 +1657,12 @@ function buildDashboard(user, context) {
   const today = currentDateInZone(settings.timezone, undefined, context);
   const holidaysMap = getCompanyHolidaysMap();
   const attendanceDayPolicy = evaluateAttendanceDayPolicy(today, holidaysMap);
-  const expectedMinutes = attendancePolicyConfigured(settings) ? Number(settings.expected_working_minutes) : null;
+  const expectedMinutes = attendancePolicyConfigured(settings) ? ATTENDANCE_TARGET_MINUTES : null;
   const attendancePercentMinutes = expectedMinutes ?? 0;
   if (user.role === "ceo" || user.role === "hr") {
-    const zone = settings.timezone || "Asia/Kolkata";
-    const scheduledStart = settings.scheduled_start || "10:00";
-    const graceMinutes = resolveLateGraceMinutes(settings);
-    const startMinutes = parseTimeMinutes(scheduledStart);
-    const todayAttendanceAll = db.prepare(`
-      SELECT e.id, e.full_name AS name, e.employee_id AS employeeId,
-             u.role, e.employment_type AS employmentType, e.position,
-             d.name AS department, t.name AS team, e.photo_url AS photoUrl,
-             a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes
-      FROM attendance_records a
-      JOIN employees e ON e.id = a.employee_id
-      JOIN users u ON u.id = e.user_id AND u.active = 1
-      LEFT JOIN departments d ON d.id = e.department_id
-      LEFT JOIN teams t ON t.id = e.team_id
-      WHERE a.attendance_date = ?
-      ORDER BY a.check_in ASC
-    `).all(today);
-    const lateArrivals = startMinutes === null ? [] : todayAttendanceAll
-      .map((row) => {
-        const checkInMin = localTimeMinutes(row.checkIn, zone);
-        const lateMinutes = computeLateArrivalMinutes(checkInMin, startMinutes, graceMinutes);
-        return { ...row, lateMinutes, scheduledStart, lateGraceMinutes: graceMinutes };
-      })
-      .filter((row) => row.lateMinutes > 0)
-      .sort((a, b) => b.lateMinutes - a.lateMinutes || a.name.localeCompare(b.name));
-
     return {
       role: user.role,
       today,
-      scheduledStart,
-      lateGraceMinutes: graceMinutes,
       attendanceDayPolicy,
       settings,
       emailConfigured: mailProviderConfiguration().configured,
@@ -1712,7 +1670,6 @@ function buildDashboard(user, context) {
       interns: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE e.employment_type = 'intern' AND u.active = 1").get().value,
       activePeople: activePeopleSummary(today),
       present: db.prepare("SELECT COUNT(*) AS value FROM attendance_records WHERE attendance_date = ?").get(today).value,
-      lateArrivals,
       pendingApplications: db.prepare("SELECT COUNT(*) AS value FROM employee_applications WHERE status = 'pending'").get().value,
       pendingLeaves: db.prepare("SELECT COUNT(*) AS value FROM leave_requests WHERE status = 'pending'").get().value,
       attendanceExceptions: db.prepare("SELECT COUNT(*) AS value FROM attendance_exceptions WHERE attendance_date = ? AND status != 'resolved'").get(today).value,
@@ -1847,6 +1804,11 @@ function buildDashboard(user, context) {
       role: user.role,
       today,
       attendanceDayPolicy,
+      approvedLeaveToday: Boolean(leadEmployee && db.prepare(`
+        SELECT id FROM leave_requests
+        WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ?
+        LIMIT 1
+      `).get(leadEmployee.id, today, today)),
       settings,
       teamMembers: visible.filter((employee) => employee.active).length,
       activePeople: activePeopleSummary(today, employeeIds),
@@ -1896,6 +1858,11 @@ function buildDashboard(user, context) {
     role: user.role,
     today,
     attendanceDayPolicy,
+    approvedLeaveToday: Boolean(db.prepare(`
+      SELECT id FROM leave_requests
+      WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ?
+      LIMIT 1
+    `).get(employee.id, today, today)),
     settings,
     attendance: personal.liveAttendance,
     pendingLeaves: db.prepare("SELECT COUNT(*) AS value FROM leave_requests WHERE employee_id = ? AND status = 'pending'").get(employee.id).value,
@@ -2642,78 +2609,6 @@ function runAutomationTick() {
   });
 }
 
-function runAttendanceExceptions() {
-  const settings = settingsObject();
-  if (!attendancePolicyConfigured(settings)) return;
-  const zone = settings.timezone || "Asia/Kolkata";
-  const today = currentDateInZone(zone);
-  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
-  if (weekday === 0 || isSecondSaturday(today)) return;
-  if (db.prepare("SELECT 1 FROM company_holidays WHERE holiday_date = ?").get(today)) return;
-  const start = settings.scheduled_start || "10:00";
-  const end = settings.scheduled_end || "18:00";
-  const warningHours = Number(settings.absence_warning_hours) || 3;
-  const scheduledStart = localDateTimeToUtc(today, start, zone);
-  const scheduledEnd = localDateTimeToUtc(today, end, zone);
-  const now = Date.now();
-  if (now < scheduledStart.valueOf()) return;
-  const deadline = new Date(scheduledStart.valueOf() + warningHours * 60 * 60 * 1000).toISOString();
-  const hourlyIndex = now < scheduledEnd.valueOf()
-    ? Math.floor((now - scheduledStart.valueOf()) / 3_600_000)
-    : -1;
-  const employees = db.prepare("SELECT e.id, e.full_name, u.id AS userId, u.email FROM employees e JOIN users u ON u.id = e.user_id WHERE u.active = 1 AND e.proposed_joining_date <= ?").all(today);
-  const insertException = db.prepare("INSERT OR IGNORE INTO attendance_exceptions(employee_id, attendance_date, deadline_at) VALUES (?, ?, ?)");
-  const insertReminder = db.prepare("INSERT OR IGNORE INTO attendance_reminders(employee_id, attendance_date, reminder_hour) VALUES (?, ?, ?)");
-  for (const employee of employees) {
-    withTransaction(() => {
-      if (db.prepare("SELECT 1 FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").get(employee.id, today)) return;
-      const approvedLeave = db.prepare(`
-        SELECT 1 FROM leave_requests
-        WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ? LIMIT 1
-      `).get(employee.id, today, today);
-      if (approvedLeave) {
-        db.prepare("UPDATE attendance_exceptions SET status = 'resolved', resolved_at = ? WHERE employee_id = ? AND attendance_date = ? AND status != 'resolved'")
-          .run(timestamp(), employee.id, today);
-        return;
-      }
-      insertException.run(employee.id, today, deadline);
-      const exception = db.prepare("SELECT status FROM attendance_exceptions WHERE employee_id = ? AND attendance_date = ?").get(employee.id, today);
-      if (hourlyIndex >= 0) {
-        const reminder = insertReminder.run(employee.id, today, hourlyIndex);
-        if (reminder.changes === 1) {
-          const reminderTime = new Date(scheduledStart.valueOf() + hourlyIndex * 3_600_000);
-          const timeLabel = new Intl.DateTimeFormat("en", { hour: "numeric", timeZone: zone }).format(reminderTime);
-          notifyUser(employee.userId, "attendance", "Attendance check-in reminder", `You have not checked in. Please check in or contact your manager. Reminder for ${timeLabel}.`);
-          if (hourlyIndex === 0) {
-            queueEmail(employee.email, "Attendance check-in needed", `Your scheduled workday began at ${start}. Please check in or contact your authorized manager.`);
-          }
-        }
-      }
-      if (Date.now() >= Date.parse(deadline) && exception.status === "open") {
-        const updated = db.prepare("UPDATE attendance_exceptions SET status = 'review_required' WHERE employee_id = ? AND attendance_date = ? AND status = 'open'").run(employee.id, today);
-        if (updated.changes === 1) {
-          notifyUser(employee.userId, "attendance", "Attendance exception needs review", "The response deadline has passed. Your absence needs review. No salary deduction is automatic.");
-          queueEmail(employee.email, "Attendance exception needs review", `The response deadline has passed for ${today}. Your absence needs review; no salary deduction is automatic.`);
-          const managers = db.prepare(`
-            SELECT DISTINCT u.id, u.email
-            FROM team_members member
-            JOIN team_members lead ON lead.team_id = member.team_id
-            JOIN employees manager_employee ON manager_employee.id = lead.employee_id
-            JOIN users u ON u.id = manager_employee.user_id
-            WHERE member.employee_id = ? AND u.role = 'team_lead' AND u.active = 1
-          `).all(employee.id);
-          const ceos = db.prepare("SELECT id, email FROM users WHERE role = 'ceo' AND active = 1").all();
-          const approvers = [...new Map([...managers, ...ceos].map((approver) => [approver.id, approver])).values()];
-          for (const approver of approvers) {
-            notifyUser(approver.id, "attendance", "Unapproved absence needs CEO review", `An attendance exception for ${employee.full_name} on ${today} needs review. Any salary treatment requires CEO authorization; no deduction is calculated or applied automatically.`);
-            queueEmail(approver.email, "Unapproved absence needs CEO review", `An attendance exception for ${employee.full_name} on ${today} needs review. Any salary treatment requires CEO authorization; no deduction is calculated or applied automatically.`);
-          }
-        }
-      }
-    });
-  }
-}
-
 function attendanceRecordsFor(user, month, scope = null) {
   if (!/^\d{4}-\d{2}$/.test(month)) fail(400, "Month must use YYYY-MM format.");
   if (user.role === "employee" || scope === "own") {
@@ -2896,48 +2791,11 @@ function previousMonth(month) {
   return new Date(Date.UTC(year, monthNumber - 2, 1)).toISOString().slice(0, 7);
 }
 
-function parseTimeMinutes(value) {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-}
-
-function localTimeMinutes(value, zone) {
-  if (!value) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: zone,
-  }).formatToParts(date);
-  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
-  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
-  return hour * 60 + minute;
-}
-
-const DEFAULT_LATE_GRACE_MINUTES = 15;
-
-function resolveLateGraceMinutes(settings) {
-  const raw = settings?.late_grace_minutes;
-  if (raw === undefined || raw === null || raw === "") return DEFAULT_LATE_GRACE_MINUTES;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.min(120, Math.floor(parsed)) : DEFAULT_LATE_GRACE_MINUTES;
-}
-
-function computeLateArrivalMinutes(checkInMin, startMin, graceMin = DEFAULT_LATE_GRACE_MINUTES) {
-  if (checkInMin === null || startMin === null) return 0;
-  return checkInMin > startMin + graceMin ? Math.max(0, checkInMin - startMin) : 0;
-}
-
-function attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today, graceMinutes = DEFAULT_LATE_GRACE_MINUTES) {
-  const startMinutes = parseTimeMinutes(scheduledStart);
-  const endMinutes = parseTimeMinutes(scheduledEnd);
+function attendanceMonthData(month, records, holidaysMap, expectedMinutes, today) {
   const recordMap = new Map(records.map((record) => [record.date, record]));
   const stats = {
     dayOff: 0,
-    lateClockIn: 0,
-    lateClockOut: 0,
+    overtimeDays: 0,
     noClockOut: 0,
     offTimeQuotaMinutes: 0,
     absent: 0,
@@ -2947,23 +2805,17 @@ function attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, 
   for (const date of monthDateKeys(month)) {
     const policy = evaluateAttendanceDayPolicy(date, holidaysMap);
     const record = recordMap.get(date);
-    const checkInMinutes = localTimeMinutes(record?.check_in, zone);
-    const checkOutMinutes = localTimeMinutes(record?.check_out, zone);
-    const lateMinutes = computeLateArrivalMinutes(checkInMinutes, startMinutes, graceMinutes);
-    const overtimeMinutes = checkOutMinutes !== null && endMinutes !== null
-      ? Math.max(0, checkOutMinutes - endMinutes)
-      : 0;
     const breakMinutes = Number(record?.break_minutes ?? 0);
     let workedMinutesValue = record?.worked_minutes ?? null;
     if (workedMinutesValue === null && record?.check_in && record?.check_out) {
       workedMinutesValue = workedMinutes(record.check_in, record.check_out, breakMinutes);
     }
+    const overtimeMinutes = Math.max(0, (workedMinutesValue ?? 0) - expectedMinutes);
 
     if (!policy.isWorkingDay) stats.dayOff += 1;
     if (policy.isWorkingDay && date <= today && !record) stats.absent += 1;
-    if (record && lateMinutes > 0) stats.lateClockIn += 1;
-    if (record && checkOutMinutes !== null && endMinutes !== null && checkOutMinutes > endMinutes) {
-      stats.lateClockOut += 1;
+    if (record && overtimeMinutes > 0) {
+      stats.overtimeDays += 1;
       stats.offTimeQuotaMinutes += overtimeMinutes;
     }
     if (record && !record.check_out) stats.noClockOut += 1;
@@ -2972,7 +2824,7 @@ function attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, 
     if (!policy.isWorkingDay) status = "day_off";
     else if (date <= today && !record) status = "absent";
     else if (record && !record.check_out) status = "no_clock_out";
-    else if (record && (lateMinutes > 0 || overtimeMinutes > 0)) status = "late";
+    else if (record && overtimeMinutes > 0) status = "overtime";
     else if (record) status = "present";
 
     days.push({
@@ -2987,7 +2839,6 @@ function attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, 
         workingMinutes: Math.max(0, workedMinutesValue ?? 0),
         breakMinutes,
         overtimeMinutes,
-        lateMinutes,
         dayOffMinutes: policy.isWorkingDay ? 0 : expectedMinutes,
       },
     });
@@ -3017,12 +2868,7 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
 
   const settings = settingsObject();
   const zone = settings.timezone || "Asia/Kolkata";
-  const scheduledStart = settings.scheduled_start || "10:00";
-  const scheduledEnd = settings.scheduled_end || "18:00";
-  const graceMinutes = resolveLateGraceMinutes(settings);
-  const expectedMinutes = attendancePolicyConfigured(settings)
-    ? Number(settings.expected_working_minutes)
-    : 480;
+  const expectedMinutes = ATTENDANCE_TARGET_MINUTES;
   const today = currentDateInZone(zone);
   const holidaysMap = getCompanyHolidaysMap();
   const records = db.prepare(`
@@ -3034,16 +2880,13 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
     SELECT attendance_date AS date, check_in, check_out, worked_minutes, break_minutes
     FROM attendance_records WHERE employee_id = ? AND substr(attendance_date, 1, 7) = ?
   `).all(employeeRowId, previous);
-  const currentData = attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today, graceMinutes);
-  const previousData = attendanceMonthData(previous, previousRecords, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today, graceMinutes);
+  const currentData = attendanceMonthData(month, records, holidaysMap, expectedMinutes, today);
+  const previousData = attendanceMonthData(previous, previousRecords, holidaysMap, expectedMinutes, today);
 
   return {
     employee,
     canViewDocuments: user.role === "ceo",
     timezone: zone,
-    scheduledStart,
-    scheduledEnd,
-    lateGraceMinutes: graceMinutes,
     month,
     today,
     previousEmployeeId: visible[visibleIndex - 1]?.id ?? null,
@@ -3212,10 +3055,20 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo");
     const now = timestamp();
     const rows = db.prepare(`
-      SELECT id, email, full_name AS fullName, expires_at AS expiresAt,
-             created_at AS createdAt, used_at AS usedAt, revoked_at AS revokedAt
-      FROM application_invitations
-      ORDER BY id DESC LIMIT 100
+      SELECT i.id, i.email, i.full_name AS fullName, i.expires_at AS expiresAt,
+             i.created_at AS createdAt, i.used_at AS usedAt, i.revoked_at AS revokedAt,
+             e.employee_id AS registeredEmployeeId, e.full_name AS registeredFullName,
+             e.photo_url AS registeredPhotoUrl, e.position AS registeredPosition,
+             d.name AS registeredDepartment, a.position AS applicationPosition,
+             a.department AS applicationDepartment, a.status AS applicationStatus
+      FROM application_invitations i
+      LEFT JOIN users u ON lower(u.email) = lower(i.email)
+      LEFT JOIN employees e ON e.user_id = u.id
+      LEFT JOIN departments d ON d.id = e.department_id
+      LEFT JOIN employee_applications a ON a.id = (
+        SELECT MAX(a2.id) FROM employee_applications a2 WHERE lower(a2.email) = lower(i.email)
+      )
+      ORDER BY i.id DESC LIMIT 100
     `).all();
     return { status: 200, body: rows.map((row) => ({
       ...row,
@@ -4259,10 +4112,7 @@ async function route(req, res, context, body, url) {
       timezone: settings.timezone,
       today,
       attendanceDayPolicy,
-      expectedWorkingMinutes: attendancePolicyConfigured(settings) ? Number(settings.expected_working_minutes) : null,
-      scheduledStart: settings.scheduled_start,
-      scheduledEnd: settings.scheduled_end,
-      absenceWarningHours: Number(settings.absence_warning_hours),
+      expectedWorkingMinutes: attendancePolicyConfigured(settings) ? ATTENDANCE_TARGET_MINUTES : null,
     } };
   }
   if (method === "POST" && path === "/api/attendance/check-in") {
@@ -4278,10 +4128,16 @@ async function route(req, res, context, body, url) {
       fail(403, dayPolicy.message);
     }
 
-    const existingOpen = db.prepare("SELECT id FROM attendance_records WHERE employee_id = ? AND check_out IS NULL LIMIT 1").get(employee.id);
-    if (existingOpen) fail(409, "You are already checked in to an active session. Complete or correct it before checking in again.");
     const now = timestamp();
     return withTransaction(() => {
+      const approvedLeave = db.prepare(`
+        SELECT id FROM leave_requests
+        WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ?
+        LIMIT 1
+      `).get(employee.id, date, date);
+      if (approvedLeave) fail(409, "You have approved leave for today. Ask management to revoke it before checking in.");
+      const existingOpen = db.prepare("SELECT id FROM attendance_records WHERE employee_id = ? AND check_out IS NULL LIMIT 1").get(employee.id);
+      if (existingOpen) fail(409, "You are already checked in to an active session. Complete or correct it before checking in again.");
       try {
         db.prepare("INSERT INTO attendance_records(employee_id, attendance_date, check_in, status) VALUES (?, ?, ?, 'active')").run(employee.id, date, now);
       } catch (error) {
@@ -4715,6 +4571,53 @@ async function route(req, res, context, body, url) {
       FROM leave_requests lr JOIN leave_types lt ON lt.id = lr.leave_type_id WHERE lr.employee_id = ? ORDER BY lr.id DESC
     `).all(employee.id) };
   }
+  const leaveRevoke = path.match(/^\/api\/leave\/(\d+)\/revoke$/);
+  if (method === "POST" && leaveRevoke) {
+    const user = requireUser(context);
+    requireRole(user, "ceo", "hr");
+    const requestId = requiredPositiveInteger(leaveRevoke[1], "Leave request ID");
+    const request = db.prepare("SELECT * FROM leave_requests WHERE id = ? AND status = 'approved'").get(requestId);
+    if (!request) fail(404, "Approved leave request not found.");
+    const reason = body.reason
+      ? requiredString(body.reason, "Revocation reason", 500, 3)
+      : null;
+    const employeeUser = db.prepare(`
+      SELECT u.id, u.email FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = ?
+    `).get(request.employee_id);
+    if (!employeeUser) fail(404, "Employee account for this leave request was not found.");
+    withTransaction(() => {
+      const updated = db.prepare(`
+        UPDATE leave_requests
+        SET status = 'cancelled', reviewed_by = ?, reviewed_at = ?
+        WHERE id = ? AND status = 'approved'
+      `).run(user.user_id, timestamp(), request.id);
+      if (updated.changes !== 1) fail(409, "This approved leave was already changed.");
+      const dateLabel = request.start_date === request.end_date
+        ? request.start_date
+        : `${request.start_date} to ${request.end_date}`;
+      const reasonSuffix = reason ? ` Reason: ${reason}` : "";
+      notifyUser(
+        employeeUser.id,
+        "leave",
+        "Approved leave revoked",
+        `Management revoked your approved leave for ${dateLabel}.${reasonSuffix}`,
+        user.employee_row_id ?? null,
+        {
+          leaveRequestId: request.id,
+          decision: "revoked",
+          startDate: request.start_date,
+          endDate: request.end_date,
+        },
+      );
+      queueEmail(
+        employeeUser.email,
+        "Approved leave revoked",
+        `Management revoked your approved leave for ${dateLabel}.${reasonSuffix} Sign in to the people portal to view your leave calendar.`,
+      );
+      audit(user.user_id, "leave.revoked", "leave_request", request.id);
+    });
+    return { status: 200, body: { ok: true, status: "cancelled" } };
+  }
   const leaveAction = path.match(/^\/api\/leave\/(\d+)\/(approve|reject)$/);
   if (method === "POST" && leaveAction) {
     const user = requireUser(context);
@@ -4750,6 +4653,23 @@ async function route(req, res, context, body, url) {
     const ceoNotes = body.notes ? String(body.notes).slice(0, 500) : null;
     const employeeUser = db.prepare("SELECT u.id, u.email FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = ?").get(request.employee_id);
     withTransaction(() => {
+      if (decision === "approved") {
+        const attendanceConflict = db.prepare(`
+          SELECT attendance_date FROM attendance_records
+          WHERE employee_id = ? AND attendance_date BETWEEN ? AND ?
+          LIMIT 1
+        `).get(request.employee_id, request.start_date, request.end_date);
+        if (attendanceConflict) {
+          fail(409, `Leave cannot be approved because attendance is already recorded on ${attendanceConflict.attendance_date}.`);
+        }
+      }
+      if (decision === "approved" && request.exemption_day) {
+        const alreadyUsed = db.prepare(`SELECT 1 FROM leave_requests
+          WHERE employee_id = ? AND id != ? AND exemption_day = 1 AND status = 'approved'
+            AND substr(start_date, 1, 4) = ? LIMIT 1`
+        ).get(request.employee_id, request.id, request.start_date.slice(0, 4));
+        if (alreadyUsed) fail(409, "The annual one-day personal leave allowance has already been approved for this year.");
+      }
       const leaveUpdate = db.prepare(`
         UPDATE leave_requests
         SET status = ?, pay_treatment = ?, ceo_decision_notes = ?, reviewed_by = ?, reviewed_at = ?
@@ -5161,6 +5081,15 @@ async function route(req, res, context, body, url) {
                  CASE task.status WHEN 'blocked' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'assigned' THEN 2 ELSE 3 END,
                  task.due_date, task.id DESC
       `;
+      if (url.searchParams.get("scope") === "mine") {
+        requireRole(user, "team_lead", "employee");
+        const employee = getEmployeeForUser(user);
+        return { status: 200, body: db.prepare(`
+          ${taskSelect}
+          WHERE task.assigned_to = ?
+          ${taskOrderClause} LIMIT 200
+        `).all(employee.id) };
+      }
       if (user.role === "ceo" || user.role === "hr") {
         return { status: 200, body: db.prepare(`
           ${taskSelect}
@@ -5390,7 +5319,6 @@ async function route(req, res, context, body, url) {
       status: 200,
       body: {
         preferences: {
-          notifyLateArrivals: prefs.notifyLateArrivals !== false,
           notifyLeaveRequests: prefs.notifyLeaveRequests !== false,
           notifyTaskUpdates: prefs.notifyTaskUpdates !== false,
           workdayReminder: prefs.workdayReminder !== false,
@@ -5408,9 +5336,7 @@ async function route(req, res, context, body, url) {
           teamMemberCount,
           branch: company.company_branch || "Head Office",
           timezone: company.timezone || "Asia/Kolkata",
-          scheduledStart: company.scheduled_start || "10:00",
-          scheduledEnd: company.scheduled_end || "18:00",
-          expectedHours: company.expected_working_minutes ? Number(company.expected_working_minutes) / 60 : null,
+          expectedHours: company.attendance_policy_confirmed === "true" ? ATTENDANCE_TARGET_MINUTES / 60 : null,
           attendancePolicyConfirmed: company.attendance_policy_confirmed === "true",
         },
       },
@@ -5419,7 +5345,6 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/account/settings") {
     const user = requireUser(context);
     const nextPrefs = {
-      notifyLateArrivals: Boolean(body.notifyLateArrivals),
       notifyLeaveRequests: Boolean(body.notifyLeaveRequests),
       notifyTaskUpdates: Boolean(body.notifyTaskUpdates),
       workdayReminder: Boolean(body.workdayReminder),
@@ -5601,7 +5526,7 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/settings") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const allowed = new Set(["timezone", "scheduled_start", "scheduled_end", "late_grace_minutes", "expected_working_minutes", "absence_warning_hours", "attendance_policy_confirmed", "company_branch"]);
+    const allowed = new Set(["timezone", "attendance_policy_confirmed", "company_branch"]);
     withTransaction(() => {
     for (const [key, value] of Object.entries(body)) {
       if (!allowed.has(key) || typeof value !== "string") fail(400, "Settings contain an unsupported or invalid value.");
@@ -5614,14 +5539,6 @@ async function route(req, res, context, body, url) {
         } catch {
           fail(400, "Timezone must be a supported IANA timezone.");
         }
-      } else if (["scheduled_start", "scheduled_end"].includes(key) && !/^([01]\d|2[0-3]):[0-5]\d$/.test(sanitized)) {
-        fail(400, `${key} must use 24-hour HH:MM format.`);
-      } else if (key === "late_grace_minutes" && (!/^\d+$/.test(sanitized) || Number(sanitized) < 0 || Number(sanitized) > 120)) {
-        fail(400, "Late arrival grace period must be 0-120 minutes.");
-      } else if (key === "expected_working_minutes" && sanitized && (!/^\d+$/.test(sanitized) || Number(sanitized) < 1 || Number(sanitized) > 1440)) {
-        fail(400, "Expected paid working time must be 1-1440 minutes, or blank until configured.");
-      } else if (key === "absence_warning_hours" && (!/^\d+$/.test(sanitized) || Number(sanitized) < 1 || Number(sanitized) > 24)) {
-        fail(400, "Absence warning period must be 1-24 hours.");
       } else if (key === "attendance_policy_confirmed" && !["true", "false"].includes(sanitized)) {
         fail(400, "Attendance policy confirmation must be true or false.");
       }
@@ -5633,16 +5550,9 @@ async function route(req, res, context, body, url) {
       : currentBeforeConfirm.attendance_policy_confirmed) === "true";
     if (confirmed) {
       const current = settingsObject();
-      const expectedMinutes = Number(current.expected_working_minutes);
-      const startMinutes = Number(current.scheduled_start.slice(0, 2)) * 60 + Number(current.scheduled_start.slice(3, 5));
-      const endMinutes = Number(current.scheduled_end.slice(0, 2)) * 60 + Number(current.scheduled_end.slice(3, 5));
-      if (!Number.isInteger(expectedMinutes) || expectedMinutes < 1 || expectedMinutes > 1440) {
-        fail(400, "Enter the approved expected workday duration before confirming the attendance policy.");
-      }
-      if (endMinutes <= startMinutes) fail(400, "Scheduled end must be later than scheduled start on the same day.");
-    } else if ("attendance_policy_confirmed" in body) {
-      setSetting("expected_working_minutes", "");
+      if (!current.timezone) fail(400, "Choose the company timezone before confirming attendance policy.");
     }
+    setSetting("expected_working_minutes", confirmed ? String(ATTENDANCE_TARGET_MINUTES) : "");
     setSetting("attendance_policy_confirmed", confirmed ? "true" : "false");
     audit(user.user_id, "company.settings_updated", "company_settings", "attendance_policy");
     });
@@ -6161,12 +6071,16 @@ async function route(req, res, context, body, url) {
     const visibleNotifications = notifications.filter((notification) => {
       if (notification.category !== "agreement" || !notification.metadata?.agreementId) return true;
       const agreement = db.prepare(`
-        SELECT a.status
+        SELECT a.status, a.review_status AS reviewStatus
         FROM employee_agreements a
         JOIN employees e ON e.id = a.employee_id
         WHERE a.id = ? AND e.user_id = ?
       `).get(notification.metadata.agreementId, user.user_id);
-      return !agreement || agreement.status !== "sent";
+      if (!agreement) return true;
+      if (notification.metadata.kind === "company_agreement_approved") {
+        return agreement.reviewStatus === "approved";
+      }
+      return agreement.status === "sent" || agreement.status === "pending";
     });
     return {
       status: 200,
@@ -6325,11 +6239,6 @@ try {
   console.error("Startup attendance automation failed", { error: error.code ?? "JOB_ERROR" });
 }
 setInterval(() => {
-  try {
-    runAttendanceExceptions();
-  } catch (error) {
-    console.error("Attendance exception processing failed", { error: error.code ?? "JOB_ERROR" });
-  }
   try {
     runAutomationTick();
   } catch (error) {

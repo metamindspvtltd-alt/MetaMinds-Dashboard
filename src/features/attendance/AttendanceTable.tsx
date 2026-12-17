@@ -17,25 +17,8 @@ export interface AttendanceTableProps {
   onEmployeeClick?: (employeeRowId: number) => void;
 }
 
-const SHIFT_START_MIN = 10 * 60; // 10:00 AM
-const LATE_GRACE_MIN = 15; // 15-minute grace (after 10:15 AM is late)
-const RHYTHM_SLOTS = 20; // 20 x 30m vertical capsules = 10h canvas (10:00 AM -> 8:00 PM)
+const RHYTHM_SLOTS = 20; // 20 x 30m slots show elapsed time from check-in.
 const RHYTHM_CADENCE = [31, 34, 32, 35, 33, 35, 32, 34];
-
-function timeMinutes(value?: string | null, timezone?: string) {
-  if (!value) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    ...(timezone ? { timeZone: timezone } : {}),
-  }).formatToParts(date);
-  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
-  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
-  return hour * 60 + minute;
-}
 
 function CircularProgressRing({ percentage, complete, active }: { percentage: number; complete: boolean; active: boolean }) {
   const size = 48;
@@ -78,16 +61,7 @@ function CircularProgressRing({ percentage, complete, active }: { percentage: nu
   );
 }
 
-type RhythmSlotKind = "idle" | "late" | "work" | "break" | "overtime";
-
-function formatSlotClock(minutesFromMidnight: number): string {
-  const norm = ((minutesFromMidnight % 1440) + 1440) % 1440;
-  const h24 = Math.floor(norm / 60);
-  const m = norm % 60;
-  const suffix = h24 >= 12 ? "pm" : "am";
-  const h12 = h24 % 12 || 12;
-  return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
-}
+type RhythmSlotKind = "idle" | "work" | "break" | "overtime";
 
 type HoveredBarTooltip = {
   index: number;
@@ -103,8 +77,6 @@ type HoveredBarTooltip = {
 function ShiftRhythmChart({
   uid,
   isLive,
-  startMinutes,
-  lateMinutes,
   workingMinutes,
   breakMinutes,
   overtimeMinutes,
@@ -114,8 +86,6 @@ function ShiftRhythmChart({
 }: {
   uid: string;
   isLive: boolean;
-  startMinutes: number | null;
-  lateMinutes: number;
   workingMinutes: number;
   breakMinutes: number;
   overtimeMinutes: number;
@@ -131,17 +101,7 @@ function ShiftRhythmChart({
   const barW = 10.5;
   const barOffsetX = (pitch - barW) / 2;
 
-  const isEveningShift = startMinutes !== null && startMinutes >= 17 * 60;
-  const lateSlots = !isEveningShift && lateMinutes > 0
-    ? Math.max(1, Math.min(8, Math.round(lateMinutes / 30)))
-    : 0;
-  const startSlot = startMinutes === null
-    ? 0
-    : isEveningShift
-    ? Math.max(8, RHYTHM_SLOTS - Math.max(1, Math.round((workingMinutes + overtimeMinutes + breakMinutes) / 30)))
-    : lateSlots > 0
-    ? lateSlots
-    : Math.max(0, Math.min(RHYTHM_SLOTS - 2, Math.floor(Math.max(0, startMinutes - SHIFT_START_MIN) / 30)));
+  const startSlot = 0;
 
   const activeWorkSlots = workingMinutes > 0 ? Math.max(1, Math.round(workingMinutes / 30)) : 0;
   const otSlots = overtimeMinutes > 0 ? Math.max(1, Math.round(overtimeMinutes / 30)) : 0;
@@ -166,20 +126,15 @@ function ShiftRhythmChart({
     let kind: RhythmSlotKind = "idle";
     let height = 7;
 
-    if (startMinutes !== null) {
-      if (i < lateSlots) {
-        kind = "late";
-        height = 15;
-      } else if (breakStartIdx >= 0 && i >= breakStartIdx && i < breakEndIdx) {
-        kind = "break";
-        height = 20;
-      } else if (i >= startSlot && i < workEndIdx) {
-        kind = "work";
-        height = RHYTHM_CADENCE[i % RHYTHM_CADENCE.length];
-      } else if (otSlots > 0 && i >= workEndIdx && i < otEndIdx) {
-        kind = "overtime";
-        height = 40;
-      }
+    if (breakStartIdx >= 0 && i >= breakStartIdx && i < breakEndIdx) {
+      kind = "break";
+      height = 20;
+    } else if (i >= startSlot && i < workEndIdx && workingMinutes > 0) {
+      kind = "work";
+      height = RHYTHM_CADENCE[i % RHYTHM_CADENCE.length];
+    } else if (otSlots > 0 && i >= workEndIdx && i < otEndIdx) {
+      kind = "overtime";
+      height = 40;
     }
 
     slots.push({ kind, height, isTip: isLive && i === lastFilledIdx && kind !== "idle" });
@@ -187,13 +142,10 @@ function ShiftRhythmChart({
 
   const workGradId = `${uid}-work`;
   const otGradId = `${uid}-ot`;
-  const targetLineX = 16 * pitch; // 6:00 PM = 8h standard milestone boundary
+  const targetLineX = 16 * pitch;
 
   function barInfoFor(index: number, kind: RhythmSlotKind) {
-    const slotStartMin = SHIFT_START_MIN + index * 30;
-    const slotWindow = isEveningShift && kind !== "idle"
-      ? `Shift ${checkInLabel} – ${checkOutLabel}`
-      : `${formatSlotClock(slotStartMin)} – ${formatSlotClock(slotStartMin + 30)}`;
+    const slotWindow = `${index * 30}–${(index + 1) * 30} min after check-in`;
     if (kind === "work") {
       return {
         headline: isLive ? "Active work" : "Working",
@@ -213,13 +165,6 @@ function ShiftRhythmChart({
         headline: "Overtime (>8h)",
         slotWindow,
         detail: `+${durationLabel(overtimeMinutes)} beyond standard 8h target`,
-      };
-    }
-    if (kind === "late") {
-      return {
-        headline: "Late arrival",
-        slotWindow,
-        detail: `Checked in ${checkInLabel} (+${lateMinutes}m after 10:00 am)`,
       };
     }
     return {
@@ -310,8 +255,6 @@ function ShiftRhythmChart({
               ? `url(#${otGradId})`
               : slot.kind === "break"
               ? "#f59e0b"
-              : slot.kind === "late"
-              ? "#fb7185"
               : "#e2e8f0";
 
           return (
@@ -340,9 +283,6 @@ function ShiftRhythmChart({
                 fill={fill}
                 fillOpacity={slot.kind === "idle" && !isHovered ? 0.72 : 1}
               />
-              {slot.kind === "late" && (
-                <rect x={x} y={y} width={barW} height="3.5" rx="1.75" fill="#dc2626" />
-              )}
               {slot.isTip && (
                 <circle
                   cx={x + barW / 2}
@@ -410,13 +350,13 @@ export function AttendanceTable({
         {!own && <span role="columnheader">Staff member</span>}
         <span role="columnheader">Date</span>
         <span role="columnheader" className="att-timeline-colhead">
-          <span>Shift Timeline (10a–6p)</span>
+          <span>Work timeline (8h target)</span>
           <span className="att-hour-ruler" aria-hidden="true">
-            <span>10a</span>
-            <span>12p</span>
-            <span>2p</span>
-            <span>4p</span>
-            <span>6p</span>
+            <span>Start</span>
+            <span>2h</span>
+            <span>4h</span>
+            <span>6h</span>
+            <span>8h</span>
           </span>
         </span>
         <span role="columnheader">Check in</span>
@@ -429,7 +369,6 @@ export function AttendanceTable({
         <span><i className="att-dot is-work" /> Working</span>
         <span><i className="att-dot is-break" /> Break</span>
         <span><i className="att-dot is-overtime" /> Overtime (&gt;8h)</span>
-        <span><i className="att-dot is-late" /> Late (&gt;10:15 AM)</span>
       </div>
 
       <div className="attendance-board-scroll">
@@ -453,11 +392,6 @@ export function AttendanceTable({
           const percentage = row.progress?.percentage ?? calculatedPercentage;
           const complete = row.progress?.complete ?? (!isLive && percentage >= 100);
 
-          const startMinutes = timeMinutes(row.checkIn, timezone);
-          const lateMinutes = startMinutes !== null && startMinutes > SHIFT_START_MIN + LATE_GRACE_MIN
-            ? startMinutes - SHIFT_START_MIN
-            : 0;
-
           const overtimeMinutes = Math.max(0, effectiveWorked - expectedMinutes);
           const workingMinutes = Math.max(0, effectiveWorked - overtimeMinutes);
 
@@ -467,7 +401,6 @@ export function AttendanceTable({
             `Working: ${durationLabel(workingMinutes)}`,
             breakMinutes > 0 ? `Break: ${durationLabel(breakMinutes)}` : null,
             overtimeMinutes > 0 ? `Overtime: ${durationLabel(overtimeMinutes)}` : null,
-            lateMinutes > 0 ? `Late check-in (+${lateMinutes}m after 10:00 AM)` : null,
           ].filter(Boolean).join(" · ");
 
           return (
@@ -502,16 +435,14 @@ export function AttendanceTable({
               )}
               <div className="attendance-board-date" role="cell">
                 <strong>{formatDate(row.date)}</strong>
-                <small className={isLive ? "is-live-text" : lateMinutes > 0 ? "is-late-text" : ""}>
-                  {isLive ? "In progress" : lateMinutes > 0 ? `Completed · +${lateMinutes}m late` : "Completed"}
+                <small className={isLive ? "is-live-text" : ""}>
+                  {isLive ? "In progress" : "Completed"}
                 </small>
               </div>
               <div className="attendance-board-timeline" role="cell">
                 <ShiftRhythmChart
                   uid={`${baseUid}-${rowIndex}`}
                   isLive={isLive}
-                  startMinutes={startMinutes}
-                  lateMinutes={lateMinutes}
                   workingMinutes={workingMinutes}
                   breakMinutes={breakMinutes}
                   overtimeMinutes={overtimeMinutes}

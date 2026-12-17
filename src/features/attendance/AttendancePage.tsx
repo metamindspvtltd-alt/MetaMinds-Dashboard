@@ -356,7 +356,7 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
             <StatCard
               label="Expected hours"
               value={expectedLabel}
-              detail={expectedMinutes ? "10:00 AM – 6:00 PM shift" : "Confirm paid hours and breaks"}
+              detail={expectedMinutes ? "Flexible check-in · 8 active work hours" : "Confirm attendance policy"}
               icon={<CircleHelp size={20} />}
               tone="tone-amber"
             />

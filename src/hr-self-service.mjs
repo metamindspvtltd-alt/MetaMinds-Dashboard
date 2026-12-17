@@ -88,7 +88,11 @@ export function employeeSelfService({
   }
   if (method === "POST" && path === "/api/me/profile/photo") {
     const targetEmployee = user.role === "ceo" ? null : getEmployeeForUser(user);
-    const photoUrl = validateProfilePhoto(body.photoUrl ?? null, fail);
+    if (typeof body.photoUrl !== "string" || !body.photoUrl.trim()) {
+      fail(400, "A profile photo is required. Upload an image instead of removing it.");
+    }
+    const photoUrl = validateProfilePhoto(body.photoUrl, fail);
+    if (!photoUrl) fail(400, "A profile photo is required.");
     withTransaction(() => {
       const employee = targetEmployee ?? ensureEmployeeForProfile();
       db.prepare("UPDATE employees SET photo_url = ? WHERE id = ?").run(photoUrl, employee.id);
@@ -195,6 +199,10 @@ export function employeeSelfService({
     const workingDays=countWorkingDays(startDate,endDate,holidays);
     if (workingDays<1) fail(400,"The selected period has no working days.");
     const result=withTransaction(()=>{
+      const attendanceConflict=db.prepare(`SELECT attendance_date FROM attendance_records
+        WHERE employee_id=? AND attendance_date BETWEEN ? AND ? LIMIT 1`
+      ).get(employee.id,startDate,endDate);
+      if(attendanceConflict) fail(409,`Attendance is already recorded on ${attendanceConflict.attendance_date}; leave requests cannot include that date.`);
       const overlap=db.prepare(`SELECT 1 FROM leave_requests
         WHERE employee_id=? AND status IN ('pending','approved') AND start_date<=? AND end_date>=?
         LIMIT 1`).get(employee.id,endDate,startDate);
@@ -206,15 +214,15 @@ export function employeeSelfService({
       db.prepare("INSERT OR IGNORE INTO leave_types(name,paid,active) VALUES ('Personal leave request',0,1)").run();
       const categoryRow=db.prepare("SELECT id FROM leave_types WHERE name='Personal leave request' AND active=1").get();
       if(!categoryRow) fail(503,"Personal leave policy is not configured.");
-      const status=exemption?"approved":"pending";
+      const status="pending";
       const reason=details?`${labels[category]}: ${details}`:labels[category];
       const inserted=db.prepare(`INSERT INTO leave_requests
         (employee_id,leave_type_id,start_date,end_date,reason,working_days_count,
          pay_treatment,requires_ceo_approval,excess_days,policy_mode,reason_category,exemption_day,status)
-        VALUES (?,?,?,?,?,?,NULL,?,0,'personal',?,?,?)`
-      ).run(employee.id,categoryRow.id,startDate,endDate,reason,workingDays,exemption?0:1,category,exemption?1:0,status);
+        VALUES (?,?,?,?,?,?,NULL,1,0,'personal',?,?,?)`
+      ).run(employee.id,categoryRow.id,startDate,endDate,reason,workingDays,category,exemption?1:0,status);
       const id=Number(inserted.lastInsertRowid);
-      audit(user.user_id,exemption?"leave.annual_exemption_applied":"leave.personal_requested","leave_request",id);
+      audit(user.user_id,"leave.personal_requested","leave_request",id);
 
       const dateText=startDate===endDate?startDate:`${startDate} to ${endDate}`;
       const dayUnit=workingDays===1?"working day":"working days";
@@ -231,16 +239,14 @@ export function employeeSelfService({
       const empBadge=employee.employee_id?` (${employee.employee_id})`:"";
       const detailSuffix=details?` — ${details}`:"";
 
-      if(exemption){
-        notifyUser(
-          user.user_id,
-          "leave",
-          "Annual exemption recorded",
-          `Your annual exemption day (${labels[category]}) on ${dateText} has been recorded.`,
-          employee.id,
-          leaveMeta,
-        );
-      }
+      notifyUser(
+        user.user_id,
+        "leave",
+        "Leave request submitted",
+        `Your leave request for ${dateText} is awaiting CEO approval.`,
+        employee.id,
+        leaveMeta,
+      );
 
       const recipientUsers=new Map();
       for(const reviewer of db.prepare("SELECT id, email, role FROM users WHERE role IN ('ceo', 'hr') AND active=1").all()){
@@ -259,14 +265,10 @@ export function employeeSelfService({
       }
 
       for(const recipient of recipientUsers.values()){
-        const titleText=exemption
-          ?"Leave exemption logged"
-          :recipient.role==="ceo"
+        const titleText=recipient.role==="ceo"
           ?"Personal leave awaiting CEO approval"
           :"Team leave request submitted";
-        const msgText=exemption
-          ?`${employee.full_name}${empBadge} applied for a 1-day annual exemption (${labels[category]}) on ${dateText}${detailSuffix}.`
-          :`${employee.full_name}${empBadge} requested ${labels[category]} for ${dateText} (${workingDays} ${dayUnit})${detailSuffix}.`;
+        const msgText=`${employee.full_name}${empBadge} requested ${labels[category]} for ${dateText} (${workingDays} ${dayUnit})${detailSuffix}.`;
         notifyUser(recipient.id,"leave",titleText,msgText,employee.id,leaveMeta);
         if((recipient.role==="ceo" || recipient.role==="hr") && recipient.email){
           queueEmail(

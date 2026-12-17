@@ -30,6 +30,7 @@ import { CompanyAgreementDialog } from "../agreements/CompanyAgreementDialog";
 type CompanyAgreementDocument = {
   id: number;
   status: "sent" | "pending" | "done" | "expired";
+  reviewStatus: "submitted" | "approved";
   sentAt: string;
   deadlineStartedAt: string | null;
   dueAt: string | null;
@@ -57,8 +58,7 @@ type DetailEmployee = {
 
 type DetailStats = {
   dayOff: number;
-  lateClockIn: number;
-  lateClockOut: number;
+  overtimeDays: number;
   noClockOut: number;
   offTimeQuotaMinutes: number;
   absent: number;
@@ -66,7 +66,7 @@ type DetailStats = {
 
 type DetailDay = {
   date: string;
-  status: "upcoming" | "day_off" | "absent" | "no_clock_out" | "late" | "present";
+  status: "upcoming" | "day_off" | "absent" | "no_clock_out" | "overtime" | "present";
   policyReason: string;
   holidayName: string | null;
   clockIn: string | null;
@@ -76,7 +76,6 @@ type DetailDay = {
     workingMinutes: number;
     breakMinutes: number;
     overtimeMinutes: number;
-    lateMinutes: number;
     dayOffMinutes: number;
   };
 };
@@ -85,8 +84,6 @@ type DetailResponse = {
   employee: DetailEmployee;
   canViewDocuments?: boolean;
   timezone: string;
-  scheduledStart: string;
-  scheduledEnd: string;
   month: string;
   today: string;
   previousEmployeeId: number | null;
@@ -152,9 +149,9 @@ function formatMinClock(totalMin: number): string {
 
 function Timeline({ day, timezone }: { day: DetailDay; timezone: string }) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const axisLabels = ["10:00", "12:00", "14:00", "16:00", "18:00", "20:00", "22:00", "00:00"];
-  const axisStart = 10 * 60; // 10:00 AM
-  const axisSpan = 14 * 60; // 10:00 -> 24:00 (840 mins)
+  const axisLabels = ["00:00", "06:00", "12:00", "18:00", "24:00"];
+  const axisStart = 0;
+  const axisSpan = 24 * 60;
 
   const toPct = (mins: number) => Math.max(0, Math.min(100, ((mins - axisStart) / axisSpan) * 100));
 
@@ -189,36 +186,15 @@ function Timeline({ day, timezone }: { day: DetailDay; timezone: string }) {
     });
   } else if (day.clockIn) {
     const inMinRaw = localMinutesOfDay(day.clockIn, timezone) ?? axisStart;
-    const outMinRaw = localMinutesOfDay(day.clockOut, timezone);
-    const lateMins = day.timeline.lateMinutes > 0 ? day.timeline.lateMinutes : 0;
-    const workStartMin = Math.max(axisStart, inMinRaw);
-
-    if (lateMins > 0) {
-      const lateEndPct = toPct(workStartMin);
-      if (lateEndPct > 0.5) {
-        bars.push({
-          key: "late",
-          label: "Late",
-          className: "img4-seg-late",
-          leftPct: 0,
-          widthPct: Math.max(3, lateEndPct),
-          durationMins: lateMins,
-          timeRange: `10:00 – ${formatMinClock(inMinRaw)}`,
-        });
-      }
-    }
+    const workStartMin = inMinRaw;
 
     const totalWork = Math.max(0, day.timeline.workingMinutes);
     const breakMins = Math.max(0, day.timeline.breakMinutes);
     const overtimeMins = Math.max(0, day.timeline.overtimeMinutes);
     const regularWork = Math.max(0, totalWork - overtimeMins);
 
-    // If session is live (no clock-out), project elapsed minutes up to current time
-    const nowMin = localMinutesOfDay(new Date().toISOString(), timezone) ?? workStartMin + 60;
-    const effectiveEnd = outMinRaw ?? Math.max(workStartMin + 30, nowMin);
-
     if (regularWork > 0 || !day.clockOut) {
-      const regSpan = day.clockOut ? regularWork : Math.max(30, effectiveEnd - workStartMin - breakMins);
+      const regSpan = Math.max(0, regularWork);
       if (breakMins > 0 && regSpan > 40) {
         const firstHalf = Math.round(regSpan * 0.52);
         const secondHalf = Math.max(0, regSpan - firstHalf);
@@ -416,7 +392,9 @@ export function EmployeeAttendanceDetail({
         api<{ agreements: CompanyAgreementDocument[] }>(`/api/employees/${employeeId}/company-agreements`),
       ]);
       setDocsList(response.documents ?? []);
-      setCompanyAgreements(agreementsResponse.agreements.filter((agreement) => agreement.status === "done"));
+      setCompanyAgreements(agreementsResponse.agreements.filter((agreement) =>
+        agreement.status === "done" && agreement.reviewStatus === "approved",
+      ));
     } catch (cause) {
       setDocsError(cause instanceof Error ? cause.message : "Could not load employee documents.");
     } finally {
@@ -496,8 +474,7 @@ export function EmployeeAttendanceDetail({
 
   const statCards = detail ? [
     { label: "Day off", current: detail.stats.current.dayOff, previous: detail.stats.previous.dayOff, minutes: false },
-    { label: "Late clock-in", current: detail.stats.current.lateClockIn, previous: detail.stats.previous.lateClockIn, minutes: false },
-    { label: "Late clock-out", current: detail.stats.current.lateClockOut, previous: detail.stats.previous.lateClockOut, minutes: false },
+    { label: "Overtime days", current: detail.stats.current.overtimeDays, previous: detail.stats.previous.overtimeDays, minutes: false },
     { label: "No clock-out", current: detail.stats.current.noClockOut, previous: detail.stats.previous.noClockOut, minutes: false },
     { label: "Off time quota", current: detail.stats.current.offTimeQuotaMinutes, previous: detail.stats.previous.offTimeQuotaMinutes, minutes: true },
     { label: "Absent", current: detail.stats.current.absent, previous: detail.stats.previous.absent, minutes: false },
@@ -654,7 +631,7 @@ export function EmployeeAttendanceDetail({
             <div><small>Department</small><strong>{detail.employee.department || "Unassigned"}</strong></div>
             <div><small>Team</small><strong>{detail.employee.team || "Unassigned"}</strong></div>
             <div><small>Employment Type</small><strong style={{ textTransform: "capitalize" }}>{detail.employee.employmentType}</strong></div>
-            <div><small>Scheduled Shift</small><strong>{detail.scheduledStart} – {detail.scheduledEnd} ({detail.timezone})</strong></div>
+            <div><small>Daily target</small><strong>8 active work hours</strong></div>
           </div>
         )}
 
@@ -819,7 +796,7 @@ export function EmployeeAttendanceDetail({
                   options={[
                     { value: "all", label: "All Status" },
                     { value: "present", label: "Present" },
-                    { value: "late", label: "Late" },
+                    { value: "overtime", label: "Overtime" },
                     { value: "no_clock_out", label: "No clock-out" },
                     { value: "day_off", label: "Day off" },
                     { value: "absent", label: "Absent" },

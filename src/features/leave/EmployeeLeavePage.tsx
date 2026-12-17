@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Clock3, ShieldCheck, Send, Umbrella } from "lucide-react";
-import type { Leave, NotifyFn, User } from "../../types";
+import type { Attendance, Leave, NotifyFn, User } from "../../types";
 import { api, formatDate } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { CustomDatePicker } from "../../components/ui/CustomDatePicker";
@@ -71,6 +71,7 @@ export function EmployeeLeavePage({ user, notify }: {
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [observances, setObservances] = useState<Observance[]>([]);
   const [today, setToday] = useState("");
+  const [hasCheckedInToday, setHasCheckedInToday] = useState(false);
   const [companyTimezone, setCompanyTimezone] = useState("Asia/Kolkata");
   const [calendarInitialized, setCalendarInitialized] = useState(false);
   const [quota, setQuota] = useState<Quota|null>(null);
@@ -82,13 +83,15 @@ export function EmployeeLeavePage({ user, notify }: {
 
   const load = useCallback(async ()=>{
     try {
-      const [requests, calendar, yearlyQuota] = await Promise.all([
+      const [requests, calendar, yearlyQuota, attendanceRows] = await Promise.all([
         api<Leave[]>("/api/leave"),
         api<CompanyCalendar>("/api/company-calendar"),
         api<Quota>("/api/personal-leave/quota"),
+        api<Attendance[]>("/api/attendance?scope=own"),
       ]);
       setRows(requests);setHolidays(calendar.holidays);
       setObservances(calendar.observances);setToday(calendar.today);
+      setHasCheckedInToday(attendanceRows.some((row) => row.date === calendar.today));
       setCompanyTimezone(calendar.timezone);
       setQuota(yearlyQuota);
       setError("");
@@ -101,9 +104,13 @@ export function EmployeeLeavePage({ user, notify }: {
     let active = true;
     async function refreshToday() {
       try {
-        const latest = await api<CompanyCalendar>("/api/company-calendar");
+        const [latest, attendanceRows] = await Promise.all([
+          api<CompanyCalendar>("/api/company-calendar"),
+          api<Attendance[]>("/api/attendance?scope=own"),
+        ]);
         if (!active) return;
         setToday(latest.today);
+        setHasCheckedInToday(attendanceRows.some((row) => row.date === latest.today));
         setCompanyTimezone(latest.timezone);
         setHolidays(latest.holidays);
         setObservances(latest.observances);
@@ -146,7 +153,7 @@ export function EmployeeLeavePage({ user, notify }: {
   const leaveDays = useMemo(()=>{
     const map=new Map<string,Leave[]>();
     for(const row of rows){
-      if(row.status==="rejected") continue;
+      if(row.status==="rejected" || row.status==="cancelled") continue;
       const cursor=new Date(`${row.startDate}T12:00:00Z`);
       const end=new Date(`${row.endDate}T12:00:00Z`);
       for(let i=0;i<370&&cursor<=end;i++,cursor.setUTCDate(cursor.getUTCDate()+1)){
@@ -168,6 +175,10 @@ export function EmployeeLeavePage({ user, notify }: {
   },[month]);
   const requestWorkingDays=form.startDate&&form.endDate?
     calculateWorkingDaysClient(form.startDate,form.endDate,new Set(holidays.map(x=>x.holidayDate))):0;
+  const checkedInLeaveConflict = Boolean(
+    hasCheckedInToday && today && form.startDate && form.endDate &&
+    form.startDate <= today && form.endDate >= today
+  );
   const chosen=selectedDate?{holiday:holidayMap.get(selectedDate),observances:observanceMap.get(selectedDate)||[],leaves:leaveDays.get(selectedDate)||[]}:null;
 
   async function submit(event:FormEvent){
@@ -214,9 +225,19 @@ export function EmployeeLeavePage({ user, notify }: {
                 <label>To date<CustomDatePicker required value={form.endDate} minDate={form.startDate||undefined} onChange={value=>setForm({...form,endDate:value})} placeholder="End date"/></label>
               </div>
               {requestWorkingDays>0&&<p className="hub-workdays-preview">{requestWorkingDays} scheduled working day(s) requested. {requestWorkingDays===1&&quota?.remaining?"Eligible for your annual exemption.":"Requires CEO approval."}</p>}
+              {hasCheckedInToday && (
+                <p className="notice notice-info compact-notice" role="status">
+                  Attendance is already recorded for today. Leave requests cannot include {formatDate(today)}.
+                </p>
+              )}
+              {checkedInLeaveConflict && (
+                <p className="form-error-banner" role="alert">
+                  This date range includes a day you have already checked in. Remove today from the leave request.
+                </p>
+              )}
               <div className="hub-save-actions">
                 <Button variant="secondary" type="button" onClick={()=>setForm({reasonCategory:"",details:"",startDate:"",endDate:""})}>Clear</Button>
-                <Button type="submit" disabled={submitting||requestWorkingDays===0}><Send size={15}/> {submitting?"Submitting…":"Submit Request"}</Button>
+                <Button type="submit" disabled={submitting||requestWorkingDays===0||checkedInLeaveConflict}><Send size={15}/> {submitting?"Submitting…":"Submit Request"}</Button>
               </div>
             </form>
           </section>
@@ -226,7 +247,7 @@ export function EmployeeLeavePage({ user, notify }: {
             {rows.length? <div className="hub-request-list">
               {rows.map(row=><div key={row.id} className="hub-request-row">
                 <div><strong>{row.reason}</strong><small>{formatDate(row.startDate)} – {formatDate(row.endDate)}</small></div>
-                <span className={`hub-request-status ${row.status}`}>{row.exemptionDay?"Exemption · ":""}{row.status}</span>
+                <span className={`hub-request-status ${row.status}`}>{row.exemptionDay?"Exemption · ":""}{row.status==="cancelled"?"revoked":row.status}</span>
               </div>)}
             </div>:<div className="hub-empty-state"><CalendarDays size={40}/><h3>No leave requests yet</h3>
               <p>Your personal leaves and CEO decisions will appear here when you apply.</p></div>}
