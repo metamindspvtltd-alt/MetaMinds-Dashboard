@@ -3119,7 +3119,21 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
     "Sidebar profile text should have sufficient contrast on the dark navigation.",
   );
 
-  const employeeId = db.prepare("SELECT id FROM employees WHERE employee_id = 'MM-2026-0001'").get().id;
+  const agreementEmployeeName = "Agreement Flow Employee";
+  const agreementEmployeeEmail = "agreement-flow@metaminds.local";
+  const agreementEmployeePassword = "Agreement@SecurePassword123!";
+  const agreementEmployeeUserId = db.prepare(`
+    INSERT INTO users(email, password_hash, role, active)
+    VALUES (?, ?, 'employee', 1)
+    RETURNING id
+  `).get(agreementEmployeeEmail, hashPassword(agreementEmployeePassword)).id;
+  const employeeId = db.prepare(`
+    INSERT INTO employees (
+      user_id, employee_id, full_name, employment_type, position,
+      department_id, team_id, proposed_joining_date
+    ) VALUES (?, ?, ?, 'employee', 'Software Engineer', 1, 1, '2026-10-01')
+    RETURNING id
+  `).get(agreementEmployeeUserId, "MM-AGREEMENT-0001", agreementEmployeeName).id;
   const pdfDataUrl = `data:application/pdf;base64,${Buffer.from("%PDF-1.4\n%%EOF\n").toString("base64")}`;
   const csrf = await page.evaluate(async () => (await (await fetch("/api/auth/me")).json()).csrfToken);
   const templatesResponse = await page.evaluate(async ({ csrfToken, pdf }) => {
@@ -3144,7 +3158,7 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
     });
     return { status: response.status, payload: await response.json() };
   }, { csrfToken: csrf, id: employeeId });
-  assert.equal(assignmentResponse.status, 201);
+  assert.equal(assignmentResponse.status, 201, JSON.stringify(assignmentResponse.payload));
 
   await page.locator(".side-nav button:has-text('Agreements')").click();
   await page.getByRole("heading", { name: "Agreement status by team member" }).waitFor({ state: "visible" });
@@ -3160,11 +3174,11 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   await context.clearCookies();
   await page.goto(`${baseUrl}/employee/`);
   await page.locator("#login-identifier").waitFor({ state: "visible" });
-  await page.fill("#login-identifier", "worker@metaminds.local");
-  await page.fill("#login-password", "Employee@SecurePassword123!");
+  await page.fill("#login-identifier", agreementEmployeeEmail);
+  await page.fill("#login-password", agreementEmployeePassword);
   await page.getByRole("button", { name: "Sign in" }).click();
   await completeAuthenticatorChallenge();
-  await page.getByRole("button", { name: "Open Arjun Sharma's profile" }).click();
+  await page.getByRole("button", { name: `Open ${agreementEmployeeName}'s profile` }).click();
   await page.getByRole("heading", { name: "Company Agreements" }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Review agreement" }).click();
   await page.getByRole("heading", { name: "EMPLOYEE EMPLOYMENT AGREEMENT", exact: true }).waitFor({ state: "visible" });
@@ -3204,11 +3218,11 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   await context.clearCookies();
   await page.goto(`${baseUrl}/employee/`);
   await page.locator("#login-identifier").waitFor({ state: "visible" });
-  await page.fill("#login-identifier", "worker@metaminds.local");
-  await page.fill("#login-password", "Employee@SecurePassword123!");
+  await page.fill("#login-identifier", agreementEmployeeEmail);
+  await page.fill("#login-password", agreementEmployeePassword);
   await page.getByRole("button", { name: "Sign in" }).click();
   await completeAuthenticatorChallenge();
-  await page.getByRole("button", { name: "Open Arjun Sharma's profile" }).click();
+  await page.getByRole("button", { name: `Open ${agreementEmployeeName}'s profile` }).click();
   await page.getByRole("button", { name: "View approved agreement" }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "View approved agreement" }).click();
   await page.getByRole("heading", { name: "Approved employment agreement" }).waitFor({ state: "visible" });
