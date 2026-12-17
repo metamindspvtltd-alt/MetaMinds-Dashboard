@@ -1366,7 +1366,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                     <select required value={form.internDesignation} onChange={(event) => update("internDesignation", event.target.value)}>
                       <option value="">Choose designation</option>
                       {[
-                        "CEO",
+                        "HR",
                         "Manager",
                         "HR",
                         "Frontend TL",

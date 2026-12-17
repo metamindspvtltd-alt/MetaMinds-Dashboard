@@ -285,7 +285,7 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                             </Button>
                           </div>
                         ) : (
-                          <span className="muted-cell">Awaiting CEO decision</span>
+                          <span className="muted-cell">Awaiting HR decision</span>
                         )
                       ) : row.status === "approved" && (user.role === "ceo" || user.role === "hr") ? (
                         <Button

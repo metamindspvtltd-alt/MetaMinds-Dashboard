@@ -394,7 +394,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
           <div className="apps-kpi-icon tone-green"><ShieldCheck size={19} /></div>
           <div>
             <span>Approval authority</span>
-            <strong>CEO Only</strong>
+            <strong>HR Only</strong>
             <small>Encrypted KYC &amp; ID assignment</small>
           </div>
         </div>
@@ -488,35 +488,34 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                     <td><StatusPill status={row.status === "used" ? "registered" : row.status} /></td>
                     <td>{formatDate(row.expiresAt)}</td>
                     <td>
-                      {row.status === "active" ? (
-                        <div className="hub-save-actions">
-                          <button type="button" className="inline-link" onClick={() => void resendInvitation(row.id)}>
-                            Resend email
-                          </button>
-                          <button
-                            type="button"
-                            className="inline-link is-danger-link invite-revoke-button"
-                            aria-label={`Revoke invitation for ${row.fullName}`}
-                            title={`Revoke invitation for ${row.fullName}`}
-                            onClick={() => void revokeInvitation(row.id)}
-                          >
-                            <Trash2 size={18} aria-hidden="true" />
-                          </button>
-                        </div>
-                      ) : (row.status === "revoked" || row.status === "expired") ? (
-                        <div className="hub-save-actions">
-                          <button
-                            type="button"
-                            className="inline-link is-danger-link invite-delete-button"
-                            disabled={deletingInviteId === row.id}
-                            aria-label={`Delete invitation for ${row.fullName}`}
-                            title={`Delete invitation for ${row.fullName}`}
-                            onClick={() => void deleteInvitation(row.id)}
-                          >
-                            <Trash2 size={18} aria-hidden="true" />
-                          </button>
-                        </div>
-                      ) : null}
+                      <div className="hub-save-actions">
+                        {row.status === "active" && (
+                          <>
+                            <button type="button" className="inline-link" onClick={() => void resendInvitation(row.id)}>
+                              Resend email
+                            </button>
+                            <button
+                              type="button"
+                              className="inline-link is-danger-link invite-revoke-button"
+                              aria-label={`Revoke invitation for ${row.fullName}`}
+                              title={`Revoke invitation for ${row.fullName}`}
+                              onClick={() => void revokeInvitation(row.id)}
+                            >
+                              <X size={18} aria-hidden="true" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className="inline-link is-danger-link invite-delete-button"
+                          disabled={deletingInviteId === row.id}
+                          aria-label={`Delete invitation for ${row.fullName}`}
+                          title={`Delete invitation for ${row.fullName}`}
+                          onClick={() => void deleteInvitation(row.id)}
+                        >
+                          <Trash2 size={18} aria-hidden="true" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -712,7 +711,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
         ) : (
           <EmptyState
             title={`No ${filter} applications`}
-            detail="New applications submitted through the registration portal will appear here for CEO review."
+            detail="New applications submitted through the registration portal will appear here for HR review."
             icon={<FileCheck2 size={22} />}
           />
         )}
@@ -966,7 +965,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
             )}
 
             {selected.status !== "pending" && selected.rejectionReason && (
-              <div className="notice notice-warning">CEO review rejection note: {selected.rejectionReason}</div>
+              <div className="notice notice-warning">HR review rejection note: {selected.rejectionReason}</div>
             )}
           </section>
         </div>

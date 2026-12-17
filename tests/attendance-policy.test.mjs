@@ -651,7 +651,7 @@ test("TEST F: Other Reason check-out validates required explanation note", async
   assert.equal(row.checkout_note, "Family event scheduled in afternoon");
 });
 
-test("TEST K: Unconfigured attendance policy reports null percentage instead of fabricated 1440m", async () => {
+test("TEST K: Unconfirmed attendance policy keeps the standard eight-hour target", async () => {
   // Unconfigure policy
   db.prepare("INSERT OR REPLACE INTO company_settings (key, value) VALUES ('attendance_policy_confirmed', 'false')").run();
 
@@ -662,11 +662,11 @@ test("TEST K: Unconfigured attendance policy reports null percentage instead of 
   });
 
   assert.equal(res.status, 200);
-  // Unconfigured policy: attendance.progress.percentage must be null
-  assert.equal(res.payload.attendance.progress.percentage, null);
+  assert.equal(res.payload.settings.expected_working_minutes, "480");
+  assert.equal(res.payload.attendance.progress.percentage, 62);
 
   const reportItem = res.payload.attendanceReport.find((r) => r.date === testDate);
-  assert.equal(reportItem.attendancePercent, null, "Percentage must be null when policy unconfirmed");
+  assert.equal(reportItem.attendancePercent, 62, "Attendance completion uses the eight-hour standard target");
   assert.equal(reportItem.workedMinutes, 296, "Real worked duration remains visible");
 });
 

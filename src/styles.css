@@ -9328,7 +9328,7 @@ textarea {
   letter-spacing: -0.01em;
 }
 
-/* CEO Applications Page & KYC Inspector */
+/* HR Applications Page & KYC Inspector */
 .salary-pill-chip {
   display: inline-flex;
   align-items: center;
@@ -10792,6 +10792,39 @@ textarea {
   pointer-events: none;
 }
 
+.reports-date-filter span {
+  position: absolute;
+  right: 9px;
+  color: #64748b;
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.reports-date-input {
+  padding-right: 42px;
+}
+
+.reports-export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1e3a8a;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.reports-export-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .reports-clear-btn {
   background: none;
   border: none;
@@ -10937,6 +10970,22 @@ textarea {
   line-height: 1.6;
   color: #1e293b;
   white-space: pre-wrap;
+}
+
+.report-edit-textarea,
+.report-edit-input {
+  width: 100%;
+  min-height: 84px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  color: #1e293b;
+  font: inherit;
+  resize: vertical;
+}
+
+.report-edit-input {
+  min-height: 40px;
 }
 
 .detail-meta-box {
@@ -11283,7 +11332,7 @@ textarea {
   border-radius: 13px;
 }
 
-/* Today is always distinct from official holidays, CEO closures and personal leave. */
+/* Today is always distinct from official holidays, company closures and personal leave. */
 .hub-calendar-day.calendar-is-today {
   outline: 2px solid #1d64d5;
   outline-offset: -3px;
@@ -11337,7 +11386,7 @@ textarea {
 .hub-calendar-header .calendar-today-caption { font-size: .81rem; color: #275a9b; margin-top: 7px; }
 .hub-calendar-header .calendar-today-caption strong { color: #134c99; font-weight: 750; }
 
-/* Wide, self-scrolling attendance board for CEO/HR overview */
+/* Wide, self-scrolling attendance board for HR overview */
 .ceo-overview-grid {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -13901,7 +13950,7 @@ pre,
   cursor: not-allowed;
 }
 .att-pa-vertical-scroll {
-  max-height: 694px;
+  max-height: min(694px, max(280px, calc(100vh - 360px)));
   overflow-y: auto;
   overflow-x: hidden;
   padding-right: 4px;
@@ -14140,7 +14189,7 @@ pre,
   border-color: #0f172a transparent transparent transparent;
 }
 
-/* Priority CEO Overview Analytics + Future Events Side-by-Side */
+/* Priority HR Overview Analytics + Future Events Side-by-Side */
 .ceo-analytics-events-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.88fr) minmax(340px, 395px);
@@ -16510,7 +16559,7 @@ pre,
   }
 }
 
-/* 7. Redesigned Executive CEO & Team Lead Settings Studio */
+/* 7. Redesigned HR & Team Lead Settings Studio */
 .settings-studio-page {
   display: flex;
   flex-direction: column;

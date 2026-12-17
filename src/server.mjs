@@ -42,7 +42,7 @@ import {
   portalNoticeEmail,
   resolveEmailLogoSrc,
 } from "./email-templates.mjs";
-import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES } from "./attendance-automation.mjs";
+import { ATTENDANCE_TARGET_MINUTES } from "./attendance-automation.mjs";
 import { employeeSelfService } from "./hr-self-service.mjs";
 import { companyAgreementService } from "./company-agreements.mjs";
 import { clearBootstrapPasswordPending, ensureBootstrapAdminAccount } from "./admin-bootstrap.mjs";
@@ -380,10 +380,6 @@ function withTransaction(operation) {
 
 function settingsObject() {
   return Object.fromEntries(db.prepare("SELECT key, value FROM company_settings").all().map(({ key, value }) => [key, value]));
-}
-
-function attendancePolicyConfigured(settings = settingsObject()) {
-  return settings.attendance_policy_confirmed === "true";
 }
 
 function getCompanyHolidaysMap() {
@@ -1356,10 +1352,10 @@ function listVisibleEmployees(user) {
     return db.prepare(`${select}
       JOIN team_members member ON member.employee_id = e.id
       JOIN team_members lead_members ON lead_members.team_id = member.team_id
-      WHERE lead_members.employee_id = ? AND e.archived_at IS NULL ORDER BY e.full_name
+      WHERE lead_members.employee_id = ? AND u.restricted_at IS NULL AND e.archived_at IS NULL ORDER BY e.full_name
     `).all(user.employee_row_id);
   }
-  return db.prepare(`${select} WHERE e.id = ? AND e.archived_at IS NULL`).all(user.employee_row_id);
+  return db.prepare(`${select} WHERE e.id = ? AND u.restricted_at IS NULL AND e.archived_at IS NULL`).all(user.employee_row_id);
 }
 
 function makeSession(res, userId) {
@@ -1381,7 +1377,7 @@ function makeSession(res, userId) {
 function activePeopleSummary(today, employeeIds = null) {
   if (Array.isArray(employeeIds) && employeeIds.length === 0) return [];
   const scope = Array.isArray(employeeIds)
-    ? `WHERE e.id IN (${employeeIds.map(() => "?").join(",")})`
+    ? `AND e.id IN (${employeeIds.map(() => "?").join(",")})`
     : "";
   const params = Array.isArray(employeeIds)
     ? [today, today, today, ...employeeIds]
@@ -1433,6 +1429,7 @@ function activePeopleSummary(today, employeeIds = null) {
     LEFT JOIN teams t ON t.id = e.team_id
     LEFT JOIN attendance_records attendance ON attendance.employee_id = e.id
       AND attendance.attendance_date = ?
+    WHERE u.restricted_at IS NULL AND e.archived_at IS NULL
     ${scope}
     ORDER BY e.full_name
   `).all(...params);
@@ -1657,7 +1654,7 @@ function buildDashboard(user, context) {
   const today = currentDateInZone(settings.timezone, undefined, context);
   const holidaysMap = getCompanyHolidaysMap();
   const attendanceDayPolicy = evaluateAttendanceDayPolicy(today, holidaysMap);
-  const expectedMinutes = attendancePolicyConfigured(settings) ? ATTENDANCE_TARGET_MINUTES : null;
+  const expectedMinutes = ATTENDANCE_TARGET_MINUTES;
   const attendancePercentMinutes = expectedMinutes ?? 0;
   if (user.role === "ceo" || user.role === "hr") {
     return {
@@ -1666,24 +1663,32 @@ function buildDashboard(user, context) {
       attendanceDayPolicy,
       settings,
       emailConfigured: mailProviderConfiguration().configured,
-      employees: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE u.active = 1").get().value,
-      interns: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE e.employment_type = 'intern' AND u.active = 1").get().value,
+      employees: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE u.active = 1 AND u.restricted_at IS NULL AND e.archived_at IS NULL").get().value,
+      interns: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE e.employment_type = 'intern' AND u.active = 1 AND u.restricted_at IS NULL AND e.archived_at IS NULL").get().value,
       activePeople: activePeopleSummary(today),
-      present: db.prepare("SELECT COUNT(*) AS value FROM attendance_records WHERE attendance_date = ?").get(today).value,
+      present: db.prepare(`
+        SELECT COUNT(*) AS value FROM attendance_records a
+        JOIN employees e ON e.id = a.employee_id
+        JOIN users u ON u.id = e.user_id
+        WHERE a.attendance_date = ? AND u.active = 1 AND u.restricted_at IS NULL AND e.archived_at IS NULL
+      `).get(today).value,
       pendingApplications: db.prepare("SELECT COUNT(*) AS value FROM employee_applications WHERE status = 'pending'").get().value,
       pendingLeaves: db.prepare("SELECT COUNT(*) AS value FROM leave_requests WHERE status = 'pending'").get().value,
       attendanceExceptions: db.prepare("SELECT COUNT(*) AS value FROM attendance_exceptions WHERE attendance_date = ? AND status != 'resolved'").get(today).value,
       emailQueue: db.prepare("SELECT status, COUNT(*) AS count FROM email_outbox GROUP BY status").all(),
       attendanceTrend: db.prepare(`
-        SELECT attendance_date AS date, COUNT(*) AS present,
+        SELECT a.attendance_date AS date, COUNT(*) AS present,
           ROUND(AVG(CASE
-            WHEN worked_minutes IS NOT NULL THEN worked_minutes
-            WHEN check_out IS NULL THEN MAX(0, CAST((julianday('now') - julianday(check_in)) * 1440 AS INTEGER))
+            WHEN a.worked_minutes IS NOT NULL THEN a.worked_minutes
+            WHEN a.check_out IS NULL THEN MAX(0, CAST((julianday('now') - julianday(a.check_in)) * 1440 AS INTEGER))
             ELSE 0
           END), 0) AS averageMinutes
-        FROM attendance_records
-        WHERE attendance_date >= date(?, '-365 days') AND attendance_date <= ?
-        GROUP BY attendance_date ORDER BY attendance_date
+        FROM attendance_records a
+        JOIN employees e ON e.id = a.employee_id
+        JOIN users u ON u.id = e.user_id
+        WHERE a.attendance_date >= date(?, '-365 days') AND a.attendance_date <= ?
+          AND u.restricted_at IS NULL AND e.archived_at IS NULL
+        GROUP BY a.attendance_date ORDER BY a.attendance_date
       `).all(today, today),
       attendanceReport: db.prepare(`
         WITH RECURSIVE calendar(day) AS (
@@ -1696,6 +1701,7 @@ function buildDashboard(user, context) {
            JOIN employees e ON e.id = a.employee_id
            JOIN users u ON u.id = e.user_id AND u.active = 1
            WHERE a.attendance_date = calendar.day AND e.proposed_joining_date <= calendar.day
+             AND u.restricted_at IS NULL AND e.archived_at IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM leave_requests lr
                WHERE lr.employee_id = e.id AND lr.status = 'approved'
@@ -1703,6 +1709,7 @@ function buildDashboard(user, context) {
              )) AS present,
           (SELECT COUNT(*) FROM employees e JOIN users u ON u.id = e.user_id AND u.active = 1
            WHERE e.proposed_joining_date <= calendar.day
+             AND u.restricted_at IS NULL AND e.archived_at IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM leave_requests lr
                WHERE lr.employee_id = e.id AND lr.status = 'approved'
@@ -1712,12 +1719,14 @@ function buildDashboard(user, context) {
            JOIN employees e ON e.id = lr.employee_id
            JOIN users u ON u.id = e.user_id AND u.active = 1
            WHERE lr.status = 'approved' AND lr.start_date <= calendar.day AND lr.end_date >= calendar.day
+             AND u.restricted_at IS NULL AND e.archived_at IS NULL
              AND e.proposed_joining_date <= calendar.day) AS approvedLeave,
           (SELECT COUNT(*) FROM attendance_exceptions x
            WHERE x.attendance_date = calendar.day AND x.status = 'review_required') AS reviewRequired,
           CASE WHEN (
             SELECT COUNT(*) FROM employees e JOIN users u ON u.id = e.user_id AND u.active = 1
             WHERE e.proposed_joining_date <= calendar.day
+              AND u.restricted_at IS NULL AND e.archived_at IS NULL
               AND NOT EXISTS (
                 SELECT 1 FROM leave_requests lr
                 WHERE lr.employee_id = e.id AND lr.status = 'approved'
@@ -1732,6 +1741,7 @@ function buildDashboard(user, context) {
             JOIN employees e ON e.id = a.employee_id
             JOIN users u ON u.id = e.user_id AND u.active = 1
             WHERE a.attendance_date = calendar.day AND e.proposed_joining_date <= calendar.day
+              AND u.restricted_at IS NULL AND e.archived_at IS NULL
               AND NOT EXISTS (
                 SELECT 1 FROM leave_requests lr
                 WHERE lr.employee_id = e.id AND lr.status = 'approved'
@@ -1740,6 +1750,7 @@ function buildDashboard(user, context) {
           ), 0) / NULLIF((
             SELECT COUNT(*) * ? FROM employees e JOIN users u ON u.id = e.user_id AND u.active = 1
             WHERE e.proposed_joining_date <= calendar.day
+              AND u.restricted_at IS NULL AND e.archived_at IS NULL
               AND NOT EXISTS (
                 SELECT 1 FROM leave_requests lr
                 WHERE lr.employee_id = e.id AND lr.status = 'approved'
@@ -1756,7 +1767,8 @@ function buildDashboard(user, context) {
         SELECT COALESCE(d.name, 'Unassigned') AS name, COUNT(*) AS count
         FROM employees e JOIN users u ON u.id = e.user_id
         LEFT JOIN departments d ON d.id = e.department_id
-        WHERE u.active = 1 GROUP BY d.name ORDER BY count DESC, name
+        WHERE u.active = 1 AND u.restricted_at IS NULL AND e.archived_at IS NULL
+        GROUP BY d.name ORDER BY count DESC, name
       `).all(),
       recentApplications: db.prepare("SELECT reference, full_name AS name, employment_type AS employmentType, status, created_at AS createdAt FROM employee_applications ORDER BY id DESC LIMIT 5").all(),
       attendance: db.prepare(`
@@ -1765,7 +1777,8 @@ function buildDashboard(user, context) {
                a.attendance_date AS date, e.photo_url AS photoUrl, a.check_in AS checkIn, a.check_out AS checkOut,
                a.worked_minutes AS workedMinutes, a.break_minutes AS breakMinutes
         FROM attendance_records a JOIN employees e ON e.id = a.employee_id JOIN users u ON u.id = e.user_id
-        WHERE a.attendance_date = ? ORDER BY a.check_in DESC LIMIT 8
+        WHERE a.attendance_date = ? AND u.restricted_at IS NULL AND e.archived_at IS NULL
+        ORDER BY a.check_in DESC LIMIT 8
       `).all(today),
     };
   }
@@ -2322,7 +2335,7 @@ function createApplication(body, context) {
     `).run(timestamp(), invitation.id, timestamp());
     if (invitationUsed.changes !== 1) fail(403, "This registration invitation is no longer available. Contact HR for a new link.");
     // Application references are opaque bearer tokens, not predictable employee IDs.
-    // Employee IDs are allocated separately during CEO approval.
+    // Employee IDs are allocated separately during HR approval.
     const reference = `MM-APP-${randomBytes(16).toString("hex").toUpperCase()}`;
     const result = db.prepare(`
       INSERT INTO employee_applications(
@@ -2601,14 +2614,6 @@ function rejectApplication(user, applicationId, reason) {
   return { ok: true, emailQueued };
 }
 
-function runAutomationTick() {
-  return runAttendanceAutomation({
-    db, withTransaction, notifyUser, queueEmail, audit,
-    timezone: getSetting("timezone") || "Asia/Kolkata",
-    holidays: getCompanyHolidaysMap(),
-  });
-}
-
 function attendanceRecordsFor(user, month, scope = null) {
   if (!/^\d{4}-\d{2}$/.test(month)) fail(400, "Month must use YYYY-MM format.");
   if (user.role === "employee" || scope === "own") {
@@ -2629,7 +2634,9 @@ function attendanceRecordsFor(user, month, scope = null) {
       FROM attendance_records a JOIN employees e ON e.id = a.employee_id
       JOIN users u ON u.id = e.user_id
       LEFT JOIN attendance_exceptions x ON x.employee_id = e.id AND x.attendance_date = a.attendance_date
-      WHERE substr(a.attendance_date, 1, 7) = ? ORDER BY a.attendance_date DESC, e.full_name
+      WHERE substr(a.attendance_date, 1, 7) = ?
+        AND u.restricted_at IS NULL AND e.archived_at IS NULL
+      ORDER BY a.attendance_date DESC, e.full_name
     `).all(month);
   }
   if (user.role === "team_lead") {
@@ -3101,16 +3108,12 @@ async function route(req, res, context, body, url) {
     const user = requireUser(context);
     requireRole(user, "ceo");
     const invitationId = requiredPositiveInteger(invitationDeleteMatch[1], "Invitation ID");
-    const now = timestamp();
     const existing = db.prepare(`
       SELECT id, email, used_at AS usedAt, revoked_at AS revokedAt, expires_at AS expiresAt
       FROM application_invitations
       WHERE id = ?
     `).get(invitationId);
     if (!existing) fail(404, "Invitation not found.");
-    if (!existing.revokedAt && !existing.usedAt && existing.expiresAt > now) {
-      fail(409, "Revoke an active invitation before deleting it.");
-    }
     withTransaction(() => {
       db.prepare("UPDATE employee_applications SET invitation_id = NULL WHERE invitation_id = ?").run(invitationId);
       db.prepare("DELETE FROM application_verifications WHERE invitation_id = ?").run(invitationId);
@@ -4112,7 +4115,7 @@ async function route(req, res, context, body, url) {
       timezone: settings.timezone,
       today,
       attendanceDayPolicy,
-      expectedWorkingMinutes: attendancePolicyConfigured(settings) ? ATTENDANCE_TARGET_MINUTES : null,
+      expectedWorkingMinutes: ATTENDANCE_TARGET_MINUTES,
     } };
   }
   if (method === "POST" && path === "/api/attendance/check-in") {
@@ -4249,8 +4252,6 @@ async function route(req, res, context, body, url) {
   }
   if (method === "POST" && path === "/api/attendance/check-out") {
     const user = requireUser(context);
-    // Resolve expired sessions before manual finalization: no check-out after cutoff.
-    runAutomationTick();
     const employee = getEmployeeForUser(user);
     const settings = settingsObject();
     const zone = settings.timezone || "Asia/Kolkata";
@@ -4392,17 +4393,67 @@ async function route(req, res, context, body, url) {
       FROM attendance_automation a
       JOIN attendance_records r ON r.id = a.attendance_record_id
       JOIN employees e ON e.id = r.employee_id
-      WHERE a.auto_closed_at IS NOT NULL ${scope}
+      JOIN users u ON u.id = e.user_id
+      WHERE a.auto_closed_at IS NOT NULL AND u.restricted_at IS NULL AND e.archived_at IS NULL ${scope}
       ORDER BY r.attendance_date DESC LIMIT 100
     `).all(timestamp(), ...(visibleIds ?? []));
     return { status: 200, body: rows };
   }
+  const workReportUpdateMatch = path.match(/^\/api\/daily-work-reports\/(\d+)$/);
+  if (method === "POST" && workReportUpdateMatch) {
+    const user = requireUser(context);
+    requireRole(user, "employee");
+    const employee = getEmployeeForUser(user);
+    const reportId = requiredPositiveInteger(workReportUpdateMatch[1], "Report ID");
+    const existing = db.prepare(`
+      SELECT id FROM daily_work_reports
+      WHERE id = ? AND employee_id = ?
+    `).get(reportId, employee.id);
+    if (!existing) fail(404, "Daily work report not found.");
+    const workSummary = requiredString(body.workSummary, "Daily work summary", 2000, 20);
+    const projectReference = typeof body.projectReference === "string"
+      ? body.projectReference.trim().slice(0, 255) || null
+      : null;
+    const blockers = typeof body.blockers === "string"
+      ? body.blockers.trim().slice(0, 1000) || null
+      : null;
+    const updatedAt = timestamp();
+    withTransaction(() => {
+      const update = db.prepare(`
+        UPDATE daily_work_reports
+        SET work_summary = ?, project_reference = ?, blockers = ?, updated_at = ?
+        WHERE id = ? AND employee_id = ?
+      `).run(workSummary, projectReference, blockers, updatedAt, reportId, employee.id);
+      if (update.changes !== 1) fail(404, "Daily work report not found.");
+      audit(user.user_id, "attendance.daily_work_report_updated", "daily_work_report", reportId);
+    });
+    const report = db.prepare(`
+      SELECT r.id, r.employee_id AS employeeId, r.attendance_record_id AS attendanceRecordId,
+             r.work_date AS workDate, r.work_summary AS workSummary,
+             r.project_reference AS projectReference, r.blockers,
+             r.submitted_at AS submittedAt, r.updated_at AS updatedAt,
+             e.full_name AS employeeName, e.employee_id AS companyEmployeeId, e.photo_url AS photoUrl,
+             d.name AS department, a.worked_minutes AS workedMinutes,
+             a.checkout_reason AS checkoutReason
+      FROM daily_work_reports r
+      JOIN employees e ON e.id = r.employee_id
+      LEFT JOIN departments d ON d.id = e.department_id
+      LEFT JOIN attendance_records a ON a.id = r.attendance_record_id
+      WHERE r.id = ? AND r.employee_id = ?
+    `).get(reportId, employee.id);
+    return { status: 200, body: report };
+  }
   if (method === "GET" && (path === "/api/daily-work-reports" || path === "/api/attendance/reports")) {
     const user = requireUser(context);
+    const fromParam = url.searchParams.get("from");
+    const toParam = url.searchParams.get("to");
+    const fromDate = fromParam ? validDate(fromParam, "Start date") : null;
+    const toDate = toParam ? validDate(toParam, "End date") : null;
+    if (fromDate && toDate && fromDate > toDate) fail(400, "Start date must be on or before end date.");
 
     if (user.role === "employee") {
       const employee = getEmployeeForUser(user);
-      const reports = db.prepare(`
+      let sql = `
         SELECT r.id, r.employee_id AS employeeId, r.attendance_record_id AS attendanceRecordId,
                r.work_date AS workDate, r.work_summary AS workSummary,
                r.project_reference AS projectReference, r.blockers,
@@ -4415,9 +4466,18 @@ async function route(req, res, context, body, url) {
         LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN attendance_records a ON a.id = r.attendance_record_id
         WHERE r.employee_id = ?
-        ORDER BY r.work_date DESC, r.submitted_at DESC
-        LIMIT 60
-      `).all(employee.id);
+      `;
+      const params = [employee.id];
+      if (fromDate) {
+        sql += " AND r.work_date >= ?";
+        params.push(fromDate);
+      }
+      if (toDate) {
+        sql += " AND r.work_date <= ?";
+        params.push(toDate);
+      }
+      sql += " ORDER BY r.work_date DESC, r.submitted_at DESC";
+      const reports = db.prepare(sql).all(...params);
       return { status: 200, body: reports };
     }
 
@@ -4432,11 +4492,20 @@ async function route(req, res, context, body, url) {
                a.checkout_reason AS checkoutReason
         FROM daily_work_reports r
         JOIN employees e ON e.id = r.employee_id
+        JOIN users u ON u.id = e.user_id
         LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN attendance_records a ON a.id = r.attendance_record_id
-        WHERE 1=1
+        WHERE u.restricted_at IS NULL AND e.archived_at IS NULL
       `;
       const params = [];
+      if (fromDate) {
+        sql += " AND r.work_date >= ?";
+        params.push(fromDate);
+      }
+      if (toDate) {
+        sql += " AND r.work_date <= ?";
+        params.push(toDate);
+      }
       const dateParam = url.searchParams.get("date");
       if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
         sql += " AND r.work_date = ?";
@@ -4483,6 +4552,14 @@ async function route(req, res, context, body, url) {
         WHERE r.employee_id IN (${placeholders})
       `;
       const params = [...employeeIds];
+      if (fromDate) {
+        sql += " AND r.work_date >= ?";
+        params.push(fromDate);
+      }
+      if (toDate) {
+        sql += " AND r.work_date <= ?";
+        params.push(toDate);
+      }
       const dateParam = url.searchParams.get("date");
       if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
         sql += " AND r.work_date = ?";
@@ -4540,8 +4617,10 @@ async function route(req, res, context, body, url) {
                lr.requires_ceo_approval AS requiresCeoApproval, lr.excess_days AS excessDays,
                lr.ceo_decision_notes AS ceoDecisionNotes, lr.policy_mode AS policyMode, lr.reason_category AS reasonCategory, lr.exemption_day AS exemptionDay, lr.created_at AS createdAt
         FROM leave_requests lr JOIN employees e ON e.id = lr.employee_id
+        JOIN users u ON u.id = e.user_id
         LEFT JOIN departments d ON d.id = e.department_id
         JOIN leave_types lt ON lt.id = lr.leave_type_id
+        WHERE u.restricted_at IS NULL AND e.archived_at IS NULL
         ORDER BY lr.id DESC
       `).all() };
     }
@@ -4629,9 +4708,9 @@ async function route(req, res, context, body, url) {
     if (!canAccessEmployee(user, request.employee_id)) fail(403, "This employee is outside your assigned team.");
     const leaveType = db.prepare("SELECT paid FROM leave_types WHERE id = ?").get(request.leave_type_id);
     if (!leaveType) fail(409, "The leave type for this request is no longer available.");
-    if (request.policy_mode === "personal" && user.role !== "ceo") fail(403, "Only the CEO can review personal leave requests.");
+    if (request.policy_mode === "personal" && user.role !== "ceo") fail(403, "Only HR can review personal leave requests.");
     if (request.requires_ceo_approval && user.role !== "ceo") {
-      fail(403, "This request exceeds the configured annual paid-leave entitlement and requires CEO authorization.");
+      fail(403, "This request exceeds the configured annual paid-leave entitlement and requires HR authorization.");
     }
     const decision = leaveAction[2] === "approve" ? "approved" : "rejected";
     const reason = decision === "rejected" && body.reason
@@ -4852,7 +4931,7 @@ async function route(req, res, context, body, url) {
       FROM company_holidays ORDER BY holiday_date
     `).all() };
   }
-  // Single-day company closure: existing compatibility endpoint, CEO-only.
+  // Single-day company closure: existing compatibility endpoint, HR-only.
   if (method === "POST" && path === "/api/company-holidays") {
     const user = requireUser(context);
     requireRole(user, "ceo");
@@ -4871,7 +4950,7 @@ async function route(req, res, context, body, url) {
     });
     return { status: 201, body: { id: Number(result.lastInsertRowid), holidayDate, name, kind: "ceo" } };
   }
-  // The CEO can declare any unplanned future multi-day closure, including today.
+  // HR can declare any unplanned future multi-day closure, including today.
   if (method === "POST" && path === "/api/company-holidays/declare") {
     const user = requireUser(context);
     requireRole(user, "ceo");
@@ -4911,7 +4990,7 @@ async function route(req, res, context, body, url) {
     });
     return { status: 201, body: { dates: inserted, name, count: inserted.length } };
   }
-  // Verified changes to a festival's officially announced date are CEO controlled.
+  // Verified changes to a festival's officially announced date are HR controlled.
   if (method === "POST" && path === "/api/company-holidays/reschedule") {
     const user = requireUser(context);
     requireRole(user, "ceo");
@@ -5021,7 +5100,7 @@ async function route(req, res, context, body, url) {
              e.full_name AS fullName, e.archived_at AS archivedAt
       FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = ?
     `).get(employeeId);
-    if (targetAccount?.role === "ceo") fail(400, "Cannot reassign or downgrade the CEO account via team assignment.");
+    if (targetAccount?.role === "ceo") fail(400, "Cannot reassign or downgrade the HR account via team assignment.");
     if (targetAccount?.archivedAt) fail(409, "Archived employees cannot be assigned to a team.");
     if (targetAccount?.restrictedAt) fail(409, "Restricted employees cannot be assigned to a team.");
     const teamRow = db.prepare("SELECT name FROM teams WHERE id = ?").get(teamId);
@@ -5067,7 +5146,7 @@ async function route(req, res, context, body, url) {
                (SELECT COUNT(*) FROM team_task_submissions s WHERE s.task_id = task.id) AS submissionCount,
                task.created_by AS assignedById, creator.email AS assignedByEmail,
                creator.role AS assignedByRole,
-               COALESCE(creator_emp.full_name, CASE creator.role WHEN 'ceo' THEN 'CEO' WHEN 'hr' THEN 'HR' ELSE 'Team Lead' END) AS assignedByName
+               COALESCE(creator_emp.full_name, CASE creator.role WHEN 'ceo' THEN 'HR' WHEN 'hr' THEN 'HR' ELSE 'Team Lead' END) AS assignedByName
         FROM team_tasks task
         LEFT JOIN teams team ON team.id = task.team_id
         JOIN employees assignee ON assignee.id = task.assigned_to
@@ -5134,7 +5213,7 @@ async function route(req, res, context, body, url) {
       let member = null;
       if (user.role === "team_lead") {
         const team = db.prepare(`SELECT team_id AS teamId FROM team_members WHERE employee_id = ?`).get(user.employee_row_id);
-        if (!team) fail(403, "A CEO must assign you to a team before you can assign work.");
+        if (!team) fail(403, "HR must assign you to a team before you can assign work.");
         member = db.prepare(`
           SELECT e.id, e.full_name AS name, u.id AS userId
           FROM team_members tm JOIN employees e ON e.id = tm.employee_id
@@ -5336,7 +5415,7 @@ async function route(req, res, context, body, url) {
           teamMemberCount,
           branch: company.company_branch || "Head Office",
           timezone: company.timezone || "Asia/Kolkata",
-          expectedHours: company.attendance_policy_confirmed === "true" ? ATTENDANCE_TARGET_MINUTES / 60 : null,
+          expectedHours: ATTENDANCE_TARGET_MINUTES / 60,
           attendancePolicyConfirmed: company.attendance_policy_confirmed === "true",
         },
       },
@@ -5720,7 +5799,7 @@ async function route(req, res, context, body, url) {
     if (mailConfiguration.provider === "emailjs") {
       const sent = await sendViaEmailJs(mailConfiguration.emailjs, {
         to: targetRecipient,
-        toName: user.full_name || "CEO",
+        toName: user.full_name || "HR",
         subject: testSubject,
         text: testMail.text,
         html: testMail.html,
@@ -5871,7 +5950,7 @@ async function route(req, res, context, body, url) {
     const holidaysSet = new Set(db.prepare("SELECT holiday_date FROM company_holidays").all().map((r) => r.holiday_date));
     const totalWorkingDays = countWorkingDays(monthStart, monthEnd, holidaysSet);
 
-    // Filter employees: CEO sees all active employees; employees see only themselves
+    // Filter employees: HR sees all active employees; employees see only themselves
     const employees = user.role === "ceo"
       ? db.prepare(`
           SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, e.position,
@@ -6227,23 +6306,17 @@ db.prepare("DELETE FROM sessions").run(); // Require fresh authentication after 
 try {
   const bootstrapOutcome = ensureBootstrapAdminAccount({ db, hashPassword });
   if (bootstrapOutcome.created) {
-    console.log(`Initial CEO account ready for ${bootstrapOutcome.email}. Change the bootstrap password in Settings after setup.`);
+    console.log(`Initial HR account ready for ${bootstrapOutcome.email}. Change the bootstrap password in Settings after setup.`);
   }
 } catch (error) {
-  console.error("Bootstrap CEO account setup failed:", error.message);
+  console.error("Bootstrap HR account setup failed:", error.message);
 }
 try {
-  runAutomationTick(); // Resume missed deadlines after a server restart.
   processUpcomingMeetingAlarms();
 } catch (error) {
-  console.error("Startup attendance automation failed", { error: error.code ?? "JOB_ERROR" });
+  console.error("Startup meeting alarm processing failed", { error: error.code ?? "JOB_ERROR" });
 }
 setInterval(() => {
-  try {
-    runAutomationTick();
-  } catch (error) {
-    console.error("Automatic attendance processing failed", { error: error.code ?? "JOB_ERROR" });
-  }
   void drainOutbox();
 }, 60_000).unref();
 setInterval(() => {

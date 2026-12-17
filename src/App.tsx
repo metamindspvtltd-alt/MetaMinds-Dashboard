@@ -611,7 +611,7 @@ function normalizeUrlToken(raw: string | null): string {
           <div className="notice notice-warning" style={{ margin: "12px 24px 0" }}>
             <ShieldCheck size={17} />
             <span style={{ flex: 1 }}>
-              Signed in with initial company admin credentials. Once setup verification is complete, update your CEO password.
+              Signed in with initial company admin credentials. Once setup verification is complete, update your HR password.
             </span>
             <button
               type="button"

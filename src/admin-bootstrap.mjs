@@ -1,9 +1,9 @@
 export const DEFAULT_ADMIN_EMAIL = "support.metaminds@gmail.com";
 
 /**
- * Ensures an initial CEO account exists when explicitly requested via
+ * Ensures an initial HR account exists when explicitly requested via
  * environment bootstrap variables (`ADMIN_BOOTSTRAP_PASSWORD`).
- * Never overwrites or alters existing CEO accounts.
+ * Never overwrites or alters existing HR accounts.
  */
 export function ensureBootstrapAdminAccount({
   db,
@@ -40,7 +40,7 @@ export function ensureBootstrapAdminAccount({
     }
     const existingByEmail = db.prepare("SELECT id, role FROM users WHERE email = ? COLLATE NOCASE LIMIT 1").get(resolvedEmail);
     if (existingByEmail) {
-      throw new Error(`Cannot bootstrap CEO account: ${resolvedEmail} already belongs to another portal role.`);
+      throw new Error(`Cannot bootstrap HR account: ${resolvedEmail} already belongs to another portal role.`);
     }
     db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)").run(
       resolvedEmail,

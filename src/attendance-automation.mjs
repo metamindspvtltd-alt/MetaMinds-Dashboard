@@ -23,7 +23,7 @@ export function nextWorkingDayDeadline(cutoff, timezone, holidays = new Map()) {
 }
 
 // The totals are always server-derived. Break intervals are clipped to the
-// session boundaries to avoid counting a break beyond automatic checkout.
+// session boundaries to avoid counting a break beyond manual checkout.
 export function sessionDurations(db, record, until) {
   const start = Date.parse(record.check_in);
   const end = new Date(until).valueOf();
@@ -56,112 +56,17 @@ export function sessionDurations(db, record, until) {
   };
 }
 
-function activeWorkCutoff(db, record, targetMinutes, until) {
-  const start = Date.parse(record.check_in);
-  const end = Date.parse(until);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
-    throw new Error("Invalid attendance timestamps.");
-  }
-  let cursor = start;
-  let remaining = targetMinutes * MINUTE_MS;
-  const breaks = db.prepare(
-    "SELECT break_start, break_end FROM attendance_breaks WHERE attendance_record_id = ? ORDER BY break_start",
-  ).all(record.id);
-
-  for (const interval of breaks) {
-    const rawStart = Date.parse(interval.break_start);
-    if (!Number.isFinite(rawStart) || rawStart > end) continue;
-    const breakStart = Math.max(start, rawStart);
-    if (breakStart > cursor) {
-      const activeMs = breakStart - cursor;
-      if (remaining <= activeMs) return new Date(cursor + remaining).toISOString();
-      remaining -= activeMs;
-    }
-
-    const rawEnd = interval.break_end ? Date.parse(interval.break_end) : end;
-    if (!Number.isFinite(rawEnd)) continue;
-    cursor = Math.max(cursor, Math.min(end, rawEnd));
-    if (!interval.break_end) return null;
-  }
-
-  if (end > cursor && remaining <= end - cursor) {
-    return new Date(cursor + remaining).toISOString();
-  }
-  return null;
-}
-
-// Designed for an idempotent, restart-safe server-side minute worker.
-// The caller supplies the existing transactional notification/email/audit helpers.
+// This only services overdue reports from historical automatic check-outs.
+// Attendance sessions are no longer closed by a background worker.
 export function runAttendanceAutomation({
-  db, withTransaction, notifyUser, queueEmail, audit,
-  now = new Date(), timezone = "Asia/Kolkata", holidays = new Map(),
+  db, withTransaction, notifyUser, queueEmail, now = new Date(),
 }) {
   const policy = db.prepare("SELECT activated_at FROM attendance_automation_policy WHERE id = 1").get();
   if (!policy) return { standard: 0, closed: 0, overdue: 0 };
   const nowDate = new Date(now);
-  const nowMs = nowDate.valueOf();
-  if (!Number.isFinite(nowMs)) throw new Error("Automation clock is invalid.");
+  if (!Number.isFinite(nowDate.valueOf())) throw new Error("Automation clock is invalid.");
   const nowIso = nowDate.toISOString();
   const result = { standard: 0, closed: 0, overdue: 0 };
-
-  const openSessions = db.prepare(`
-    SELECT a.id, a.employee_id, a.check_in, a.attendance_date,
-           e.user_id, u.email
-    FROM attendance_records a
-    JOIN employees e ON e.id = a.employee_id
-    JOIN users u ON u.id = e.user_id
-    WHERE a.check_out IS NULL AND a.check_in >= ?
-    ORDER BY a.check_in
-  `).all(policy.activated_at);
-
-  for (const session of openSessions) {
-    const started = Date.parse(session.check_in);
-    if (!Number.isFinite(started) || started > nowMs) continue;
-    const cutoffIso = activeWorkCutoff(db, session, ATTENDANCE_TARGET_MINUTES, nowIso);
-
-    if (cutoffIso) {
-      withTransaction(() => {
-        const current = db.prepare("SELECT * FROM attendance_records WHERE id = ? AND check_out IS NULL").get(session.id);
-        if (!current) return;
-        db.prepare(`
-          UPDATE attendance_breaks SET break_end = ?
-          WHERE attendance_record_id = ? AND break_end IS NULL
-        `).run(cutoffIso, session.id);
-        const totals = sessionDurations(db, current, cutoffIso);
-        const updated = db.prepare(`
-          UPDATE attendance_records
-          SET check_out = ?, worked_minutes = ?, break_minutes = ?,
-              status = 'completed', checkout_reason = 'automatic_timeout',
-              checkout_note = 'Automatically checked out after completing eight active work hours.'
-          WHERE id = ? AND check_out IS NULL
-        `).run(cutoffIso, totals.activeWorkMinutes, totals.breakMinutes, session.id);
-        if (updated.changes !== 1) return;
-        db.prepare(`INSERT INTO attendance_automation(attendance_record_id, standard_notified_at)
-          VALUES (?, ?) ON CONFLICT(attendance_record_id) DO UPDATE SET
-          standard_notified_at = COALESCE(standard_notified_at, excluded.standard_notified_at)`)
-          .run(session.id, cutoffIso);
-        const deadline = nextWorkingDayDeadline(cutoffIso, timezone, holidays);
-        db.prepare(`
-          INSERT INTO attendance_automation(attendance_record_id, auto_closed_at, report_due_at)
-          VALUES (?, ?, ?)
-          ON CONFLICT(attendance_record_id) DO UPDATE SET
-            auto_closed_at = excluded.auto_closed_at, report_due_at = excluded.report_due_at
-        `).run(session.id, cutoffIso, deadline);
-        notifyUser(session.user_id, "attendance", "Eight-hour workday completed",
-          "Your attendance was automatically checked out after eight active work hours. Please submit your daily work summary by the next working day.");
-        queueEmail(session.email, "MetaMinds | Automatic check-out recorded",
-          `Your attendance was automatically checked out after eight active work hours. Please sign in to submit your daily work report by ${deadline}. If your recorded work hours are incorrect, request an attendance correction.`);
-        for (const manager of db.prepare("SELECT id FROM users WHERE role = 'ceo' AND active = 1").all()) {
-          notifyUser(manager.id, "attendance", "Automatic check-out needs work report",
-            `An employee session was automatically closed and its daily report is pending (attendance record ${session.id}).`);
-        }
-        audit(null, "attendance.automatically_checked_out", "attendance_record", session.id);
-        result.closed += 1;
-      });
-      continue;
-    }
-
-  }
 
   const overdue = db.prepare(`
     SELECT a.attendance_record_id, e.user_id, u.email
