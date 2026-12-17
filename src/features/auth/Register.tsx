@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useState,
   useEffect,
   useMemo,
@@ -31,8 +32,14 @@ import type { ApplicationDocumentType } from "../../types";
 
 type UploadedDoc = { dataUrl: string; fileName: string };
 
-const ALLOWED_DOC_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "application/pdf"]);
+const ALLOWED_DOC_TYPES = new Set(["application/pdf"]);
 const MAX_DOC_BYTES = 2 * 1024 * 1024;
+const EDUCATION_LEVELS: Array<{ value: string; documents: ApplicationDocumentType[] }> = [
+  { value: "10th / SSC", documents: ["education10thDoc"] },
+  { value: "Intermediate / 12th", documents: ["education10thDoc", "educationInterDoc"] },
+  { value: "Undergraduate (UG)", documents: ["education10thDoc", "educationInterDoc", "educationHigherDoc"] },
+  { value: "Postgraduate (PG)", documents: ["education10thDoc", "educationInterDoc", "educationHigherDoc", "educationPgDoc"] },
+] as const;
 
 const DOCUMENT_SPECS: Array<{
   key: ApplicationDocumentType;
@@ -58,8 +65,15 @@ const DOCUMENT_SPECS: Array<{
   {
     key: "educationHigherDoc",
     group: "education",
-    label: "UG / Higher Education Certificate",
-    helper: "Upload your degree / graduation certificate or consolidated marks memo.",
+    label: "Undergraduate (UG) Certificate",
+    helper: "Upload your undergraduate degree certificate or consolidated marks memo.",
+    icon: <GraduationCap size={16} />,
+  },
+  {
+    key: "educationPgDoc",
+    group: "education",
+    label: "Postgraduate (PG) Certificate",
+    helper: "Upload your postgraduate degree certificate or consolidated marks memo.",
     icon: <GraduationCap size={16} />,
   },
   {
@@ -113,7 +127,6 @@ function DocumentUploadBox({
   value,
   icon,
   onChange,
-  onError,
 }: {
   id: string;
   label: string;
@@ -121,29 +134,31 @@ function DocumentUploadBox({
   value: UploadedDoc | null;
   icon: ReactNode;
   onChange: (doc: UploadedDoc | null) => void;
-  onError: (message: string) => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [uploadError, setUploadError] = useState("");
 
   function handleFile(file?: File) {
     if (!file) return;
     if (!ALLOWED_DOC_TYPES.has(file.type)) {
-      onError(`${label}: please choose a JPG, PNG, WebP, or PDF file.`);
+      setUploadError("Only PDF files are allowed.");
       return;
     }
     if (file.size > MAX_DOC_BYTES) {
-      onError(`${label}: file size must be less than 2 MB.`);
+      setUploadError("File size must be less than 2 MB.");
       return;
     }
-    onError("");
+    setUploadError("");
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
         onChange({ dataUrl: reader.result, fileName: file.name });
+      } else {
+        setUploadError("Unable to read the selected file.");
       }
     };
-    reader.onerror = () => onError(`${label}: unable to read the selected file.`);
+    reader.onerror = () => setUploadError("Unable to read the selected file.");
     reader.readAsDataURL(file);
   }
 
@@ -205,16 +220,17 @@ function DocumentUploadBox({
           }}
         >
           <Upload size={16} aria-hidden="true" />
-          <span>Click or drag JPG, PNG, WebP, or PDF (max 2 MB)</span>
+          <span>Click or drag a PDF file (max 2 MB)</span>
         </div>
       )}
+      {uploadError && <p className="doc-upload-error" role="alert">{uploadError}</p>}
 
       <input
         id={id}
         ref={fileInputRef}
         type="file"
         aria-label={label}
-        accept="image/png, image/jpeg, image/jpg, image/webp, application/pdf"
+        accept="application/pdf,.pdf"
         style={{ display: "none" }}
         onChange={(event) => {
           const file = event.target.files?.[0];
@@ -523,6 +539,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     education10thDoc: null,
     educationInterDoc: null,
     educationHigherDoc: null,
+    educationPgDoc: null,
     panFront: null,
     panBack: null,
     aadharFront: null,
@@ -534,13 +551,15 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [internAgreementOpen, setInternAgreementOpen] = useState(false);
+  const selectedEducationDocuments: ApplicationDocumentType[] =
+    EDUCATION_LEVELS.find((level) => level.value === form.education)?.documents ?? [];
   const requiredDocumentSpecs = DOCUMENT_SPECS.filter((spec) =>
-    spec.group !== "intern" || (
-      form.employmentType === "intern"
-      && form.internExperienceLevel === "experienced"
-    )
+    (spec.group === "education" && selectedEducationDocuments.includes(spec.key))
+    || (spec.group === "identity")
+    || (spec.group === "intern"
+      && form.employmentType === "intern"
+      && form.internExperienceLevel === "experienced")
   );
-  const attachedRequiredDocumentCount = requiredDocumentSpecs.filter((spec) => documents[spec.key]).length;
 
   const passwordStrength = useMemo(() => {
     const pwd = form.password;
@@ -665,6 +684,20 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     }));
   }
 
+  function updateEducation(value: string) {
+    update("education", value);
+    const requiredEducationDocuments = new Set(
+      EDUCATION_LEVELS.find((level) => level.value === value)?.documents ?? [],
+    );
+    setDocuments((current) => ({
+      ...current,
+      education10thDoc: requiredEducationDocuments.has("education10thDoc") ? current.education10thDoc : null,
+      educationInterDoc: requiredEducationDocuments.has("educationInterDoc") ? current.educationInterDoc : null,
+      educationHigherDoc: requiredEducationDocuments.has("educationHigherDoc") ? current.educationHigherDoc : null,
+      educationPgDoc: requiredEducationDocuments.has("educationPgDoc") ? current.educationPgDoc : null,
+    }));
+  }
+
   function acceptInternAgreement() {
     const fullName = `${form.firstName} ${form.lastName}`.trim();
     if (
@@ -703,7 +736,9 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     setCameraError("");
     setCameraReady(false);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Live camera access is not supported by this browser. Open registration in a browser with camera support.");
+      setCameraError(!window.isSecureContext
+        ? "Camera access requires HTTPS or localhost. On this computer, open this same registration link using localhost instead of the local network IP."
+        : "Live camera access is unavailable in this browser. Open registration in a current browser with camera support.");
       setShowCamera(true);
       return;
     }
@@ -791,16 +826,10 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         if (!form.emergencyName.trim() || !form.emergencyRelationship.trim() || !form.emergencyPhone.trim()) {
           throw new Error("Please complete all emergency contact details.");
         }
-        const normText = (v: string) => v.trim().toLowerCase().replace(/\s+/g, " ");
         const normDigits = (v: string) => {
           const d = v.replace(/\D/g, "");
           return d.length > 10 ? d.slice(-10) : d;
         };
-        const fullNorm = normText(`${form.firstName} ${form.lastName}`);
-        const eNorm = normText(form.emergencyName);
-        if (eNorm === fullNorm) {
-          throw new Error("Emergency contact name must be different from your full name.");
-        }
         const pDigits = normDigits(form.phone);
         const epDigits = normDigits(form.emergencyPhone);
         if (pDigits && epDigits && pDigits === epDigits) {
@@ -850,15 +879,19 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         setStep(4);
         return;
       }
-      // Step 4: Validate required encrypted onboarding documents and privacy acknowledgement.
-      const missingDocs = requiredDocumentSpecs
-        .filter((spec) => !documents[spec.key])
-        .map((spec) => spec.label);
-      if (missingDocs.length > 0) {
-        throw new Error(`Please upload all required documents: ${missingDocs.join(", ")}.`);
-      }
-      if (!form.privacyAcknowledged) {
-        throw new Error("Please acknowledge the application privacy notice before submitting.");
+      if (step === 4) {
+        const missingDocs = requiredDocumentSpecs
+          .filter((spec) => !documents[spec.key])
+          .map((spec) => spec.label);
+        if (missingDocs.length > 0) {
+          throw new Error(`Please upload all required documents: ${missingDocs.join(", ")}.`);
+        }
+        if (!form.privacyAcknowledged) {
+          throw new Error("Please acknowledge the application privacy notice before submitting.");
+        }
+        setStatusMessage("");
+        setStep(5);
+        return;
       }
       const result = await api<{ reference: string; confirmationEmailQueued: boolean; fullName?: string; email?: string; position?: string }>("/api/applications", {
         method: "POST",
@@ -963,7 +996,13 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     }
   }
 
-  const stepNames = ["Personal Profile", "Email Verification", "Role & Setup", "Review & Submit"];
+  const stepNames = [
+    "Personal Profile",
+    "Email Verification",
+    "Role & Setup",
+    "Education & Documents",
+    "Preview & Submit",
+  ];
 
   if (!invitationChecked || !invitation) {
     const expiredOrRevoked = /invalid|expired|revoked|removed|already used|no longer available/i.test(invitationError);
@@ -1037,50 +1076,29 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           </div>
         )}
 
-        <div className="step-indicator" role="list" aria-label={`Application progress: step ${step} of 4`}>
-          <div
-            className={`step-item ${step === 1 ? "step-active" : "step-complete"}`}
-            role="listitem"
-            aria-label="Personal Profile"
-            aria-current={step === 1 ? "step" : undefined}
-          >
-            <span className="step-number">{step > 1 ? <Check size={15} /> : "1"}</span>
-            <span className="step-copy"><small>STEP 01</small><strong>Personal Profile</strong></span>
-          </div>
-          <i className={step >= 2 ? "step-connector-active" : ""} aria-hidden="true" />
-          <div
-            className={`step-item ${step === 2 ? "step-active" : step > 2 ? "step-complete" : ""}`}
-            role="listitem"
-            aria-label="Email Verification"
-            aria-current={step === 2 ? "step" : undefined}
-          >
-            <span className="step-number">{step > 2 ? <Check size={15} /> : "2"}</span>
-            <span className="step-copy"><small>STEP 02</small><strong>Email Verification</strong></span>
-          </div>
-          <i className={step >= 3 ? "step-connector-active" : ""} aria-hidden="true" />
-          <div
-            className={`step-item ${step === 3 ? "step-active" : step > 3 ? "step-complete" : ""}`}
-            role="listitem"
-            aria-label="Role & Setup"
-            aria-current={step === 3 ? "step" : undefined}
-          >
-            <span className="step-number">{step > 3 ? <Check size={15} /> : "3"}</span>
-            {/* Temporarily renamed from Role & Salary while payroll settings are commented out */}
-            <span className="step-copy"><small>STEP 03</small><strong>Role &amp; Setup</strong></span>
-          </div>
-          <i className={step >= 4 ? "step-connector-active" : ""} aria-hidden="true" />
-          <div
-            className={`step-item ${step === 4 ? "step-active" : ""}`}
-            role="listitem"
-            aria-label="Review & Submit"
-            aria-current={step === 4 ? "step" : undefined}
-          >
-            <span className="step-number">4</span>
-            <span className="step-copy"><small>STEP 04</small><strong>Review & Submit</strong></span>
-          </div>
+        <div className="step-indicator" role="list" aria-label={`Application progress: step ${step} of ${stepNames.length}`}>
+          {stepNames.map((name, index) => {
+            const itemStep = index + 1;
+            return (
+              <Fragment key={name}>
+                <div
+                  className={`step-item ${step === itemStep ? "step-active" : step > itemStep ? "step-complete" : ""}`}
+                  role="listitem"
+                  aria-label={name}
+                  aria-current={step === itemStep ? "step" : undefined}
+                >
+                  <span className="step-number">{step > itemStep ? <Check size={15} /> : itemStep}</span>
+                  <span className="step-copy">
+                    <small>STEP {String(itemStep).padStart(2, "0")}</small>
+                    <strong>{name}</strong>
+                  </span>
+                </div>
+              </Fragment>
+            );
+          })}
         </div>
         <p className="step-mobile-caption" aria-hidden="true">
-          <span>STEP {String(step).padStart(2, "0")} / 04</span>
+          <span>STEP {String(step).padStart(2, "0")} / {String(stepNames.length).padStart(2, "0")}</span>
           {stepNames[step - 1]}
         </p>
 
@@ -1556,16 +1574,14 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
 
           {step === 4 && (
             <>
-              <div className="full-width kyc-notice-box">
-                <ShieldCheck size={20} aria-hidden="true" />
-                <div>
-                  <strong>Encrypted Onboarding Document Verification ({attachedRequiredDocumentCount} / {requiredDocumentSpecs.length} Attached)</strong>
-                  <p>Upload your 10th, Intermediate, UG certificates, PAN Card (front), and Aadhaar Card (front &amp; back). Files are encrypted with AES-256-GCM at rest and accessible only to HR during review.</p>
-                </div>
-              </div>
               <label className="full-width">
-                <span>Highest Educational Qualification Summary</span>
-                <textarea rows={3} maxLength={1000} value={form.education} onChange={(event) => update("education", event.target.value)} placeholder="e.g. B.Tech in Computer Science, institution and graduation year" />
+                <span>Highest Educational Qualification <b>*</b></span>
+                <select required value={form.education} onChange={(event) => updateEducation(event.target.value)}>
+                  <option value="">Select your highest completed education</option>
+                  {EDUCATION_LEVELS.map((level) => (
+                    <option key={level.value} value={level.value}>{level.value}</option>
+                  ))}
+                </select>
               </label>
               {form.employmentType === "intern" && form.internExperienceLevel === "experienced" && (
                 <div className="full-width">
@@ -1580,7 +1596,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                         icon={spec.icon}
                         value={documents[spec.key]}
                         onChange={(doc) => setDocuments((current) => ({ ...current, [spec.key]: doc }))}
-                        onError={setError}
                       />
                     ))}
                   </div>
@@ -1589,7 +1604,9 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
               <div className="full-width">
                 <h3 className="doc-section-heading">Educational Certificates</h3>
                 <div className="doc-grid">
-                  {DOCUMENT_SPECS.filter((spec) => spec.group === "education").map((spec) => (
+                  {DOCUMENT_SPECS.filter((spec) =>
+                    spec.group === "education" && selectedEducationDocuments.includes(spec.key)
+                  ).map((spec) => (
                     <DocumentUploadBox
                       key={spec.key}
                       id={`doc-${spec.key}`}
@@ -1598,7 +1615,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                       icon={spec.icon}
                       value={documents[spec.key]}
                       onChange={(doc) => setDocuments((current) => ({ ...current, [spec.key]: doc }))}
-                      onError={setError}
                     />
                   ))}
                 </div>
@@ -1615,7 +1631,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                       icon={spec.icon}
                       value={documents[spec.key]}
                       onChange={(doc) => setDocuments((current) => ({ ...current, [spec.key]: doc }))}
-                      onError={setError}
                     />
                   ))}
                 </div>
@@ -1627,6 +1642,87 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
             </>
           )}
 
+          {step === 5 && (
+            <section className="full-width registration-review">
+              <div className="kyc-notice-box">
+                <ShieldCheck size={20} aria-hidden="true" />
+                <div>
+                  <strong>Review your application</strong>
+                  <p>Check your details and open each PDF before submitting. Your password is hidden from this preview.</p>
+                </div>
+              </div>
+              <section className="full-width">
+                <h3 className="doc-section-heading">Personal and emergency contact details</h3>
+                {form.photoUrl && (
+                  <img
+                    src={form.photoUrl}
+                    alt="Registration headshot preview"
+                    style={{ width: 96, height: 96, objectFit: "cover", borderRadius: "50%", marginBottom: 12 }}
+                  />
+                )}
+                <dl className="registration-review-grid">
+                  <div><dt>Legal name</dt><dd>{`${form.firstName} ${form.lastName}`.trim()}</dd></div>
+                  <div><dt>Mobile</dt><dd>{form.phone}</dd></div>
+                  <div><dt>Address</dt><dd>{[form.houseNumber, form.street, form.locality, form.city, form.district, form.state, form.pincode].filter(Boolean).join(", ")}</dd></div>
+                  <div><dt>Emergency contact</dt><dd>{form.emergencyName} ({form.emergencyRelationship}) · {form.emergencyPhone}</dd></div>
+                  <div><dt>Verified email</dt><dd>{form.email}</dd></div>
+                </dl>
+                <Button type="button" variant="secondary" onClick={() => setStep(1)}>Edit personal details</Button>
+              </section>
+              <section className="full-width">
+                <h3 className="doc-section-heading">Role and education</h3>
+                <dl className="registration-review-grid">
+                  <div><dt>Employment category</dt><dd>{form.employmentType === "intern" ? "Internship" : "Full-Time Employee"}</dd></div>
+                  <div><dt>Position</dt><dd>{form.position}</dd></div>
+                  <div><dt>Department</dt><dd>{form.department}</dd></div>
+                  <div><dt>Work mode</dt><dd>{form.workMode}</dd></div>
+                  <div><dt>Highest education</dt><dd>{form.education}</dd></div>
+                  {form.proposedJoiningDate && <div><dt>Joining date</dt><dd>{form.proposedJoiningDate}</dd></div>}
+                </dl>
+                {form.employmentType === "intern" && (
+                  <dl className="registration-review-grid">
+                    <div><dt>Internship designation</dt><dd>{form.internDesignation}</dd></div>
+                    <div><dt>Experience level</dt><dd>{form.internExperienceLevel}</dd></div>
+                    <div><dt>Reporting manager / mentor</dt><dd>{form.internReportingManager}</dd></div>
+                    {form.internExperienceLevel === "experienced" && (
+                      <>
+                        <div><dt>Previous company</dt><dd>{form.internCompanyName}</dd></div>
+                        <div><dt>Company contact</dt><dd>{form.internCompanyContact}</dd></div>
+                      </>
+                    )}
+                  </dl>
+                )}
+                <Button type="button" variant="secondary" onClick={() => setStep(3)}>Edit role details</Button>
+              </section>
+              <section className="full-width">
+                <h3 className="doc-section-heading">Uploaded documents</h3>
+                <ul className="registration-review-documents">
+                  {DOCUMENT_SPECS.filter((spec) => documents[spec.key]).map((spec) => (
+                    <li key={spec.key}>
+                      <span>{spec.label}: {documents[spec.key]?.fileName}</span>
+                      <a href={documents[spec.key]?.dataUrl ?? undefined} target="_blank" rel="noreferrer">Preview PDF</a>
+                    </li>
+                  ))}
+                </ul>
+                {form.internSignatureDataUrl && (
+                  <div>
+                    <strong>Intern agreement signature</strong>
+                    <img
+                      src={form.internSignatureDataUrl}
+                      alt="Intern agreement signature preview"
+                      style={{ display: "block", maxWidth: 240, maxHeight: 100, marginTop: 8 }}
+                    />
+                  </div>
+                )}
+                <Button type="button" variant="secondary" onClick={() => setStep(4)}>Edit documents</Button>
+              </section>
+              <section className="full-width">
+                <h3 className="doc-section-heading">Account security</h3>
+                <p>Your portal password is set and will not be displayed here.</p>
+              </section>
+            </section>
+          )}
+
           {error && <p className="form-error full-width" role="alert">{error}</p>}
           {statusMessage && <p className="form-status full-width" role="status">{statusMessage}</p>}
           <div className="form-actions full-width">
@@ -1636,7 +1732,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
               </Button>
             )}
             <Button type="submit" disabled={busy || !invitation}>
-              {busy ? (step === 4 ? "Submitting application…" : "Please wait…") : step < 4 ? "Continue to Next Step" : "Submit Application for HR Approval"}
+              {busy ? (step === 5 ? "Submitting application…" : "Please wait…") : step < 5 ? "Continue to Next Step" : "Submit Application for HR Approval"}
               <ArrowUpRight size={16} />
             </Button>
           </div>

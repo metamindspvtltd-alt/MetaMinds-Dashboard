@@ -5544,10 +5544,10 @@ textarea {
   line-height: 1.65;
 }
 .step-indicator {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
   margin: 30px 0 28px;
   color: #8290a2;
   font-size: 12px;
@@ -5558,19 +5558,31 @@ textarea {
   border-radius: 16px;
 }
 .step-item {
+  position: relative;
   display: flex;
+  flex-direction: column;
   min-width: 0;
   align-items: center;
-  gap: 11px;
-  flex-shrink: 0;
+  gap: 7px;
+  text-align: center;
 }
-.step-indicator > .step-item.step-active,
-.step-indicator > .step-item.step-complete {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+.step-item:not(:last-child)::after {
+  position: absolute;
+  z-index: 0;
+  top: 17px;
+  left: calc(50% + 18px);
+  width: calc(100% - 36px);
+  height: 2px;
+  border-radius: 2px;
+  background: #e2e8f0;
+  content: "";
+}
+.step-item.step-complete::after {
+  background: #2563eb;
 }
 .step-number {
+  position: relative;
+  z-index: 1;
   display: grid;
   width: 36px;
   height: 36px;
@@ -5603,7 +5615,9 @@ textarea {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  align-items: center;
   gap: 2px;
+  text-align: center;
 }
 .step-copy small {
   color: #94a3b8;
@@ -5616,24 +5630,14 @@ textarea {
   color: #475569;
   font-size: 13.5px;
   font-weight: 700;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: normal;
 }
 .step-item.step-active .step-copy strong {
   color: #1d4ed8;
 }
 .step-item.step-complete .step-copy strong {
   color: #0f172a;
-}
-.step-indicator > i {
-  flex: 1;
-  min-width: 14px;
-  height: 2px;
-  background: #e2e8f0;
-  border-radius: 2px;
-  transition: background 0.2s ease;
-}
-.step-indicator > i.step-connector-active {
-  background: #2563eb;
 }
 .step-mobile-caption {
   display: none;
@@ -5827,14 +5831,16 @@ textarea {
     height: 30px;
     font-size: 12.5px;
   }
+  .step-item:not(:last-child)::after {
+    top: 14px;
+    left: calc(50% + 15px);
+    width: calc(100% - 30px);
+  }
   .step-copy small {
     font-size: 8.5px;
   }
   .step-copy strong {
     font-size: 11.5px;
-  }
-  .step-indicator > i {
-    min-width: 8px;
   }
   .form-grid {
     grid-template-columns: 1fr;
@@ -6143,9 +6149,10 @@ textarea {
     margin: 18px 0 8px;
   }
   .step-item {
-    flex: 0 0 30px;
-    width: 30px;
-    min-width: 30px;
+    flex: none;
+    width: auto;
+    min-width: 0;
+    justify-self: center;
     align-items: center;
     justify-content: center;
     gap: 0;
@@ -6167,12 +6174,6 @@ textarea {
     color: #334155;
     font-size: 11px;
     font-weight: 700;
-  }
-  .step-indicator > i {
-    flex: 1 1 auto;
-    min-width: 6px;
-    max-width: none;
-    margin: 0;
   }
   .step-mobile-caption span {
     color: #64748b;
@@ -9242,6 +9243,13 @@ textarea {
   background: #f0f7ff;
   color: #2563eb;
 }
+.doc-upload-error {
+  margin: 8px 0 0;
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
 .doc-preview-card {
   display: flex;
   align-items: center;
@@ -9326,6 +9334,84 @@ textarea {
   font-weight: 800;
   color: #1e293b;
   letter-spacing: -0.01em;
+}
+.registration-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.registration-review > .kyc-notice-box {
+  margin: 0;
+}
+.registration-review > section {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+}
+.registration-review > section > .doc-section-heading {
+  margin: 0 0 12px;
+}
+.registration-review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+  margin: 0 0 14px;
+}
+.registration-review-grid > div {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid #edf1f5;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.registration-review-grid dt {
+  margin-bottom: 4px;
+  color: #728198;
+  font-size: 11px;
+  font-weight: 650;
+}
+.registration-review-grid dd {
+  margin: 0;
+  color: #26364b;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.registration-review-documents {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.registration-review-documents li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #edf1f5;
+  border-radius: 10px;
+  color: #35465b;
+  background: #f8fafc;
+  font-size: 12px;
+}
+.registration-review-documents li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.registration-review-documents a {
+  flex: none;
+  color: #2563eb;
+  font-weight: 700;
+  text-decoration: none;
+}
+.registration-review-documents a:hover {
+  text-decoration: underline;
 }
 
 /* HR Applications Page & KYC Inspector */
@@ -9421,6 +9507,33 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.correction-document-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: #475569;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.correction-document-toggle input[type="checkbox"] {
+  width: 14px;
+  min-width: 14px;
+  height: 14px;
+  min-height: 14px;
+  margin: 0;
+  padding: 0;
+  accent-color: #2563eb;
+}
+.correction-selection-hint {
+  margin: 0 0 12px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.45;
 }
 .kyc-doc-icon {
   display: grid;

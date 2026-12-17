@@ -51,11 +51,19 @@ const employeePortalUrl = new URL("/employee/", appUrl).href;
 const maxBodyBytes = 5 * 1024 * 1024;
 const maxApplicationBodyBytes = 25 * 1024 * 1024;
 const MAX_APPLICATION_DOCUMENT_BYTES = 2 * 1024 * 1024;
-const REQUIRED_APPLICATION_DOCUMENTS = [
+const EDUCATION_DOCUMENTS_BY_LEVEL = {
+  "10th / SSC": ["education10thDoc"],
+  "Intermediate / 12th": ["education10thDoc", "educationInterDoc"],
+  "Undergraduate (UG)": ["education10thDoc", "educationInterDoc", "educationHigherDoc"],
+  "Postgraduate (PG)": ["education10thDoc", "educationInterDoc", "educationHigherDoc", "educationPgDoc"],
+};
+const APPLICATION_DOCUMENTS = [
   { key: "education10thDoc", label: "10th / SSC Certificate", defaultFileName: "10th-certificate" },
   { key: "educationInterDoc", label: "Intermediate / 12th Certificate", defaultFileName: "inter-certificate" },
-  { key: "educationHigherDoc", label: "UG / Higher Education Certificate", defaultFileName: "ug-certificate" },
+  { key: "educationHigherDoc", label: "Undergraduate (UG) Certificate", defaultFileName: "ug-certificate" },
+  { key: "educationPgDoc", label: "Postgraduate (PG) Certificate", defaultFileName: "pg-certificate" },
   { key: "panFront", label: "PAN Card (Front)", defaultFileName: "pan-front" },
+  { key: "panBack", label: "PAN Card (Back)", defaultFileName: "pan-back" },
   { key: "aadharFront", label: "Aadhaar Card (Front)", defaultFileName: "aadhaar-front" },
   { key: "aadharBack", label: "Aadhaar Card (Back)", defaultFileName: "aadhaar-back" },
 ];
@@ -64,7 +72,7 @@ const INTERN_EXPERIENCE_DOCUMENTS = [
   { key: "paySlip", label: "Pay Slip", defaultFileName: "pay-slip" },
   { key: "offerLetter", label: "Offer Letter", defaultFileName: "offer-letter" },
 ];
-const ALL_APPLICATION_DOCUMENTS = [...REQUIRED_APPLICATION_DOCUMENTS, ...INTERN_EXPERIENCE_DOCUMENTS];
+const ALL_APPLICATION_DOCUMENTS = [...APPLICATION_DOCUMENTS, ...INTERN_EXPERIENCE_DOCUMENTS];
 const sessions = db.prepare(`
   SELECT s.token_hash, s.csrf_hash, s.expires_at, u.id AS user_id, u.email, u.role, u.active,
          e.id AS employee_row_id, e.employee_id, e.full_name, e.employment_type, e.position,
@@ -569,6 +577,9 @@ function safeUser(user) {
   try {
     branch = getSetting("company_branch")?.trim() || "Head Office";
   } catch {}
+  const resolvedPhotoUrl = user.role === "ceo"
+    ? (user.registration_photo_url ?? user.photo_url ?? user.profile_photo_url ?? null)
+    : (user.profile_photo_url ?? user.photo_url ?? user.registration_photo_url ?? null);
   return {
     id: user.user_id,
     email: user.email,
@@ -581,7 +592,7 @@ function safeUser(user) {
     teamId: user.team_id ?? null,
     team: user.team ?? null,
     branch,
-    photoUrl: user.photo_url ?? null,
+    photoUrl: resolvedPhotoUrl,
     mustChangePassword:
       user.role === "ceo" &&
       (() => {
@@ -2222,21 +2233,6 @@ function createApplication(body, context) {
   const emergencyRelationship = requiredString(body.emergencyRelationship, "Emergency contact relationship", 60, 2);
   const emergencyPhone = requiredString(body.emergencyPhone, "Emergency contact phone", 25, 10);
 
-  // Strict rule: legal first name / personal details must not match emergency contact details.
-  const normFirst = normalizeIdentityText(firstName);
-  const normLast = normalizeIdentityText(lastName);
-  const normFull = normalizeIdentityText(fullName);
-  const normEmergency = normalizeIdentityText(emergencyName);
-  const emergencyFirstToken = normEmergency.split(" ")[0] || "";
-  const candidateFirstToken = normFirst.split(" ")[0] || normFull.split(" ")[0] || "";
-  if (
-    (normFirst && normEmergency === normFirst)
-    || (normFull && normEmergency === normFull)
-    || (normLast && normEmergency === normLast)
-    || (candidateFirstToken.length >= 2 && emergencyFirstToken === candidateFirstToken)
-  ) {
-    fail(400, "Emergency contact name must belong to another person and cannot match your legal first name or full name.");
-  }
   const normPhone = normalizePhoneDigits(phone);
   const normEmergencyPhone = normalizePhoneDigits(emergencyPhone);
   if (normPhone && normEmergencyPhone && normPhone === normEmergencyPhone) {
@@ -2253,7 +2249,10 @@ function createApplication(body, context) {
     : currentDateInZone();
   // Discussed monthly salary is optional while payroll settings are commented out.
   const discussedSalary = typeof body.discussedSalary === "string" ? body.discussedSalary.trim().slice(0, 50) : "";
-  const education = typeof body.education === "string" ? body.education.trim().slice(0, 1000) : "";
+  const education = requiredString(body.education, "Highest educational qualification", 60, 3);
+  if (!Object.hasOwn(EDUCATION_DOCUMENTS_BY_LEVEL, education)) {
+    fail(400, "Choose a valid highest educational qualification.");
+  }
   const rawPassword = requiredString(body.password, "Password", 256, 12);
   if (!/[A-Z]/.test(rawPassword)) fail(400, "Password must include at least one capital letter (A-Z).");
   if (!/[0-9]/.test(rawPassword)) fail(400, "Password must include at least one number (0-9).");
@@ -2285,10 +2284,21 @@ function createApplication(body, context) {
   }
 
   const encryptedDocs = [];
-  const requiredDocuments = employmentType === "intern" && internAcceptance?.profile.experienceLevel === "experienced"
-    ? ALL_APPLICATION_DOCUMENTS
-    : REQUIRED_APPLICATION_DOCUMENTS;
-  for (const spec of requiredDocuments) {
+  const requiredEducationDocs = APPLICATION_DOCUMENTS.filter((spec) =>
+    EDUCATION_DOCUMENTS_BY_LEVEL[education].includes(spec.key)
+  );
+  const requiredIdentityDocs = APPLICATION_DOCUMENTS.filter((spec) =>
+    ["panFront", "aadharFront", "aadharBack"].includes(spec.key)
+  );
+  const requiredDocuments = [
+    ...requiredEducationDocs,
+    ...requiredIdentityDocs,
+    ...(employmentType === "intern" && internAcceptance?.profile.experienceLevel === "experienced"
+      ? INTERN_EXPERIENCE_DOCUMENTS
+      : []),
+  ];
+  const requiredDocumentKeys = new Set(requiredDocuments.map((spec) => spec.key));
+  for (const spec of ALL_APPLICATION_DOCUMENTS) {
     const raw = body[spec.key];
     let rawDataUrl = raw;
     let rawFileName = "";
@@ -2297,7 +2307,8 @@ function createApplication(body, context) {
       rawFileName = typeof raw.fileName === "string" ? raw.fileName.trim() : "";
     }
     if (typeof rawDataUrl !== "string" || !rawDataUrl.trim()) {
-      fail(400, `${spec.label} is required.`);
+      if (requiredDocumentKeys.has(spec.key)) fail(400, `${spec.label} is required.`);
+      continue;
     }
     let validated;
     try {
@@ -2306,12 +2317,13 @@ function createApplication(body, context) {
         maxBytes: MAX_APPLICATION_DOCUMENT_BYTES,
         fieldLabel: spec.label,
       });
+      if (validated.mimeType !== "application/pdf") {
+        fail(400, `${spec.label} must be a PDF file.`);
+      }
     } catch (error) {
-      fail(400, error instanceof Error ? error.message : `${spec.label} must be a valid JPG, PNG, WebP, or PDF file.`);
+      fail(400, error instanceof Error ? error.message : `${spec.label} must be a valid PDF file.`);
     }
-    const ext = validated.mimeType === "application/pdf"
-      ? "pdf"
-      : validated.mimeType.split("/")[1];
+    const ext = "pdf";
     const cleanName = rawFileName.replace(/[^A-Za-z0-9._ -]/g, "_").slice(0, 120) || `${spec.defaultFileName}.${ext}`;
     encryptedDocs.push({
       docType: spec.key,
@@ -2428,6 +2440,7 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
     const application = db.prepare("SELECT * FROM employee_applications WHERE id = ?").get(applicationId);
     if (!application) fail(404, "Application not found.");
     if (application.status !== "pending") fail(409, "This application has already been reviewed.");
+    if (application.correction_requested) fail(409, "Wait for the applicant to upload the requested corrected documents.");
 
     let departmentId = null;
     if (application.department) {
@@ -2435,6 +2448,7 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
       departmentId = db.prepare("SELECT id FROM departments WHERE name = ?").get(application.department).id;
     }
     const accountActive = Boolean(application.password_hash);
+    const registrationPhoto = application.photo_url || null;
 
     let userRowId;
     const existingUser = db.prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE").get(application.email);
@@ -2459,7 +2473,7 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
       userRowId = Number(userResult.lastInsertRowid);
     }
 
-      const conflict = db
+    const conflict = db
       .prepare("SELECT id, user_id, full_name FROM employees WHERE UPPER(employee_id) = ?")
       .get(normalizedRequestedId);
     if (conflict && conflict.user_id !== userRowId) {
@@ -2471,79 +2485,83 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
     const existingEmp = db.prepare("SELECT id FROM employees WHERE user_id = ?").get(userRowId);
     if (existingEmp) {
       db.prepare(`
-    UPDATE employees SET
-      employee_id = ?,
-      full_name = ?,
-      first_name = ?,
-      last_name = ?,
-      phone = ?,
-      discussed_salary = ?,
-      education = ?,
-      work_mode = ?,
-      employment_type = ?,
-      position = ?,
-      department_id = ?,
-      proposed_joining_date = ?,
-      photo_url = ?
-    WHERE id = ?
-  `).run(
-    employeeId,
-    application.full_name,
-    application.first_name,
-    application.last_name,
-    application.phone,
-    application.discussed_salary,
-    application.education,
-    application.work_mode,
-    application.employment_type,
-    application.position,
-    departmentId,
-    application.proposed_joining_date,
-    application.photo_url || null,
-    existingEmp.id
-  );
-      // .run(employeeId, application.full_name, application.employment_type, application.position, departmentId, application.proposed_joining_date, application.photo_url || null, existingEmp.id);
+        UPDATE employees SET
+          employee_id = ?,
+          full_name = ?,
+          first_name = ?,
+          last_name = ?,
+          phone = ?,
+          discussed_salary = ?,
+          education = ?,
+          work_mode = ?,
+          employment_type = ?,
+          position = ?,
+          department_id = ?,
+          proposed_joining_date = ?,
+          photo_url = ?,
+          profile_photo_url = ?,
+          registration_photo_url = COALESCE(registration_photo_url, ?)
+        WHERE id = ?
+      `).run(
+        employeeId,
+        application.full_name,
+        application.first_name,
+        application.last_name,
+        application.phone,
+        application.discussed_salary,
+        application.education,
+        application.work_mode,
+        application.employment_type,
+        application.position,
+        departmentId,
+        application.proposed_joining_date,
+        registrationPhoto,
+        registrationPhoto,
+        registrationPhoto,
+        existingEmp.id
+      );
       employeeRowId = existingEmp.id;
     } else {
       const employeeResult = db.prepare(`
-  INSERT INTO employees(
-    user_id,
-    employee_id,
-    full_name,
-    first_name,
-    last_name,
-    phone,
-    discussed_salary,
-    education,
-    work_mode,
-    employment_type,
-    position,
-    department_id,
-    proposed_joining_date,
-    photo_url
-  )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`).run(
-  userRowId,
-  employeeId,
-  application.full_name,
-  application.first_name,
-  application.last_name,
-  application.phone,
-  application.discussed_salary,
-  application.education,
-  application.work_mode,
-  application.employment_type,
-  application.position,
-  departmentId,
-  application.proposed_joining_date,
-  application.photo_url || null
-);
+        INSERT INTO employees(
+          user_id,
+          employee_id,
+          full_name,
+          first_name,
+          last_name,
+          phone,
+          discussed_salary,
+          education,
+          work_mode,
+          employment_type,
+          position,
+          department_id,
+          proposed_joining_date,
+          photo_url,
+          profile_photo_url,
+          registration_photo_url
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        userRowId,
+        employeeId,
+        application.full_name,
+        application.first_name,
+        application.last_name,
+        application.phone,
+        application.discussed_salary,
+        application.education,
+        application.work_mode,
+        application.employment_type,
+        application.position,
+        departmentId,
+        application.proposed_joining_date,
+        registrationPhoto,
+        registrationPhoto,
+        registrationPhoto
+      );
       employeeRowId = Number(employeeResult.lastInsertRowid);
     }
-    
-    
-    // Salary structures and leave entitlements are not fabricated from an application form.
 
     db.prepare(`
       INSERT INTO employee_self_profiles(
@@ -2596,7 +2614,7 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
       emailQueued,
       ...(!emailQueued && activationUrl ? { activationUrl } : {}),
     };
-});
+  });
 }
 
 function rejectApplication(user, applicationId, reason) {
@@ -2606,12 +2624,73 @@ function rejectApplication(user, applicationId, reason) {
   withTransaction(() => {
     const application = db.prepare("SELECT * FROM employee_applications WHERE id = ? AND status = 'pending'").get(applicationId);
     if (!application) fail(404, "Pending application not found.");
-    db.prepare("UPDATE employee_applications SET status = 'rejected', rejection_reason = ?, reviewed_by = ?, reviewed_at = ?, password_hash = NULL WHERE id = ?")
+    db.prepare(`UPDATE employee_applications
+      SET status = 'rejected', rejection_reason = ?, reviewed_by = ?, reviewed_at = ?, password_hash = NULL,
+          correction_requested = 0, correction_doc_types = NULL, correction_token_hash = NULL, correction_expires_at = NULL
+      WHERE id = ?`)
       .run(safeReason, user.user_id, timestamp(), applicationId);
     audit(user.user_id, "application.rejected", "employee_application", applicationId);
     emailQueued = queueEmail(application.email, "Update on your MetaMinds Pvt. Ltd. application", `Your application was not approved at this time. Reason: ${safeReason}`);
   });
   return { ok: true, emailQueued };
+}
+
+function requestApplicationCorrection(user, applicationId, reason, docTypes) {
+  requireRole(user, "ceo");
+  const safeReason = requiredString(reason, "Message to applicant", 500, 3);
+  if (!Array.isArray(docTypes) || docTypes.length === 0 || docTypes.length > ALL_APPLICATION_DOCUMENTS.length) {
+    fail(400, "Select at least one document to be replaced.");
+  }
+  const allowedTypes = new Set(ALL_APPLICATION_DOCUMENTS.map((spec) => spec.key));
+  const uniqueDocTypes = [...new Set(docTypes)];
+  if (uniqueDocTypes.length !== docTypes.length || uniqueDocTypes.some((docType) => !allowedTypes.has(docType))) {
+    fail(400, "One or more selected document types are invalid.");
+  }
+  const application = db.prepare(`
+    SELECT id, email, full_name AS fullName, status
+    FROM employee_applications WHERE id = ?
+  `).get(applicationId);
+  if (!application || application.status !== "pending") fail(404, "Pending application not found.");
+  const submittedTypes = new Set(db.prepare(
+    "SELECT doc_type AS docType FROM application_documents WHERE application_id = ? AND doc_type IS NOT NULL",
+  ).all(applicationId).map((row) => row.docType));
+  if (uniqueDocTypes.some((docType) => !submittedTypes.has(docType))) {
+    fail(400, "Select only documents that are currently attached to the application.");
+  }
+  const token = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const correctionUrl = new URL("/employee/", appUrl);
+  correctionUrl.searchParams.set("correction", token);
+  const emailText = [
+    `Hello ${application.fullName},`,
+    "",
+    "Reason for correction:",
+    safeReason,
+    "",
+    `Use this secure link to replace only the requested documents: ${correctionUrl.href}`,
+    "This link expires in 7 days. Your application remains pending while HR reviews the corrected documents.",
+  ].join("\n");
+  let emailQueued = false;
+  withTransaction(() => {
+    const updated = db.prepare(`
+      UPDATE employee_applications
+      SET correction_requested = 1, correction_doc_types = ?, correction_token_hash = ?,
+          correction_expires_at = ?, rejection_reason = ?, reviewed_by = ?, reviewed_at = ?
+      WHERE id = ? AND status = 'pending'
+    `).run(
+      JSON.stringify(uniqueDocTypes),
+      hash(token),
+      expiresAt,
+      safeReason,
+      user.user_id,
+      timestamp(),
+      applicationId,
+    );
+    if (updated.changes !== 1) fail(409, "This application is no longer available for document correction.");
+    audit(user.user_id, "application.document_correction_requested", "employee_application", applicationId);
+    emailQueued = queueEmail(application.email, "Documents need correction for your MetaMinds application", emailText);
+  });
+  return { ok: true, emailQueued, ...(!emailQueued ? { correctionUrl: correctionUrl.href } : {}) };
 }
 
 function attendanceRecordsFor(user, month, scope = null) {
@@ -3291,6 +3370,133 @@ async function route(req, res, context, body, url) {
     ORDER BY id ASC
   `).all(applicationId);
 
+  const getApplicationCorrection = (rawToken) => {
+    const token = requiredString(rawToken, "Correction token", 128, 20);
+    const application = db.prepare(`
+      SELECT id, full_name AS fullName, email, rejection_reason AS message,
+             correction_doc_types AS correctionDocTypes
+      FROM employee_applications
+      WHERE status = 'pending' AND correction_requested = 1
+        AND correction_token_hash = ? AND correction_expires_at > ?
+    `).get(hash(token), timestamp());
+    if (!application) fail(404, "This document correction link is invalid, expired, or already used.");
+    let docTypes;
+    try {
+      docTypes = JSON.parse(application.correctionDocTypes || "[]");
+    } catch {
+      fail(500, "The stored document correction request is invalid.");
+    }
+    if (
+      !Array.isArray(docTypes)
+      || docTypes.length === 0
+      || docTypes.some((docType) => !ALL_APPLICATION_DOCUMENTS.some((spec) => spec.key === docType))
+    ) {
+      fail(500, "The stored document correction request is invalid.");
+    }
+    return { application, docTypes, token };
+  };
+
+  if (method === "GET" && path === "/api/applications/correction") {
+    const { application, docTypes } = getApplicationCorrection(url.searchParams.get("token"));
+    const documents = db.prepare(`
+      SELECT doc_type AS docType, original_name AS originalName
+      FROM application_documents WHERE application_id = ? AND doc_type IN (${docTypes.map(() => "?").join(",")})
+    `).all(application.id, ...docTypes);
+    return {
+      status: 200,
+      body: {
+        fullName: application.fullName,
+        email: application.email,
+        message: application.message,
+        documents: docTypes.map((docType) => ({
+          docType,
+          label: ALL_APPLICATION_DOCUMENTS.find((spec) => spec.key === docType)?.label ?? docType,
+          currentName: documents.find((doc) => doc.docType === docType)?.originalName ?? null,
+        })),
+      },
+    };
+  }
+
+  if (method === "POST" && path === "/api/applications/correction") {
+    const { application, docTypes, token } = getApplicationCorrection(body.token);
+    if (!body.documents || typeof body.documents !== "object" || Array.isArray(body.documents)) {
+      fail(400, "Upload the requested replacement documents.");
+    }
+    const uploadKeys = Object.keys(body.documents);
+    if (uploadKeys.length !== docTypes.length || uploadKeys.some((key) => !docTypes.includes(key))) {
+      fail(400, "Upload a replacement PDF for each requested document and no others.");
+    }
+    const replacementDocs = docTypes.map((docType) => {
+      const spec = ALL_APPLICATION_DOCUMENTS.find((item) => item.key === docType);
+      if (!spec) fail(500, "The stored document correction request is invalid.");
+      const upload = body.documents[docType];
+      if (!upload || typeof upload !== "object" || Array.isArray(upload)) {
+        fail(400, `${spec.label} must be uploaded as a PDF.`);
+      }
+      let validated;
+      try {
+        validated = validateUploadedDataUrl(upload.dataUrl, {
+          allowPdf: true,
+          maxBytes: MAX_APPLICATION_DOCUMENT_BYTES,
+          fieldLabel: spec.label,
+        });
+        if (validated.mimeType !== "application/pdf") fail(400, `${spec.label} must be a PDF file.`);
+      } catch (error) {
+        fail(400, error instanceof Error ? error.message : `${spec.label} must be a valid PDF file.`);
+      }
+      const cleanName = (typeof upload.fileName === "string" ? upload.fileName : "")
+        .replace(/[^A-Za-z0-9._ -]/g, "_")
+        .slice(0, 120) || `${spec.defaultFileName}.pdf`;
+      return {
+        docType,
+        originalName: cleanName,
+        mimeType: validated.mimeType,
+        sizeBytes: validated.sizeBytes,
+        encryptedContent: encryptPayload({ dataUrl: validated.dataUrl }),
+      };
+    });
+    return withTransaction(() => {
+      const stillActive = db.prepare(`
+        SELECT 1 FROM employee_applications
+        WHERE id = ? AND status = 'pending' AND correction_requested = 1
+          AND correction_token_hash = ? AND correction_expires_at > ?
+      `).get(application.id, hash(token), timestamp());
+      if (!stillActive) fail(409, "This document correction link is no longer active.");
+      const replaceDoc = db.prepare(`
+        INSERT INTO application_documents(
+          application_id, private_storage_key, original_name, mime_type, size_bytes, doc_type, encrypted_content
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(application_id, doc_type) WHERE doc_type IS NOT NULL
+        DO UPDATE SET private_storage_key = excluded.private_storage_key,
+                      original_name = excluded.original_name,
+                      mime_type = excluded.mime_type,
+                      size_bytes = excluded.size_bytes,
+                      encrypted_content = excluded.encrypted_content,
+                      created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      `);
+      for (const doc of replacementDocs) {
+        replaceDoc.run(
+          application.id,
+          `enc-app-${application.id}-${doc.docType}-${randomBytes(8).toString("hex")}`,
+          doc.originalName,
+          doc.mimeType,
+          doc.sizeBytes,
+          doc.docType,
+          doc.encryptedContent,
+        );
+      }
+      db.prepare(`
+        UPDATE employee_applications
+        SET correction_requested = 0, correction_doc_types = NULL, correction_token_hash = NULL,
+            correction_expires_at = NULL, rejection_reason = NULL, reviewed_by = NULL, reviewed_at = NULL
+        WHERE id = ?
+      `).run(application.id);
+      audit(null, "application.documents_resubmitted", "employee_application", application.id);
+      return { status: 200, body: { ok: true, message: "Replacement documents submitted for HR review." } };
+    });
+  }
+
   const decryptApplicationDocument = (applicationId, docType, viewerUserId, auditAction, auditEntityId) => {
     if (!ALL_APPLICATION_DOCUMENTS.some((item) => item.key === docType)) {
       fail(404, "Document type not found.");
@@ -3337,6 +3543,7 @@ async function route(req, res, context, body, url) {
       a.email, a.phone, a.employment_type AS employmentType, a.position, a.department,
       a.proposed_joining_date AS proposedJoiningDate, a.discussed_salary AS discussedSalary,
       a.education, a.status, a.rejection_reason AS rejectionReason,
+      a.correction_requested AS correctionRequested, a.correction_doc_types AS correctionDocTypesJson,
       a.photo_url AS photoUrl, a.created_at AS createdAt, e.employee_id AS employeeId,
       a.intern_profile_json AS internProfileJson,
       a.intern_agreement_accepted_at AS internAgreementAcceptedAt,
@@ -3367,9 +3574,18 @@ async function route(req, res, context, body, url) {
         } catch {
           internSignatureDataUrl = null;
         }
-        const { internProfileJson, internSignatureEnc, ...application } = row;
+        let correctionDocTypes = [];
+        try {
+          correctionDocTypes = row.correctionDocTypesJson ? JSON.parse(row.correctionDocTypesJson) : [];
+          if (!Array.isArray(correctionDocTypes)) correctionDocTypes = [];
+        } catch {
+          correctionDocTypes = [];
+        }
+        const { internProfileJson, internSignatureEnc, correctionDocTypesJson, ...application } = row;
         return {
           ...application,
+          correctionRequested: Boolean(application.correctionRequested),
+          correctionDocTypes,
           internProfile,
           internSignatureDataUrl,
           documents: listApplicationDocuments(row.id),
@@ -3388,7 +3604,7 @@ async function route(req, res, context, body, url) {
       body: decryptApplicationDocument(applicationId, docType, user.user_id, "application.document_viewed"),
     };
   }
-  const applicationAction = path.match(/^\/api\/applications\/(\d+)\/(approve|reject)$/);
+  const applicationAction = path.match(/^\/api\/applications\/(\d+)\/(approve|reject|request-correction)$/);
   if (method === "POST" && applicationAction) {
     const user = requireUser(context);
     const id = requiredPositiveInteger(applicationAction[1], "Application ID");
@@ -3397,7 +3613,9 @@ async function route(req, res, context, body, url) {
       void drainOutbox();
       return { status: 200, body: result };
     }
-    const result = rejectApplication(user, id, body.reason);
+    const result = applicationAction[2] === "reject"
+      ? rejectApplication(user, id, body.reason)
+      : requestApplicationCorrection(user, id, body.reason, body.docTypes);
     void drainOutbox();
     return { status: 200, body: result };
   }
