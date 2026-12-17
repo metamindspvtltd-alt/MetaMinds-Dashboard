@@ -138,6 +138,7 @@ before(async () => {
 
   // Initialize and seed database
   db = new DatabaseSync(join(dataDir, "portal.sqlite"));
+  db.exec("PRAGMA busy_timeout = 10000;");
 
   // Create department and team
   db.prepare("INSERT OR IGNORE INTO departments(id, name) VALUES (1, 'Engineering')").run();
