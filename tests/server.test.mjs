@@ -154,9 +154,9 @@ function buildSyntheticDocuments() {
     education10thDoc: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "10th-cert.pdf" },
     educationInterDoc: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "inter-cert.pdf" },
     educationHigherDoc: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "ug-cert.pdf" },
-    panFront: { dataUrl: SAMPLE_PNG_DATA_URL, fileName: "pan-front.png" },
-    aadharFront: { dataUrl: SAMPLE_PNG_DATA_URL, fileName: "aadhaar-front.png" },
-    aadharBack: { dataUrl: SAMPLE_PNG_DATA_URL, fileName: "aadhaar-back.png" },
+    panFront: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "pan-front.pdf" },
+    aadharFront: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "aadhaar-front.pdf" },
+    aadharBack: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "aadhaar-back.pdf" },
   };
 }
 
@@ -175,7 +175,7 @@ async function createCandidateInvitation(name, email, { jar = adminJar, csrf = a
   return { ...response.payload, token };
 }
 
-async function submitVerifiedApplication({ jar, csrf, name, email, employmentType, position, extraFields = {}, omitFields = [], adminContext = {} }) {
+async function submitVerifiedApplication({ jar, csrf, name, email, employmentType, position, education = "Undergraduate (UG)", extraFields = {}, omitFields = [], adminContext = {} }) {
   const url = adminContext.url || baseUrl;
   const invitation = await createCandidateInvitation(name, email, adminContext);
   const started = await request("/api/applications/verification/start", {
@@ -224,7 +224,7 @@ async function submitVerifiedApplication({ jar, csrf, name, email, employmentTyp
     position,
     department: "Quality",
     proposedJoiningDate: "2026-11-01",
-    education: "Synthetic test qualification",
+    education,
     privacyAcknowledged: true,
     password: "Synthetic strong password 4321!",
     photoUrl: SAMPLE_PNG_DATA_URL,
@@ -329,7 +329,7 @@ assert.deepEqual(
   [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
   ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
@@ -596,7 +596,8 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     email: "missing-doc@example.test",
     employmentType: "employee",
     position: "QA analyst",
-    omitFields: ["aadharBack"],
+    education: "10th / SSC",
+    omitFields: ["educationInterDoc", "educationHigherDoc", "educationPgDoc", "aadharBack"],
   });
   assert.equal(missingDocumentAttempt.status, 400);
   assert.match(missingDocumentAttempt.payload.error, /Aadhaar Card \(Back\) is required/i);
@@ -608,6 +609,11 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     email: "applicant@example.test",
     employmentType: "employee",
     position: "QA analyst",
+    extraFields: {
+      emergencyName: "Synthetic Employee",
+      emergencyRelationship: "Father",
+      emergencyPhone: "+91 98765 43211",
+    },
   });
   assert.equal(application.status, 201);
   assert.match(application.payload.reference, /^MM-APP-[A-F0-9]{32}$/);
@@ -623,9 +629,10 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(legacyDocCols.pan_front, null);
   assert.equal(legacyDocCols.aadhar_front, null);
   assert.equal((await request(`/api/applications/${application.payload.id}/documents/panFront`, { jar: employeeJar })).status, 401);
-  const applicationRow = adminDb.prepare("SELECT status, mobile, password_hash, email_verified_at, phone_verified_at FROM employee_applications WHERE id = ?").get(application.payload.id);
+  const applicationRow = adminDb.prepare("SELECT status, mobile, password_hash, email_verified_at, phone_verified_at, education FROM employee_applications WHERE id = ?").get(application.payload.id);
   assert.equal(applicationRow.status, "pending");
-assert.equal(applicationRow.mobile, "+91 98765 43210");
+  assert.equal(applicationRow.mobile, "+91 98765 43210");
+  assert.equal(applicationRow.education, "Undergraduate (UG)");
   assert.ok(applicationRow.password_hash);
   assert.notEqual(applicationRow.password_hash, "Synthetic strong password 4321!");
   assert.ok(applicationRow.email_verified_at);
@@ -653,6 +660,118 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   const forbidden = await request("/api/applications", { jar: employeeJar });
   assert.equal(forbidden.status, 401);
 
+  const correctionRequest = await request(`/api/applications/${application.payload.id}/request-correction`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      reason: "Please replace the documents that are not clear.",
+      docTypes: ["education10thDoc", "educationInterDoc", "educationHigherDoc", "aadharBack"],
+    },
+  });
+  assert.equal(correctionRequest.status, 200, JSON.stringify(correctionRequest.payload));
+  assert.equal(correctionRequest.payload.emailQueued, true);
+  assert.equal(adminDb.prepare("SELECT correction_requested FROM employee_applications WHERE id = ?").get(application.payload.id).correction_requested, 1);
+  const cannotApproveDuringCorrection = await request(`/api/applications/${application.payload.id}/approve`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: "MM-2026-0001" },
+  });
+  assert.equal(cannotApproveDuringCorrection.status, 409);
+
+  const correctionOutbox = adminDb.prepare("SELECT encrypted_payload FROM email_outbox WHERE recipient = ? ORDER BY id DESC LIMIT 1").get("applicant@example.test");
+  assert.ok(correctionOutbox);
+  const [correctionIv, correctionTag, correctionCiphertext] = correctionOutbox.encrypted_payload.split(".").map((value) => Buffer.from(value, "base64url"));
+  const correctionDecipher = createDecipheriv("aes-256-gcm", readFileSync(join(dataDir, ".application-key")), correctionIv);
+  correctionDecipher.setAuthTag(correctionTag);
+  const initialCorrectionEmail = JSON.parse(Buffer.concat([correctionDecipher.update(correctionCiphertext), correctionDecipher.final()]).toString("utf8"));
+  const initialCorrectionLink = initialCorrectionEmail.text.match(/https?:\/\/\S+/)?.[0];
+  assert.ok(initialCorrectionLink);
+  const initialCorrectionToken = new URL(initialCorrectionLink).searchParams.get("correction");
+  assert.ok(initialCorrectionToken);
+
+  const narrowedCorrectionRequest = await request(`/api/applications/${application.payload.id}/request-correction`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      reason: "The PAN scan is unclear. Please upload a readable PDF.",
+      docTypes: ["panFront"],
+    },
+  });
+  assert.equal(narrowedCorrectionRequest.status, 200, JSON.stringify(narrowedCorrectionRequest.payload));
+  assert.deepEqual(
+    JSON.parse(adminDb.prepare("SELECT correction_doc_types FROM employee_applications WHERE id = ?").get(application.payload.id).correction_doc_types),
+    ["panFront"],
+  );
+  const invalidatedCorrectionLink = await request(
+    `/api/applications/correction?token=${encodeURIComponent(initialCorrectionToken)}`,
+  );
+  assert.equal(invalidatedCorrectionLink.status, 404);
+
+  const updatedCorrectionOutbox = adminDb.prepare("SELECT encrypted_payload FROM email_outbox WHERE recipient = ? ORDER BY id DESC LIMIT 1").get("applicant@example.test");
+  assert.ok(updatedCorrectionOutbox);
+  const [updatedIv, updatedTag, updatedCiphertext] = updatedCorrectionOutbox.encrypted_payload.split(".").map((value) => Buffer.from(value, "base64url"));
+  const updatedDecipher = createDecipheriv("aes-256-gcm", readFileSync(join(dataDir, ".application-key")), updatedIv);
+  updatedDecipher.setAuthTag(updatedTag);
+  const correctionEmail = JSON.parse(Buffer.concat([updatedDecipher.update(updatedCiphertext), updatedDecipher.final()]).toString("utf8"));
+  assert.match(correctionEmail.text, /The PAN scan is unclear/);
+  assert.match(correctionEmail.text, /Reason for correction:\s+The PAN scan is unclear/);
+  assert.doesNotMatch(correctionEmail.text, /Documents to replace|10th \/ SSC Certificate|Aadhaar Card/);
+  const correctionLink = correctionEmail.text.match(/https?:\/\/\S+/)?.[0];
+  assert.ok(correctionLink);
+  const correctionToken = new URL(correctionLink).searchParams.get("correction");
+  assert.ok(correctionToken);
+  const correctionJar = {};
+  const correctionSession = await request("/api/auth/me", { jar: correctionJar });
+  const correctionDetails = await request(
+    `/api/applications/correction?token=${encodeURIComponent(correctionToken)}`,
+    { jar: correctionJar },
+  );
+  assert.equal(correctionDetails.status, 200);
+  assert.equal(correctionDetails.payload.documents.length, 1);
+  assert.equal(correctionDetails.payload.documents[0].docType, "panFront");
+  const extraDocumentCorrection = await request("/api/applications/correction", {
+    jar: correctionJar,
+    csrf: correctionSession.payload.csrfToken,
+    method: "POST",
+    body: {
+      token: correctionToken,
+      documents: {
+        panFront: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "pan-front.pdf" },
+        aadharBack: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "aadhaar-back.pdf" },
+      },
+    },
+  });
+  assert.equal(extraDocumentCorrection.status, 400);
+  assert.match(extraDocumentCorrection.payload.error, /each requested document and no others/i);
+  const nonPdfCorrection = await request("/api/applications/correction", {
+    jar: correctionJar,
+    csrf: correctionSession.payload.csrfToken,
+    method: "POST",
+    body: {
+      token: correctionToken,
+      documents: { panFront: { dataUrl: SAMPLE_PNG_DATA_URL, fileName: "pan-front.png" } },
+    },
+  });
+  assert.equal(nonPdfCorrection.status, 400);
+  assert.match(nonPdfCorrection.payload.error, /PAN Card \(Front\) must be a PDF file/i);
+  const correctedDocuments = await request("/api/applications/correction", {
+    jar: correctionJar,
+    csrf: correctionSession.payload.csrfToken,
+    method: "POST",
+    body: {
+      token: correctionToken,
+      documents: { panFront: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "pan-front-corrected.pdf" } },
+    },
+  });
+  assert.equal(correctedDocuments.status, 200, JSON.stringify(correctedDocuments.payload));
+  assert.equal(adminDb.prepare("SELECT correction_requested FROM employee_applications WHERE id = ?").get(application.payload.id).correction_requested, 0);
+  assert.equal(adminDb.prepare("SELECT original_name FROM application_documents WHERE application_id = ? AND doc_type = 'panFront'").get(application.payload.id).original_name, "pan-front-corrected.pdf");
+  const usedCorrectionLink = await request(`/api/applications/correction?token=${encodeURIComponent(correctionToken)}`, { jar: correctionJar });
+  assert.equal(usedCorrectionLink.status, 404);
+
  const approved = await request(`/api/applications/${application.payload.id}/approve`, {
     jar: adminJar,
     csrf: adminCsrf,
@@ -679,7 +798,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
 
   const ceoViewedDoc = await request(`/api/applications/${application.payload.id}/documents/panFront`, { jar: adminJar });
   assert.equal(ceoViewedDoc.status, 200);
-  assert.equal(ceoViewedDoc.payload.dataUrl, SAMPLE_PNG_DATA_URL);
+  assert.equal(ceoViewedDoc.payload.dataUrl, SAMPLE_PDF_DATA_URL);
   const docAudit = adminDb.prepare("SELECT action FROM audit_logs WHERE action = 'application.document_viewed'").get();
   assert.ok(docAudit);
   const provisioned = adminDb.prepare("SELECT id, active FROM users WHERE email = ?").get("applicant@example.test");
@@ -691,7 +810,7 @@ assert.equal(applicationRow.mobile, "+91 98765 43210");
   assert.equal("dataUrl" in ceoEmpDocs.payload.documents[0], false);
   const ceoViewedEmpDoc = await request(`/api/employees/${approvedEmpRow.id}/documents/panFront`, { jar: adminJar });
   assert.equal(ceoViewedEmpDoc.status, 200);
-  assert.equal(ceoViewedEmpDoc.payload.dataUrl, SAMPLE_PNG_DATA_URL);
+  assert.equal(ceoViewedEmpDoc.payload.dataUrl, SAMPLE_PDF_DATA_URL);
   assert.ok(adminDb.prepare("SELECT action FROM audit_logs WHERE action = 'employee.document_viewed'").get());
   const ceoAttendanceDetail = await request(`/api/employees/${approvedEmpRow.id}/attendance`, { jar: adminJar });
   assert.equal(ceoAttendanceDetail.status, 200);
@@ -2274,7 +2393,7 @@ test("Task/event notifications, strict application validation, approved Authenti
     const ceoCsrf = ceoLogin.payload.csrfToken;
     const adminCtx = { jar: ceoJar, csrf: ceoCsrf, url: isoUrl };
 
-    // 1. Strict rule: Legal name and phone cannot match Emergency contact details; discussedSalary is optional
+    // Emergency contact details may match, but emergency and primary mobile numbers must differ.
     const samJar = {};
     const samSession = await request("/api/auth/me", { jar: samJar, url: isoUrl });
     const sameFirstAttempt = await submitVerifiedApplication({
@@ -2287,8 +2406,7 @@ test("Task/event notifications, strict application validation, approved Authenti
       extraFields: { firstName: "Kiran", lastName: "Reddy", emergencyName: "Kiran Reddy" },
       adminContext: adminCtx,
     });
-    assert.equal(sameFirstAttempt.status, 400);
-    assert.match(sameFirstAttempt.payload.error, /Emergency contact name/i);
+    assert.equal(sameFirstAttempt.status, 201, JSON.stringify(sameFirstAttempt.payload));
 
     const samPhoneJar = {};
     const samPhoneSession = await request("/api/auth/me", { jar: samPhoneJar, url: isoUrl });
@@ -2304,6 +2422,21 @@ test("Task/event notifications, strict application validation, approved Authenti
     });
     assert.equal(samePhoneAttempt.status, 400);
     assert.match(samePhoneAttempt.payload.error, /Emergency contact phone number/i);
+
+    const invalidDocumentJar = {};
+    const invalidDocumentSession = await request("/api/auth/me", { jar: invalidDocumentJar, url: isoUrl });
+    const invalidDocumentAttempt = await submitVerifiedApplication({
+      jar: invalidDocumentJar,
+      csrf: invalidDocumentSession.payload.csrfToken,
+      name: "PDF Only Applicant",
+      email: "pdf-only@example.test",
+      employmentType: "employee",
+      position: "Backend Engineer",
+      extraFields: { panFront: { dataUrl: SAMPLE_PNG_DATA_URL, fileName: "pan-front.png" } },
+      adminContext: adminCtx,
+    });
+    assert.equal(invalidDocumentAttempt.status, 400);
+    assert.match(invalidDocumentAttempt.payload.error, /PAN Card \(Front\) must be a PDF file/i);
 
     const cleanEmpJar = {};
     const cleanEmpSession = await request("/api/auth/me", { jar: cleanEmpJar, url: isoUrl });

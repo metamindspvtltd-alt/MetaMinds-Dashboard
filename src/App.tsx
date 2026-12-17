@@ -30,6 +30,7 @@ import { Overview } from "./features/dashboard";
 import { TeamTasksPage } from "./features/dashboard/TeamTasksPage";
 import { ApplicationsPage } from "./features/applications";
 import { DirectoryPage } from "./features/employees";
+import { ApplicationCorrectionPage } from "./features/auth/ApplicationCorrectionPage";
 import { EmployeeProfilePage } from "./features/employees/EmployeeProfilePage";
 import { AgreementsPage } from "./features/agreements/AgreementsPage";
 import { CompanyAgreementDialog } from "./features/agreements/CompanyAgreementDialog";
@@ -157,6 +158,10 @@ function normalizeUrlToken(raw: string | null): string {
   );
   const resetToken = useMemo(
     () => new URLSearchParams(window.location.search).get("reset") || "",
+    [],
+  );
+  const correctionToken = useMemo(
+    () => normalizeUrlToken(new URLSearchParams(window.location.search).get("correction")),
     [],
   );
 
@@ -533,6 +538,10 @@ function normalizeUrlToken(raw: string | null): string {
         }}
       />
     );
+  }
+
+  if (correctionToken) {
+    return <ApplicationCorrectionPage token={correctionToken} />;
   }
 
   if (candidateInviteToken && !submission) {

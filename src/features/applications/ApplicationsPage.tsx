@@ -31,6 +31,19 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 
+const EDUCATION_DOCUMENTS_BY_LEVEL: Record<string, ApplicationDocumentType[]> = {
+  "10th / SSC": ["education10thDoc"],
+  "Intermediate / 12th": ["education10thDoc", "educationInterDoc"],
+  "Undergraduate (UG)": ["education10thDoc", "educationInterDoc", "educationHigherDoc"],
+  "Postgraduate (PG)": ["education10thDoc", "educationInterDoc", "educationHigherDoc", "educationPgDoc"],
+};
+const ALL_EDUCATION_DOCUMENTS: ApplicationDocumentType[] = [
+  "education10thDoc",
+  "educationInterDoc",
+  "educationHigherDoc",
+  "educationPgDoc",
+];
+
 export interface ApplicationsPageProps {
   notify: NotifyFn;
 }
@@ -45,6 +58,8 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [inspectingDoc, setInspectingDoc] = useState<DecryptedPreviewDoc | null>(null);
   const [loadingDocType, setLoadingDocType] = useState<ApplicationDocumentType | null>(null);
   const [reason, setReason] = useState("");
+  const [correctionDocTypes, setCorrectionDocTypes] = useState<ApplicationDocumentType[]>([]);
+  const [correctionLink, setCorrectionLink] = useState("");
   const [customEmployeeId, setCustomEmployeeId] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDeleteApplicationId, setConfirmDeleteApplicationId] = useState<number | null>(null);
@@ -84,7 +99,13 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
 
   useEffect(() => {
     setCustomEmployeeId("");
-    setReason("");
+    setReason(selected?.correctionRequested ? selected.rejectionReason ?? "" : "");
+    setCorrectionDocTypes(
+      selected?.correctionRequested
+        ? (selected.correctionDocTypes ?? []).filter((docType) => docType !== "panBack")
+        : [],
+    );
+    setCorrectionLink("");
     if (!selected) setApplicantPhotoOpen(false);
   }, [selected?.id]);
 
@@ -159,17 +180,17 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
     });
   }, [rows, filter, searchQuery]);
 
+  const selectedEducationDocuments = selected
+    ? new Set(EDUCATION_DOCUMENTS_BY_LEVEL[selected.education] ?? ALL_EDUCATION_DOCUMENTS)
+    : new Set<ApplicationDocumentType>();
   const reviewDocumentLabels = selected
-    ? APPLICATION_DOC_LABELS.filter((item) =>
-      item.key !== "experienceLetter"
-      && item.key !== "paySlip"
-      && item.key !== "offerLetter"
-        ? true
-        : selected.internProfile?.experienceLevel === "experienced"
-    ).filter((item) =>
-      item.key !== "panBack"
-      || selected.documents?.some((document) => document.docType === "panBack")
-    )
+    ? APPLICATION_DOC_LABELS.filter((item) => {
+      if (ALL_EDUCATION_DOCUMENTS.includes(item.key)) return selectedEducationDocuments.has(item.key);
+      if (["experienceLetter", "paySlip", "offerLetter"].includes(item.key)) {
+        return selected.internProfile?.experienceLevel === "experienced";
+      }
+      return true;
+    })
     : [];
   const attachedDocumentCount = reviewDocumentLabels.filter((item) =>
     selected?.documents?.some((document) => document.docType === item.key)
@@ -228,6 +249,56 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
       notify(error instanceof Error ? error.message : "Unable to update application.", "error");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function requestDocumentCorrection() {
+    if (!selected) return;
+    if (correctionDocTypes.length === 0) {
+      notify("Select at least one attached document to replace.", "error");
+      return;
+    }
+    if (reason.trim().length < 3) {
+      notify("Enter a message explaining what the applicant must correct.", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await api<{ emailQueued: boolean; correctionUrl?: string }>(
+        `/api/applications/${selected.id}/request-correction`,
+        {
+          method: "POST",
+          body: JSON.stringify({ reason, docTypes: correctionDocTypes }),
+        },
+      );
+      setSelected({
+        ...selected,
+        correctionRequested: true,
+        correctionDocTypes,
+        rejectionReason: reason,
+      });
+      setCorrectionLink(result.correctionUrl ?? "");
+      notify(
+        result.emailQueued
+          ? "Correction request emailed to the applicant."
+          : "Correction request saved, but email is unavailable. Use the secure link below to contact the applicant.",
+        result.emailQueued ? "success" : "error",
+      );
+      await reload();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to request document corrections.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyCorrectionLink() {
+    if (!correctionLink) return;
+    try {
+      await navigator.clipboard.writeText(correctionLink);
+      notify("Secure correction link copied.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to copy the correction link. Select and copy it manually.", "error");
     }
   }
 
@@ -643,6 +714,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                     <td>{formatDate(row.createdAt)}</td>
                     <td>
                       <StatusPill status={row.status} />
+                      {row.correctionRequested && <small className="table-sub">Waiting for corrected documents</small>}
                     </td>
                     <td>
                       <div className="apps-row-actions">
@@ -866,6 +938,11 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                   {attachedDocumentCount} / {reviewDocumentLabels.length} Attached
                 </span>
               </div>
+              {selected.status === "pending" && !selected.correctionRequested && (
+                <p className="correction-selection-hint">
+                  Select only attached documents that need correction. The employee will only be asked to replace checked documents.
+                </p>
+              )}
               <div className="kyc-docs-grid">
                 {reviewDocumentLabels.map((item) => {
                   const meta = selected.documents?.find((d) => d.docType === item.key);
@@ -874,6 +951,23 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                       <div className="kyc-doc-top">
                         <span className="kyc-doc-icon" aria-hidden="true">{item.icon}</span>
                         <strong className="kyc-doc-name">{item.title}</strong>
+                        {meta && selected.status === "pending" && (
+                          <label
+                            className="correction-document-toggle"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={correctionDocTypes.includes(item.key)}
+                              onChange={(event) => setCorrectionDocTypes((current) =>
+                                event.target.checked
+                                  ? [...current, item.key]
+                                  : current.filter((docType) => docType !== item.key)
+                              )}
+                            />
+                            <span>Request replacement</span>
+                          </label>
+                        )}
                         {meta ? (
                           <span className="doc-chip-ready"><Check size={12} aria-hidden="true" /> Encrypted</span>
                         ) : (
@@ -924,7 +1018,48 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
               </div>
             )}
 
-            {selected.status === "pending" && (
+            {selected.status === "pending" && selected.correctionRequested && (
+              <>
+                <div className="notice notice-warning">
+                  <ShieldCheck size={17} />
+                  <span>Current replacement request includes: {
+                    (selected.correctionDocTypes ?? [])
+                      .filter((docType) => docType !== "panBack")
+                      .map((docType) => APPLICATION_DOC_LABELS.find((item) => item.key === docType)?.title ?? docType)
+                      .join(", ") || "the requested documents"
+                  }. Only checked documents will be included if you update this request.</span>
+                </div>
+                <label className="full-width">
+                  <span>Reason for correction <b>*</b></span>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={reason}
+                    onChange={(event) => setReason(event.target.value)}
+                    placeholder="Explain what needs to be corrected."
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy || reason.trim().length < 3 || correctionDocTypes.length === 0}
+                  onClick={() => void requestDocumentCorrection()}
+                >
+                  Update correction request &amp; email employee
+                </Button>
+                {correctionLink && (
+                  <div className="notice notice-warning modal-detail-wide">
+                    <span>Email is unavailable. Share this secure link with the applicant:</span>
+                    <input type="text" readOnly value={correctionLink} aria-label="Secure correction link" />
+                    <Button type="button" variant="secondary" onClick={() => void copyCorrectionLink()}>
+                      <Copy size={15} /> Copy link
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {selected.status === "pending" && !selected.correctionRequested && (
               <div className="modal-footer">
                 <label className="full-width">
                   <span>Employee ID <b>*</b></span>
@@ -942,16 +1077,25 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                   </small>
                 </label>
                 <label className="full-width">
-                  <span>If rejecting, record a reason</span>
+                  <span>Message to applicant <b>*</b></span>
                   <textarea
                     rows={2}
                     maxLength={500}
                     value={reason}
                     onChange={(event) => setReason(event.target.value)}
-                    placeholder="Provide feedback to the applicant..."
+                    placeholder="Explain what needs to be corrected. This message is sent by email."
                   />
                 </label>
                 <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy || reason.trim().length < 3 || correctionDocTypes.length === 0}
+                  onClick={() => void requestDocumentCorrection()}
+                >
+                  Request selected document correction
+                </Button>
+                <Button
+                  type="button"
                   variant="danger"
                   disabled={busy || reason.trim().length < 3}
                   onClick={() => void decide("reject")}
@@ -964,7 +1108,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
               </div>
             )}
 
-            {selected.status !== "pending" && selected.rejectionReason && (
+            {selected.status === "rejected" && selected.rejectionReason && (
               <div className="notice notice-warning">HR review rejection note: {selected.rejectionReason}</div>
             )}
           </section>

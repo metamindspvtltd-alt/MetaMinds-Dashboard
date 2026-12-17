@@ -22,6 +22,7 @@ export type ApplicationDocumentType =
   | "education10thDoc"
   | "educationInterDoc"
   | "educationHigherDoc"
+  | "educationPgDoc"
   | "panFront"
   | "panBack"
   | "aadharFront"
@@ -77,6 +78,8 @@ export type Application = {
   education: string;
   status: string;
   rejectionReason?: string;
+  correctionRequested?: boolean;
+  correctionDocTypes?: ApplicationDocumentType[];
   createdAt: string;
   employeeId?: string | null;
   activationUrl?: string;
