@@ -728,6 +728,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             />
           )}
         </div>
+        <AttendanceAnalyticsChart people={data?.activePeople ?? []} mode="daily-work" />
         <AdminAttendanceStatus
           people={data?.activePeople ?? []}
           onEmployeeClick={(employeeId) => {

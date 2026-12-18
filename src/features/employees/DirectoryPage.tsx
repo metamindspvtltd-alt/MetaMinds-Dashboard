@@ -34,7 +34,6 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
-  const [directorySection, setDirectorySection] = useState<"current" | "restricted" | "archived">("current");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -56,18 +55,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
-  const sectionRows = filtered.filter((row) => {
-    if (directorySection === "archived") return Boolean(row.archivedAt);
-    if (directorySection === "restricted") return !row.archivedAt && Boolean(row.restrictedAt);
-    return !row.archivedAt && !row.restrictedAt;
-  });
+  const sectionRows = filtered.filter((row) => !row.archivedAt && !row.restrictedAt);
   const currentCount = rows.filter((row) => !row.archivedAt && !row.restrictedAt).length;
-  const restrictedCount = rows.filter((row) => !row.archivedAt && row.restrictedAt).length;
-  const archivedCount = rows.filter((row) => Boolean(row.archivedAt)).length;
-  const showRestrictedSection =
-    user.role === "ceo" ||
-    user.role === "hr" ||
-    (user.role === "team_lead" && restrictedCount > 0);
 
   return (
     <div className="page-content">
@@ -99,34 +88,9 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       </div>
 
       <div className="directory-sections" role="group" aria-label="Employee sections">
-        <button
-          type="button"
-          className={directorySection === "current" ? "is-selected" : ""}
-          aria-pressed={directorySection === "current"}
-          onClick={() => setDirectorySection("current")}
-        >
+        <button type="button" className="is-selected" aria-pressed="true">
           Current employees <span>{currentCount}</span>
         </button>
-        {showRestrictedSection && (
-          <button
-            type="button"
-            className={directorySection === "restricted" ? "is-selected" : ""}
-            aria-pressed={directorySection === "restricted"}
-            onClick={() => setDirectorySection("restricted")}
-          >
-            Restricted / former <span>{restrictedCount}</span>
-          </button>
-        )}
-        {(user.role === "ceo" || user.role === "hr") && (
-          <button
-            type="button"
-            className={directorySection === "archived" ? "is-selected" : ""}
-            aria-pressed={directorySection === "archived"}
-            onClick={() => setDirectorySection("archived")}
-          >
-            Archived employees <span>{archivedCount}</span>
-          </button>
-        )}
       </div>
 
       <section className="panel table-panel">
@@ -199,14 +163,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
           </div>
         ) : (
           <EmptyState
-            title={directorySection === "current" ? "No matching current employees" : directorySection === "restricted" ? "No restricted employees" : "No archived employees"}
-            detail={
-              directorySection === "current"
-                ? "Approved applications create employee records in this database."
-                : directorySection === "restricted"
-                  ? "Restricted employees appear here for status review."
-                  : "Archived employee records remain available to authorized administrators."
-            }
+            title="No matching current employees"
+            detail="Approved applications create employee records in this database."
             icon={<Users size={22} />}
           />
         )}

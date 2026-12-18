@@ -264,7 +264,10 @@ export function EmployeeAttendanceDetail({
                       <div><dt>Name</dt><dd>{detail.employee.name}</dd></div>
                       <div><dt>Mobile number</dt><dd>{detail.personalDetails.phone || "Not provided"}</dd></div>
                       <div><dt>Address</dt><dd>{detail.personalDetails.address || "Not provided"}</dd></div>
-                      <div><dt>Email</dt><dd>{detail.personalDetails.email}</dd></div>
+                      <div className="employee-profile-email-detail">
+                        <dt>Email</dt>
+                        <dd title={detail.personalDetails.email}>{detail.personalDetails.email}</dd>
+                      </div>
                       <div><dt>Blood group</dt><dd>{detail.personalDetails.bloodGroup || "Not provided"}</dd></div>
                       <div><dt>Employee ID</dt><dd>{detail.employee.employeeId || "Not provided"}</dd></div>
                     </dl>
@@ -382,6 +385,7 @@ export function EmployeeAttendanceDetail({
                     <p className="emp-docs-empty">No agreement has been assigned to this employee.</p>
                   )}
                 </section>
+
               </div>
             </>
           ) : null}

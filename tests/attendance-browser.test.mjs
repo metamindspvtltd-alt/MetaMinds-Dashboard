@@ -937,10 +937,15 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await employeeProfile.getByRole("heading", { name: "Emergency details" }).waitFor({ state: "visible" });
   await employeeProfile.getByRole("heading", { name: "Identity documents" }).waitFor({ state: "visible" });
   await employeeProfile.getByRole("heading", { name: "Agreement", exact: true }).waitFor({ state: "visible" });
+  assert.equal(await employeeProfile.getByRole("heading", { name: "Employee ID card", exact: true }).count(), 0);
   assert.equal(await employeeProfile.getByText("December", { exact: true }).count(), 0);
   assert.equal(await employeeProfile.getByRole("button", { name: /Refresh attendance/i }).count(), 0);
   assert.equal(await employeeProfile.getByRole("button", { name: "View details", exact: true }).count(), 0);
   assert.equal(await employeeProfile.getByText("O+", { exact: true }).count(), 1);
+  const emailDisplay = employeeProfile.locator(".employee-profile-email-detail dd");
+  assert.equal(await emailDisplay.evaluate((element) => getComputedStyle(element).whiteSpace), "nowrap");
+  assert.equal(await emailDisplay.getAttribute("title"), "priya.nair@example.test");
+  assert.equal(await employeeProfile.locator(".employee-id-card").count(), 0);
   const employeeDocButton = employeeProfile.getByRole("button", { name: "View PAN Card (Front)" });
   await employeeDocButton.waitFor({ state: "visible" });
   await employeeDocButton.click();
@@ -1344,6 +1349,9 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   if (await page.locator(".sidebar-logout").count()) {
     await page.locator(".sidebar-logout").click();
   }
+  await page.route("**/api/attendance/auto-reports", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
+  );
 
   // 1. Login form has no Register link, taller card height >= 520px, Sign-in button icon, and unified Poppins typography
   const loginCard = page.locator(".simple-auth-card");
@@ -1363,10 +1371,27 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   assert.equal(await page.locator(".overview-hero button").count(), 0, "Expected OverviewHero without action buttons");
+  await page.getByRole("heading", { name: "Automatic Check-Out Reports", exact: true }).waitFor({ state: "visible" });
+  await page.getByText("No automatic check-out reports for today", { exact: true }).waitFor({ state: "visible" });
+  await page.unroute("**/api/attendance/auto-reports");
   await page.getByRole("heading", { name: "Today's workday status" }).waitFor({ state: "visible" });
   assert.equal(await page.getByText("Active people", { exact: true }).count(), 1);
   assert.equal(await page.getByText("Workday activity", { exact: true }).count(), 1);
   assert.equal(await page.getByText("ATTENDANCE ANALYTICS", { exact: true }).count(), 0);
+  await page.getByRole("heading", { name: "Daily work activity", exact: true }).waitFor({ state: "visible" });
+  const dashboardSectionOrder = await page.evaluate(() => {
+    const graph = document.querySelector(".daily-work-wave-panel");
+    const leaves = document.querySelector(".admin-leave-cards");
+    const futureEvents = document.querySelector(".ceo-analytics-events-grid .fe-panel");
+    const workdayStatus = document.querySelector(".admin-attendance-status");
+    return Boolean(
+      graph && leaves && futureEvents && workdayStatus
+      && (leaves.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && (futureEvents.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && (leaves.compareDocumentPosition(workdayStatus) & Node.DOCUMENT_POSITION_FOLLOWING),
+    );
+  });
+  assert.equal(dashboardSectionOrder, true, "Daily work activity should follow today's leaves, future leaves, and Future Events.");
   const reportOrder = await page.evaluate(() => {
     const people = document.querySelector(".admin-attendance-status");
     const reports = document.querySelector(".admin-dashboard-reports");
@@ -1624,7 +1649,7 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   assert.ok(ceoGridMetrics.leaveWidth > ceoGridMetrics.feWidth * 1.5, `Expected leave cards in the wider column: ${JSON.stringify(ceoGridMetrics)}`);
   assert.ok(ceoGridMetrics.scrollRightGap <= 6, `Expected Future Events scrollbar flush at section right edge: ${JSON.stringify(ceoGridMetrics)}`);
 
-  assert.equal(await page.locator(".attendance-analytics-panel").count(), 0);
+  assert.equal(await page.locator(".daily-work-wave-panel").count(), 1);
   assert.equal(await page.locator(".admin-leave-card").count(), 2);
   assert.equal(await page.locator(".admin-dashboard-reports").count(), 1);
   assert.equal(await page.locator(".attendance-board-panel").count(), 0);
@@ -2038,6 +2063,7 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
     const fe = document.querySelector(".fe-scroll-region");
     if (fe) fe.scrollTop = 0;
   });
+  await page.locator(".fe-scroll-region").scrollIntoViewIfNeeded();
   await page.waitForTimeout(100);
 
   const box = await page.locator(".fe-scroll-region").boundingBox();
@@ -2094,7 +2120,7 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
   assert.ok(afterUp.feScrollTop <= 2, `Expected Future Events to reach top (${JSON.stringify(afterUp)})`);
   assert.ok(afterUp.windowY < afterDown.windowY - 20, `Expected wheel up past Future Events top to scroll window back up (${JSON.stringify(afterUp)}, down=${JSON.stringify(afterDown)})`);
 
-  assert.equal(await page.locator(".attendance-analytics-panel").count(), 0);
+  assert.equal(await page.locator(".daily-work-wave-panel").count(), 1);
   assert.equal(await page.locator(".attendance-board-panel").count(), 0);
   assert.equal(await page.locator(".pa-board-panel, .overview-departments, .compact-apps-panel").count(), 0);
   assert.equal(await page.locator(".admin-leave-card").count(), 2);
@@ -2856,15 +2882,14 @@ test("Scenario 30 — Invitation revoke, employee restriction, KYC-only archival
     await adminPage.reload();
     await adminPage.waitForLoadState("networkidle");
     await adminPage.locator(".side-nav button:has-text('Employee database')").click();
-    await adminPage.getByRole("button", { name: /Restricted \/ former/ }).click();
-    await empRow.locator(".status-restricted").waitFor({ state: "visible" });
+    assert.equal(await adminPage.getByRole("button", { name: /Restricted \/ former/ }).count(), 0);
+    assert.equal(await adminPage.getByRole("button", { name: /Archived employees/ }).count(), 0);
+    await empRow.waitFor({ state: "hidden" });
     await candPage.getByRole("button", { name: "Sign in" }).waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(await candPage.getByRole("button", { name: "Log Out" }).count(), 0);
     assert.equal(await empRow.getByRole("button", { name: /Restore|Archive/i }).count(), 0);
     await adminPage.getByRole("button", { name: /Current employees/ }).click();
     await empRow.waitFor({ state: "hidden" });
-    await adminPage.getByRole("button", { name: /Restricted \/ former/ }).click();
-    await empRow.locator(".status-restricted").waitFor({ state: "visible" });
 
     // A restricted employee cannot sign in again.
     await candPage.fill("#login-identifier", "worker@metaminds.local");
@@ -2958,10 +2983,10 @@ test("Scenario 30 — Invitation revoke, employee restriction, KYC-only archival
     await adminPage.reload();
     await adminPage.waitForLoadState("networkidle");
     await adminPage.locator(".side-nav button:has-text('Employee database')").click();
-    await adminPage.getByRole("button", { name: /Archived employees/ }).click();
+    assert.equal(await adminPage.getByRole("button", { name: /Restricted \/ former/ }).count(), 0);
+    assert.equal(await adminPage.getByRole("button", { name: /Archived employees/ }).count(), 0);
     const archivedEmpRow = adminPage.locator("table tbody tr", { hasText: "MM-2026-0001" });
-    await archivedEmpRow.locator(".status-archived").waitFor({ state: "visible" });
-    assert.equal(await archivedEmpRow.getByRole("button", { name: /Return .* restricted/ }).count(), 0);
+    await archivedEmpRow.waitFor({ state: "hidden" });
     const archivedEmployee = db.prepare(`
       SELECT full_name, first_name, last_name, position, department_id, team_id,
              photo_url, phone, discussed_salary, education, work_mode, archived_at

@@ -19458,6 +19458,14 @@ label.consent-row input[type="checkbox"] {
 .employee-profile-detail-grid > div {
   min-width: 0;
 }
+.employee-profile-email-detail {
+  grid-column: 1 / -1;
+}
+.employee-profile-email-detail dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .employee-profile-detail-grid dt {
   margin-bottom: 4px;
   color: #64748b;
