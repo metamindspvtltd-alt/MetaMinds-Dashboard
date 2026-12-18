@@ -3059,7 +3059,7 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   assert.ok(assignmentResponse.payload.sent >= 1);
 
   await page.locator(".side-nav button:has-text('Agreements')").click();
-  await page.getByRole("heading", { name: "Agreement status by team member" }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Employee agreements", exact: true }).waitFor({ state: "visible" });
   await capture("agreement-admin-workspace.png");
   assert.equal(
     await page.locator(".agreement-workspace-grid").evaluate((element) =>
@@ -3084,6 +3084,8 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   await page.getByLabel("Residential Address").fill("100 Browser Test Road");
   await page.locator(".agreement-consent-row input").nth(0).check();
   await page.locator(".agreement-consent-row input").nth(1).check();
+  await page.getByLabel("Employee name", { exact: true }).fill(agreementEmployeeName);
+  await page.getByLabel("Employee ID", { exact: true }).fill("MM-AGREEMENT-0001");
   await page.getByLabel("Upload signature image").setInputFiles({
     name: "employee-signature.png",
     mimeType: "image/png",
@@ -3113,7 +3115,7 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
     buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
   });
   await page.getByRole("button", { name: "Approve & send to employee" }).click();
-  await page.getByText("Approved", { exact: true }).first().waitFor({ state: "visible" });
+  await page.locator(".agreement-status-pill.agreement-status-done", { hasText: "Approved" }).first().waitFor({ state: "visible" });
 
   await context.clearCookies();
   await page.goto(`${baseUrl}/employee/`);
