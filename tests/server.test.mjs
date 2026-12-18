@@ -329,7 +329,7 @@ assert.deepEqual(
   [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 42, 43, 44, 45,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
   ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
@@ -791,6 +791,8 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   const approvedApplications = await request("/api/applications?status=approved", { jar: adminJar });
   assert.equal(approvedApplications.status, 200);
   assert.equal(approvedApplications.payload.length, 1);
+  assert.equal(typeof approvedApplications.payload[0].employeeRowId, "number");
+  assert.equal(approvedApplications.payload[0].mobileAttendanceEnabled, false);
   assert.equal("panFront" in approvedApplications.payload[0], false);
   assert.equal("aadharFront" in approvedApplications.payload[0], false);
   assert.equal(approvedApplications.payload[0].documents.length, 6);
@@ -892,6 +894,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   employeeCsrf = employeeLogin.payload.csrfToken;
   const employeeDashboard = await request("/api/dashboard", { jar: employeeJar });
   assert.equal(employeeDashboard.payload.role, "employee");
+  assert.equal(employeeDashboard.payload.mobileAttendanceEnabled, false);
 
   const privilegedData = await request("/api/applications", { jar: employeeJar });
   assert.equal(privilegedData.status, 403);
@@ -973,8 +976,42 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
 
   const invalidJsonShape = await request("/api/attendance/check-in", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: [] });
   assert.equal(invalidJsonShape.status, 400);
-  const checkedIn = await request("/api/attendance/check-in", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: {} });
+  const deniedMobileCheckIn = await request("/api/attendance/check-in", {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: {},
+    headers: { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile" },
+  });
+  assert.equal(deniedMobileCheckIn.status, 403);
+  const mobileAccessGranted = await request(`/api/applications/${application.payload.id}/mobile-attendance-access`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { enabled: true },
+  });
+  assert.equal(mobileAccessGranted.status, 200);
+  assert.equal(mobileAccessGranted.payload.mobileAttendanceEnabled, true);
+  const dashboardAfterMobileGrant = await request("/api/dashboard", { jar: employeeJar });
+  assert.equal(dashboardAfterMobileGrant.payload.mobileAttendanceEnabled, true);
+  const checkedIn = await request("/api/attendance/check-in", {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: {},
+    headers: { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile" },
+  });
   assert.equal(checkedIn.status, 201);
+  const activeDashboard = await request("/api/dashboard", { jar: adminJar });
+  assert.equal(activeDashboard.payload.activePeople.find((person) => person.id === approvedEmpRow.id).status, "active");
+  assert.equal(activeDashboard.payload.activePeople.find((person) => person.id === approvedEmpRow.id).workdayActivity, "active");
+  adminDb.prepare("UPDATE attendance_records SET status = 'on_break' WHERE employee_id = ? AND attendance_date = ?")
+    .run(approvedEmpRow.id, activeDashboard.payload.today);
+  const onBreakDashboard = await request("/api/dashboard", { jar: adminJar });
+  assert.equal(onBreakDashboard.payload.activePeople.find((person) => person.id === approvedEmpRow.id).status, "inactive");
+  assert.equal(onBreakDashboard.payload.activePeople.find((person) => person.id === approvedEmpRow.id).workdayActivity, "on_break");
+  adminDb.prepare("UPDATE attendance_records SET status = 'active' WHERE employee_id = ? AND attendance_date = ?")
+    .run(approvedEmpRow.id, activeDashboard.payload.today);
   const agreementAfterCheckIn = await request("/api/me/agreements", { jar: employeeJar });
   assert.equal(agreementAfterCheckIn.payload.agreements[0].status, "pending");
   const employeeCheckInNotifications = await request("/api/notifications", { jar: employeeJar });
@@ -1143,8 +1180,34 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   const notificationsAfterAgreementDelete = await request("/api/notifications", { jar: employeeJar });
   assert.equal(notificationsAfterAgreementDelete.payload.some((entry) =>
     entry.metadata?.agreementId === reassignmentId), false);
-  const checkedOut = await request("/api/attendance/check-out", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: { reason: "workday_complete", workSummary: "Completed scheduled work and documented project progress." } });
+  const checkedOut = await request("/api/attendance/check-out", {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: { reason: "workday_complete", workSummary: "Completed scheduled work and documented project progress." },
+    headers: { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile" },
+  });
   assert.equal(checkedOut.status, 200);
+  const checkedOutDashboard = await request("/api/dashboard", { jar: adminJar });
+  assert.equal(checkedOutDashboard.payload.activePeople.find((person) => person.id === approvedEmpRow.id).status, "inactive");
+  assert.equal(checkedOutDashboard.payload.activePeople.find((person) => person.id === approvedEmpRow.id).workdayActivity, "checked_out");
+  const mobileAccessRevoked = await request(`/api/applications/${application.payload.id}/mobile-attendance-access`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { enabled: false },
+  });
+  assert.equal(mobileAccessRevoked.status, 200);
+  const dashboardAfterMobileRevoke = await request("/api/dashboard", { jar: employeeJar });
+  assert.equal(dashboardAfterMobileRevoke.payload.mobileAttendanceEnabled, false);
+  const deniedMobileCheckOut = await request("/api/attendance/check-out", {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: {},
+    headers: { "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile" },
+  });
+  assert.equal(deniedMobileCheckOut.status, 403);
 
   assert.equal((await request("/api/leave/balance", { jar: employeeJar })).status, 503);
   const legacyLeaveAttempt = await request("/api/leave", {

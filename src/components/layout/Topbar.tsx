@@ -77,7 +77,7 @@ export function Topbar({
       .then((dash) => {
         if (user.role !== "employee") {
           const activeOnly = (dash.activePeople ?? []).filter((person) => {
-            if (person.status !== "active" || person.todayCheckOut) return false;
+            if (person.workdayActivity !== "active") return false;
             if (user.role === "team_lead") {
               if (person.email && user.email && person.email.toLowerCase() === user.email.toLowerCase()) return false;
               if (person.employeeId && user.employeeId && person.employeeId === user.employeeId) return false;
