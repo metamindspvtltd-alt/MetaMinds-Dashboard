@@ -2844,7 +2844,8 @@ function attendanceRecordsFor(user, month, scope = null) {
     return db.prepare(`
       SELECT a.id, e.id AS employeeRowId, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name,
              e.position AS position, u.email AS email, e.photo_url AS photoUrl,
-             a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes, x.status AS exceptionStatus
+             a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes,
+             a.break_minutes AS breakMinutes, x.status AS exceptionStatus
       FROM attendance_records a JOIN employees e ON e.id = a.employee_id
       JOIN users u ON u.id = e.user_id
       LEFT JOIN attendance_exceptions x ON x.employee_id = e.id AND x.attendance_date = a.attendance_date
@@ -2860,7 +2861,8 @@ function attendanceRecordsFor(user, month, scope = null) {
     return db.prepare(`
       SELECT a.id, e.id AS employeeRowId, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name,
              e.position AS position, u.email AS email, e.photo_url AS photoUrl,
-             a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes, x.status AS exceptionStatus
+             a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes,
+             a.break_minutes AS breakMinutes, x.status AS exceptionStatus
       FROM attendance_records a JOIN employees e ON e.id = a.employee_id
       JOIN users u ON u.id = e.user_id
       LEFT JOIN attendance_exceptions x ON x.employee_id = e.id AND x.attendance_date = a.attendance_date
@@ -4623,20 +4625,8 @@ async function route(req, res, context, body, url) {
     const zone = settings.timezone || "Asia/Kolkata";
     const date = currentDateInZone(zone, undefined, context);
 
-    const holidaysMap = getCompanyHolidaysMap();
-    const dayPolicy = evaluateAttendanceDayPolicy(date, holidaysMap);
-    if (!dayPolicy.isWorkingDay) {
-      fail(403, dayPolicy.message);
-    }
-
     const now = timestamp();
     return withTransaction(() => {
-      const approvedLeave = db.prepare(`
-        SELECT id FROM leave_requests
-        WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ?
-        LIMIT 1
-      `).get(employee.id, date, date);
-      if (approvedLeave) fail(409, "You have approved leave for today. Ask management to revoke it before checking in.");
       const existingOpen = db.prepare("SELECT id FROM attendance_records WHERE employee_id = ? AND check_out IS NULL LIMIT 1").get(employee.id);
       if (existingOpen) fail(409, "You are already checked in to an active session. Complete or correct it before checking in again.");
       try {

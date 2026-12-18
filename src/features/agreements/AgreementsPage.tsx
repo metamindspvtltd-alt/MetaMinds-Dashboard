@@ -6,6 +6,7 @@ import {
   Hourglass,
   Search,
   ShieldCheck,
+  Send,
 } from "lucide-react";
 import { api } from "../../services/api";
 import type { NotifyFn } from "../../types";
@@ -56,6 +57,7 @@ type AgreementRow = {
 
 type AgreementsResponse = {
   employees: AgreementEmployee[];
+  pendingAssignments: AgreementEmployee[];
   agreements: AgreementRow[];
   counts: Record<AgreementStatus, number>;
 };
@@ -89,6 +91,7 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
   const [selectedEmploymentType, setSelectedEmploymentType] = useState<EmploymentType>("employee");
   const [agreementQuery, setAgreementQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<AgreementFilter>("all");
+  const [showPendingAssignments, setShowPendingAssignments] = useState(false);
   const [previewAgreement, setPreviewAgreement] = useState<AgreementRow | null>(null);
 
   const load = useCallback(async () => {
@@ -161,32 +164,97 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
       {error && <div className="agreement-page-error" role="alert">{error}</div>}
 
       <section className="agreement-metrics-grid" aria-label="Agreement status summary">
+        <button
+          type="button"
+          className="agreement-metric-card agreement-metric-unsent"
+          aria-expanded={showPendingAssignments}
+          aria-controls="agreement-pending-assignment-list"
+          aria-label={`Agreement pending to send: ${data?.pendingAssignments.length ?? 0}. Click to view employees who have not been sent an agreement.`}
+          onClick={() => setShowPendingAssignments((visible) => !visible)}
+        >
+          <span className="agreement-metric-icon"><Send size={19} aria-hidden="true" /></span>
+          <span className="agreement-metric-copy">
+            <span>Agreement pending to send</span>
+            <strong>{data?.pendingAssignments.length ?? 0}</strong>
+            <small>Awaiting admin assignment</small>
+          </span>
+          <span className="agreement-metric-details" aria-hidden="true">
+            <strong>Employees</strong>
+            {data?.pendingAssignments.length
+              ? data.pendingAssignments.map((employee) => <span key={employee.id}>{employee.name}</span>)
+              : <span>No employees are waiting for an agreement.</span>}
+          </span>
+        </button>
         {([
-          ["pending", "employee_pending", "Agreement pending for", "Awaiting employee signature", <Hourglass size={19} />],
+          ["done", "approved", "Agreement approved for", "Signed and approved by admin", <CheckCircle2 size={19} />],
+          ["pending", "employee_pending", "From employee pending", "Awaiting employee signature", <Hourglass size={19} />],
           ["submitted", "submitted", "Admin review", "Needs company sign-off", <FileCheck2 size={19} />],
-          ["done", "approved", "Approved", "Signed and released", <CheckCircle2 size={19} />],
           ["expired", "expired", "Expired", "Needs a new assignment", <Clock3 size={19} />],
-        ] as const).map(([key, filter, title, caption, icon]) => (
-          <button
-            type="button"
-            className={`agreement-metric-card agreement-metric-${key} ${statusFilter === filter ? "is-selected" : ""}`}
-            aria-pressed={statusFilter === filter}
-            onClick={() => setStatusFilter(filter)}
-            key={key}
-          >
-            <span className="agreement-metric-icon">{icon}</span>
-            <span className="agreement-metric-copy">
-              <span>{title}</span>
-              <strong>
-                {key === "pending"
-                  ? (data?.counts.pending ?? 0) + (data?.counts.sent ?? 0)
-                  : data?.counts[key] ?? 0}
-              </strong>
-              <small>{caption}</small>
-            </span>
-          </button>
-        ))}
+        ] as const).map(([key, filter, title, caption, icon]) => {
+          const matchingAgreements = (data?.agreements ?? []).filter((agreement) =>
+            filter === "employee_pending"
+              ? agreement.status === "sent" || agreement.status === "pending"
+              : filter === "approved"
+                ? agreement.status === "done"
+                : filter === "submitted"
+                  ? agreement.status === "submitted"
+                  : agreement.status === "expired",
+          );
+          const employeeNames = [...new Set(matchingAgreements.map((agreement) => agreement.employeeName))];
+          const count = key === "pending"
+            ? (data?.counts.pending ?? 0) + (data?.counts.sent ?? 0)
+            : data?.counts[key] ?? 0;
+          const details = employeeNames.length ? employeeNames.join(", ") : "No employees in this status.";
+          return (
+            <button
+              type="button"
+              className={`agreement-metric-card agreement-metric-${key} ${statusFilter === filter ? "is-selected" : ""}`}
+              aria-pressed={statusFilter === filter}
+              aria-label={`${title}: ${count}. ${details}`}
+              title={details}
+              onClick={() => setStatusFilter(filter)}
+              key={key}
+            >
+              <span className="agreement-metric-icon">{icon}</span>
+              <span className="agreement-metric-copy">
+                <span>{title}</span>
+                <strong>{count}</strong>
+                <small>{caption}</small>
+              </span>
+              <span className="agreement-metric-details" aria-hidden="true">
+                <strong>Employees</strong>
+                {employeeNames.length
+                  ? employeeNames.map((name) => <span key={name}>{name}</span>)
+                  : <span>No employees in this status.</span>}
+              </span>
+            </button>
+          );
+        })}
       </section>
+      {showPendingAssignments && (
+        <section
+          className="panel agreement-pending-assignment-list"
+          id="agreement-pending-assignment-list"
+          aria-label="Employees not yet sent an agreement"
+        >
+          <div>
+            <h2>Employees not yet sent an agreement</h2>
+            <p>{data?.pendingAssignments.length ?? 0} employees are awaiting an agreement assignment from admin.</p>
+          </div>
+          {data?.pendingAssignments.length ? (
+            <ul>
+              {data.pendingAssignments.map((employee) => (
+                <li key={employee.id}>
+                  <strong>{employee.name}</strong>
+                  <span>{employee.employeeId} · {employee.position}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="agreement-pending-assignment-empty">All active employees have an agreement assigned.</p>
+          )}
+        </section>
+      )}
 
       <form
         className="panel agreement-assignment-form"

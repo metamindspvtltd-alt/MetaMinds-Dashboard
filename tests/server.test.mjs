@@ -1770,7 +1770,8 @@ test("self-service profile is owner-scoped and personal leave follows the one-da
   const checkInOnApprovedLeave = await request("/api/attendance/check-in", {
     jar, csrf, method: "POST", headers: { "x-test-date": "2027-02-03" }, body: {},
   });
-  assert.equal(checkInOnApprovedLeave.status, 409);
+  assert.equal(checkInOnApprovedLeave.status, 201);
+  adminDb.prepare("DELETE FROM attendance_records WHERE attendance_date = '2027-02-03' AND employee_id = (SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = 'applicant@example.test'))").run();
   const revokedLeave = await request(`/api/leave/${first.payload.id}/revoke`, {
     jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
   });

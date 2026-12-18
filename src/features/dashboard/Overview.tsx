@@ -43,7 +43,12 @@ import { AttendanceAnalyticsChart } from "./AttendanceAnalyticsChart";
 import { FutureEventsCard } from "./FutureEventsCard";
 import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
 import { DailyWorkReportsView } from "../attendance/DailyWorkReportsView";
-import { AdminAttendanceStatus, AdminLeaveCards, AdminNotAtWorkCard } from "./AdminDashboardPanels";
+import {
+  AdminAttendanceStatus,
+  AdminLeaveCards,
+  AdminNotAtWorkCard,
+  AdminOpenCheckinsCard,
+} from "./AdminDashboardPanels";
 
 type AssignedWorkItem = {
   id: number;
@@ -728,7 +733,12 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             />
           )}
         </div>
-        <AttendanceAnalyticsChart people={data?.activePeople ?? []} mode="daily-work" />
+        <AttendanceAnalyticsChart
+          people={data?.activePeople ?? []}
+          mode="daily-work"
+          today={data?.today ?? ""}
+          timezone={data?.settings?.timezone}
+        />
         <AdminAttendanceStatus
           people={data?.activePeople ?? []}
           onEmployeeClick={(employeeId) => {
@@ -744,6 +754,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
               <p>Review completed work summaries, tasks, and hours by date.</p>
             </div>
           </div>
+          <AdminOpenCheckinsCard
+            people={data?.activePeople ?? []}
+            onEmployeeClick={(employeeId) => {
+              setSelectedEmployeeId(employeeId);
+              setEmployeeDetailOpen(true);
+            }}
+          />
           <DailyWorkReportsView
             user={user}
             notify={notify}
@@ -844,10 +861,10 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
               </strong>
               <p style={{ margin: "4px 0 0", fontSize: "12.5px" }}>
                 {dayPolicy?.reason === "sunday"
-                  ? "Enjoy your weekly off. Attendance will be available on your next scheduled working day."
+                  ? "Today is a scheduled weekly off. You may still check in if you are working."
                   : dayPolicy?.reason === "second_saturday"
-                  ? "Today is a scheduled company holiday. Attendance is unavailable."
-                  : `${dayPolicy?.holidayName ? `${dayPolicy.holidayName} is an official company holiday.` : "Today is a company holiday."} Attendance is unavailable.`}
+                  ? "Today is a scheduled company holiday. You may still check in if you are working."
+                  : `${dayPolicy?.holidayName ? `${dayPolicy.holidayName} is an official company holiday.` : "Today is a company holiday."} Check-in is still available.`}
               </p>
             </div>
           </div>
@@ -857,8 +874,8 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             <CalendarDays size={18} />
             <span>
               {todayAttendance
-                ? "Attendance is recorded on an approved leave date. Ask management to review the leave record."
-                : "You have approved leave today. Check-in is unavailable unless management revokes the leave."}
+                ? "Attendance is recorded on an approved leave date."
+                : "You have approved leave today. Check-in is available if you are working."}
             </span>
           </div>
         )}
@@ -915,19 +932,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           </div>
         )}
         <div className="attendance-actions">
-          {isApprovedLeaveToday && !todayAttendance ? (
-            <Button type="button" disabled title="Approved leave must be revoked by management before check-in">
-              <CalendarDays size={16} /> On approved leave
-            </Button>
-          ) : !todayAttendance ? (
+          {!todayAttendance ? (
             <Button
-              disabled={busy || !isWorkingDay || isMobileAttendanceRestricted}
+              disabled={busy || isMobileAttendanceRestricted}
               onClick={() => void handleCheckIn()}
               title={isMobileAttendanceRestricted
                 ? "Mobile attendance access has not been granted by an admin"
-                : !isWorkingDay
-                  ? dayPolicy?.message
-                  : undefined}
+                : undefined}
             >
               <Clock3 size={16} /> Check in
             </Button>
@@ -987,7 +998,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         )}
         {!isWorkingDay && !isWorking && !isOnBreak && !isCompleted && (
           <p style={{ fontSize: "12px", color: "#64748b", margin: "10px 0 0", textAlign: "center" }}>
-            {dayPolicy?.message}
+            {dayPolicy?.message} Check-in remains available.
           </p>
         )}
       </section>

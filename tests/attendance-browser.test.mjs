@@ -522,7 +522,7 @@ test("Scenario 6 — Unified Avg. Work Hours Completion (62% and standard target
   db.prepare("UPDATE company_settings SET value = 'true' WHERE key = 'attendance_policy_confirmed'").run();
 });
 
-test("Scenario 7 — Sunday, Second-Saturday, and Diwali Holiday Restrictions", async () => {
+test("Scenario 7 — Check-in stays available on Sundays, Saturdays, and company holidays", async () => {
   // 1. Sunday test (2026-11-01)
   await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-01" });
   await page.reload();
@@ -531,7 +531,7 @@ test("Scenario 7 — Sunday, Second-Saturday, and Diwali Holiday Restrictions", 
   const sundayNotice = page.locator(".notice:has-text('Sunday — Weekly Off')");
   await sundayNotice.waitFor({ state: "visible" });
   const sundayBtn = page.locator(".attendance-actions button:has-text('Check in')");
-  assert.ok(await sundayBtn.isDisabled(), "Check-in should be disabled on Sunday.");
+  assert.ok(await sundayBtn.isEnabled(), "Check-in should stay available on Sunday.");
 
   // Capture Screenshot 10
   await capture("10_restriction_sunday.png");
@@ -544,7 +544,7 @@ test("Scenario 7 — Sunday, Second-Saturday, and Diwali Holiday Restrictions", 
   const secondSatNotice = page.locator(".notice:has-text('Second Saturday — Weekly Off')");
   await secondSatNotice.waitFor({ state: "visible" });
   const secondSatBtn = page.locator(".attendance-actions button:has-text('Check in')");
-  assert.ok(await secondSatBtn.isDisabled(), "Check-in should be disabled on Second Saturday.");
+  assert.ok(await secondSatBtn.isEnabled(), "Check-in should stay available on Second Saturday.");
 
   // Capture Screenshot 11
   await capture("11_restriction_second_saturday.png");
@@ -557,7 +557,7 @@ test("Scenario 7 — Sunday, Second-Saturday, and Diwali Holiday Restrictions", 
   const diwaliNotice = page.locator(".notice:has-text('Diwali — Company Holiday')");
   await diwaliNotice.waitFor({ state: "visible" });
   const diwaliBtn = page.locator(".attendance-actions button:has-text('Check in')");
-  assert.ok(await diwaliBtn.isDisabled(), "Check-in should be disabled on Diwali.");
+  assert.ok(await diwaliBtn.isEnabled(), "Check-in should stay available on company holidays.");
 
   // Capture Screenshot 12
   await capture("12_restriction_company_holiday_diwali.png");
@@ -935,7 +935,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   const employeeProfile = page.getByRole("dialog");
   await employeeProfile.getByRole("heading", { name: "Personal details" }).waitFor({ state: "visible" });
   await employeeProfile.getByRole("heading", { name: "Emergency details" }).waitFor({ state: "visible" });
-  await employeeProfile.getByRole("heading", { name: "Identity documents" }).waitFor({ state: "visible" });
+  await employeeProfile.getByRole("heading", { name: "Application documents" }).waitFor({ state: "visible" });
   await employeeProfile.getByRole("heading", { name: "Agreement", exact: true }).waitFor({ state: "visible" });
   assert.equal(await employeeProfile.getByRole("heading", { name: "Employee ID card", exact: true }).count(), 0);
   assert.equal(await employeeProfile.getByText("December", { exact: true }).count(), 0);
@@ -948,6 +948,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   assert.equal(await employeeProfile.locator(".employee-id-card").count(), 0);
   const employeeDocButton = employeeProfile.getByRole("button", { name: "View PAN Card (Front)" });
   await employeeDocButton.waitFor({ state: "visible" });
+  assert.ok(await employeeProfile.getByRole("button", { name: "View 10th / SSC Certificate" }).count() > 0);
   await employeeDocButton.click();
   const employeeDocPreview = employeeProfile.locator(".emp-doc-inline-preview");
   await employeeDocPreview.waitFor({ state: "visible" });
@@ -1349,10 +1350,6 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   if (await page.locator(".sidebar-logout").count()) {
     await page.locator(".sidebar-logout").click();
   }
-  await page.route("**/api/attendance/auto-reports", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
-  );
-
   // 1. Login form has no Register link, taller card height >= 520px, Sign-in button icon, and unified Poppins typography
   const loginCard = page.locator(".simple-auth-card");
   await loginCard.waitFor({ state: "visible" });
@@ -1371,14 +1368,20 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   assert.equal(await page.locator(".overview-hero button").count(), 0, "Expected OverviewHero without action buttons");
-  await page.getByRole("heading", { name: "Automatic Check-Out Reports", exact: true }).waitFor({ state: "visible" });
-  await page.getByText("No automatic check-out reports for today", { exact: true }).waitFor({ state: "visible" });
-  await page.unroute("**/api/attendance/auto-reports");
+  assert.equal(await page.getByRole("heading", { name: "Automatic Check-Out Reports", exact: true }).count(), 0);
+  await page.getByRole("heading", { name: "Checked in but not checked out", exact: true }).waitFor({ state: "visible" });
   await page.getByRole("heading", { name: "Today's workday status" }).waitFor({ state: "visible" });
   assert.equal(await page.getByText("Active people", { exact: true }).count(), 1);
   assert.equal(await page.getByText("Workday activity", { exact: true }).count(), 1);
   assert.equal(await page.getByText("ATTENDANCE ANALYTICS", { exact: true }).count(), 0);
-  await page.getByRole("heading", { name: "Daily work activity", exact: true }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Employee Work Analytics", exact: true }).waitFor({ state: "visible" });
+  await page.getByRole("searchbox", { name: "Search employees" }).waitFor({ state: "visible" });
+  assert.equal(await page.locator(".employee-work-metric").count(), 0);
+  assert.equal(await page.getByText("Total Employees", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Present Today", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Completed 8 Hours", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Average Hours", { exact: true }).count(), 0);
+  assert.ok(await page.locator(".employee-work-person").count() > 0);
   const dashboardSectionOrder = await page.evaluate(() => {
     const graph = document.querySelector(".daily-work-wave-panel");
     const leaves = document.querySelector(".admin-leave-cards");
@@ -3131,8 +3134,39 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   assert.equal(assignmentResponse.status, 200, JSON.stringify(assignmentResponse.payload));
   assert.ok(assignmentResponse.payload.sent >= 1);
 
+  const unsentEmployeeName = "Agreement Not Sent Employee";
+  const unsentEmployeeUserId = db.prepare(`
+    INSERT INTO users(email, password_hash, role, active)
+    VALUES (?, ?, 'employee', 1)
+    RETURNING id
+  `).get("agreement-not-sent@metaminds.local", hashPassword("Unsent@SecurePassword123!")).id;
+  db.prepare(`
+    INSERT INTO employees (
+      user_id, employee_id, full_name, employment_type, position,
+      department_id, team_id, proposed_joining_date
+    ) VALUES (?, ?, ?, 'employee', 'Product Analyst', 1, 1, '2026-10-01')
+  `).run(unsentEmployeeUserId, "MM-AGREEMENT-0002", unsentEmployeeName);
+
   await page.locator(".side-nav button:has-text('Agreements')").click();
   await page.getByRole("heading", { name: "Employee agreements", exact: true }).waitFor({ state: "visible" });
+  const pendingAssignmentCard = page.locator(".agreement-metrics-grid > .agreement-metric-unsent");
+  await page.waitForFunction(() =>
+    document.querySelector(".agreement-metric-unsent .agreement-metric-copy strong")?.textContent?.trim() === "1",
+  );
+  assert.equal(await pendingAssignmentCard.count(), 1);
+  assert.match(await pendingAssignmentCard.innerText(), /Agreement pending to send[\s\S]*1/);
+  await pendingAssignmentCard.click();
+  await page.getByRole("heading", { name: "Employees not yet sent an agreement" }).waitFor({ state: "visible" });
+  await page.locator(".agreement-pending-assignment-list").getByText(unsentEmployeeName, { exact: true })
+    .waitFor({ state: "visible" });
+  assert.equal(await page.locator(".agreement-metrics-grid > button").first().getAttribute("class").then((value) =>
+    value?.includes("agreement-metric-unsent"),
+  ), true);
+  const employeePendingMetric = page.locator(".agreement-metric-pending");
+  await employeePendingMetric.hover();
+  await employeePendingMetric.locator(".agreement-metric-details").getByText(agreementEmployeeName, { exact: true })
+    .waitFor({ state: "visible" });
+  assert.ok(await page.getByText("From employee pending", { exact: true }).count() === 1);
   await capture("agreement-admin-workspace.png");
   assert.equal(
     await page.locator(".agreement-workspace-grid").evaluate((element) =>
@@ -3182,13 +3216,19 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   await page.getByLabel("Authorized Signatory", { exact: true }).fill("Vijay Meta");
   await page.getByLabel("Designation", { exact: true }).last().fill("Director");
   await page.getByLabel("Date", { exact: true }).fill("2026-10-15");
+  const approvalSignaturePreview = page.getByRole("img", { name: "Authorized signatory signature" });
   await page.getByLabel("Upload authorized signatory signature").setInputFiles({
     name: "company-signature.png",
     mimeType: "image/png",
     buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
   });
+  await approvalSignaturePreview.waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Approve & send to employee" }).click();
   await page.locator(".agreement-status-pill.agreement-status-done", { hasText: "Approved" }).first().waitFor({ state: "visible" });
+  const approvedMetric = page.locator(".agreement-metric-done");
+  await approvedMetric.hover();
+  await approvedMetric.locator(".agreement-metric-details").getByText(agreementEmployeeName, { exact: true })
+    .waitFor({ state: "visible" });
 
   await context.clearCookies();
   await page.goto(`${baseUrl}/employee/`);
