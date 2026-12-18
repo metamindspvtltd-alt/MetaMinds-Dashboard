@@ -162,7 +162,7 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
 
       <section className="agreement-metrics-grid" aria-label="Agreement status summary">
         {([
-          ["pending", "employee_pending", "Employee pending", "Awaiting employee signature", <Hourglass size={19} />],
+          ["pending", "employee_pending", "Agreement pending for", "Awaiting employee signature", <Hourglass size={19} />],
           ["submitted", "submitted", "Admin review", "Needs company sign-off", <FileCheck2 size={19} />],
           ["done", "approved", "Approved", "Signed and released", <CheckCircle2 size={19} />],
           ["expired", "expired", "Expired", "Needs a new assignment", <Clock3 size={19} />],

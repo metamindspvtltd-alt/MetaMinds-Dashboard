@@ -10,6 +10,7 @@ import {
   FileCheck2,
   ShieldCheck,
   Users,
+  WalletCards,
 } from "lucide-react";
 /* Recharts bar trend removed from Team Lead Overview; AttendanceAnalyticsChart provides unified analytics.
 import {
@@ -670,7 +671,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </span>
           </div>
         )}
-        <div className="stats-grid">
+        <div className={`stats-grid ${user.role === "ceo" ? "stats-five" : ""}`}>
           <StatCard
             label="Total people"
             value={data?.totalPeople ?? data?.employees ?? 0}
@@ -703,6 +704,16 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             tone="tone-amber"
             onClick={user.role === "ceo" ? () => onNavigate("leave") : undefined}
           />
+          {user.role === "ceo" && (
+            <StatCard
+              label="Payroll"
+              value="Open"
+              detail="Manage salaries and payslips"
+              icon={<WalletCards size={20} />}
+              tone="tone-blue"
+              onClick={() => onNavigate("payroll")}
+            />
+          )}
         </div>
         <div className="ceo-analytics-events-grid">
           {data?.today && (
@@ -717,6 +728,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             />
           )}
         </div>
+        <AttendanceAnalyticsChart people={data?.activePeople ?? []} mode="daily-work" />
         <AdminAttendanceStatus
           people={data?.activePeople ?? []}
           onEmployeeClick={(employeeId) => {
@@ -728,7 +740,8 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           <div className="panel-heading">
             <div>
               <p className="eyebrow">DAILY WORK REPORTS</p>
-              <h2>Employee work completed day to day</h2>
+              <h2>Employee daily work reports</h2>
+              <p>Review completed work summaries, tasks, and hours by date.</p>
             </div>
           </div>
           <DailyWorkReportsView

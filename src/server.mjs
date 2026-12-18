@@ -72,6 +72,10 @@ const INTERN_EXPERIENCE_DOCUMENTS = [
   { key: "paySlip", label: "Pay Slip", defaultFileName: "pay-slip" },
   { key: "offerLetter", label: "Offer Letter", defaultFileName: "offer-letter" },
 ];
+const EMPLOYEE_EXPERIENCE_DOCUMENTS = INTERN_EXPERIENCE_DOCUMENTS.filter(
+  (document) => document.key === "experienceLetter" || document.key === "paySlip",
+);
+const BLOOD_GROUPS = new Set(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
 const ALL_APPLICATION_DOCUMENTS = [...APPLICATION_DOCUMENTS, ...INTERN_EXPERIENCE_DOCUMENTS];
 const sessions = db.prepare(`
   SELECT s.token_hash, s.csrf_hash, s.expires_at, u.id AS user_id, u.email, u.role, u.active,
@@ -2346,6 +2350,28 @@ function createApplication(body, context) {
 
   const employmentType = body.employmentType;
   if (!["employee", "intern"].includes(employmentType)) fail(400, "Choose employee or intern.");
+  const bloodGroup = typeof body.bloodGroup === "string" ? body.bloodGroup.trim().toUpperCase() : "";
+  if (!BLOOD_GROUPS.has(bloodGroup)) fail(400, "Choose a valid blood group.");
+  const experienceLevel = employmentType === "employee" ? body.experienceLevel : null;
+  if (employmentType === "employee" && !["fresher", "experienced"].includes(experienceLevel)) {
+    fail(400, "Choose Fresher or Experienced.");
+  }
+  let experienceYears = null;
+  let experienceMonths = null;
+  if (experienceLevel === "experienced") {
+    const parseExperienceCount = (value, label, maximum) => {
+      const parsed = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > maximum) {
+        fail(400, `${label} must be a whole number between 0 and ${maximum}.`);
+      }
+      return parsed;
+    };
+    experienceYears = parseExperienceCount(body.experienceYears, "Years of experience", 50);
+    experienceMonths = parseExperienceCount(body.experienceMonths, "Months of experience", 11);
+    if (experienceYears === 0 && experienceMonths === 0) {
+      fail(400, "Experienced applicants must enter at least one month of experience.");
+    }
+  }
   const position = requiredString(body.position, "Requested position", 120, 2);
   const department = typeof body.department === "string" ? body.department.trim().slice(0, 100) : "";
   const workMode = ["hybrid", "onsite", "remote"].includes(body.workMode) ? body.workMode : "hybrid";
@@ -2398,6 +2424,9 @@ function createApplication(body, context) {
   const requiredDocuments = [
     ...requiredEducationDocs,
     ...requiredIdentityDocs,
+    ...(employmentType === "employee" && experienceLevel === "experienced"
+      ? EMPLOYEE_EXPERIENCE_DOCUMENTS
+      : []),
     ...(employmentType === "intern" && internAcceptance?.profile.experienceLevel === "experienced"
       ? INTERN_EXPERIENCE_DOCUMENTS
       : []),
@@ -2459,11 +2488,12 @@ function createApplication(body, context) {
         reference, full_name, first_name, last_name, email, mobile, phone, address,
         emergency_name, emergency_relationship, emergency_phone, employment_type,
         position, department, proposed_joining_date, education, discussed_salary, work_mode,
+        blood_group, experience_level, experience_years, experience_months,
         privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at, photo_url,
         intern_profile_json, intern_agreement_accepted_at, intern_agreement_version,
         intern_signature_enc, invitation_id
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       reference,
       fullName,
@@ -2483,6 +2513,10 @@ function createApplication(body, context) {
       education,
       discussedSalary,
       workMode,
+      bloodGroup,
+      experienceLevel,
+      experienceYears,
+      experienceMonths,
       timestamp(),
       passwordHash,
       verification.email_verified_at,
@@ -2603,7 +2637,8 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
           position = ?,
           department_id = ?,
           proposed_joining_date = ?,
-          photo_url = ?
+          photo_url = ?,
+          blood_group = ?
         WHERE id = ?
       `).run(
         employeeId,
@@ -2619,6 +2654,7 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
         departmentId,
         application.proposed_joining_date,
         registrationPhoto,
+        application.blood_group,
         existingEmp.id
       );
       employeeRowId = existingEmp.id;
@@ -2638,9 +2674,10 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
           position,
           department_id,
           proposed_joining_date,
-          photo_url
+          photo_url,
+          blood_group
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         userRowId,
         employeeId,
@@ -2655,7 +2692,8 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
         application.position,
         departmentId,
         application.proposed_joining_date,
-        registrationPhoto
+        registrationPhoto,
+        application.blood_group
       );
       employeeRowId = Number(employeeResult.lastInsertRowid);
     }
@@ -3048,6 +3086,18 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
     WHERE e.id = ?
   `).get(employeeRowId);
   if (!employee) fail(404, "Employee not found.");
+  const personalDetails = user.role === "ceo"
+    ? db.prepare(`
+        SELECT u.email, e.blood_group AS bloodGroup, p.phone, p.address,
+               p.emergency_name AS emergencyName,
+               p.emergency_relationship AS emergencyRelationship,
+               p.emergency_phone AS emergencyPhone
+        FROM employees e
+        JOIN users u ON u.id = e.user_id
+        LEFT JOIN employee_self_profiles p ON p.employee_id = e.id
+        WHERE e.id = ?
+      `).get(employeeRowId)
+    : null;
 
   const settings = settingsObject();
   const zone = settings.timezone || "Asia/Kolkata";
@@ -3068,6 +3118,7 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
 
   return {
     employee,
+    personalDetails,
     canViewDocuments: user.role === "ceo",
     timezone: zone,
     month,
@@ -3641,7 +3692,9 @@ async function route(req, res, context, body, url) {
       a.id, a.reference, a.full_name AS name, a.first_name AS firstName, a.last_name AS lastName,
       a.email, a.phone, a.employment_type AS employmentType, a.position, a.department,
       a.proposed_joining_date AS proposedJoiningDate, a.discussed_salary AS discussedSalary,
-      a.education, a.status, a.rejection_reason AS rejectionReason,
+      a.education, a.blood_group AS bloodGroup, a.experience_level AS experienceLevel,
+      a.experience_years AS experienceYears, a.experience_months AS experienceMonths,
+      a.status, a.rejection_reason AS rejectionReason,
       a.correction_requested AS correctionRequested, a.correction_doc_types AS correctionDocTypesJson,
       a.photo_url AS photoUrl, a.created_at AS createdAt, e.id AS employeeRowId,
       e.employee_id AS employeeId, e.mobile_attendance_enabled AS mobileAttendanceEnabled,
@@ -4865,6 +4918,7 @@ async function route(req, res, context, body, url) {
   }
   if (method === "GET" && path === "/api/attendance/auto-reports") {
     const user = requireUser(context);
+    const today = currentDateInZone(settingsObject().timezone || "Asia/Kolkata", undefined, context);
     const visibleIds = user.role === "ceo" || user.role === "hr" ? null : listVisibleEmployees(user).map((employee) => employee.id);
     if (visibleIds && !visibleIds.length) return { status: 200, body: [] };
     const placeholders = visibleIds ? visibleIds.map(() => "?").join(",") : "";
@@ -4882,9 +4936,10 @@ async function route(req, res, context, body, url) {
       JOIN attendance_records r ON r.id = a.attendance_record_id
       JOIN employees e ON e.id = r.employee_id
       JOIN users u ON u.id = e.user_id
-      WHERE a.auto_closed_at IS NOT NULL AND u.restricted_at IS NULL AND e.archived_at IS NULL ${scope}
+      WHERE a.auto_closed_at IS NOT NULL AND u.restricted_at IS NULL AND e.archived_at IS NULL
+        AND r.attendance_date = ? ${scope}
       ORDER BY r.attendance_date DESC LIMIT 100
-    `).all(timestamp(), ...(visibleIds ?? []));
+    `).all(timestamp(), today, ...(visibleIds ?? []));
     return { status: 200, body: rows };
   }
   const workReportUpdateMatch = path.match(/^\/api\/daily-work-reports\/(\d+)$/);

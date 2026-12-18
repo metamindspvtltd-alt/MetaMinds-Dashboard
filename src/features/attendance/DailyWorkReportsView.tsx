@@ -129,16 +129,23 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata", 
 
   return (
     <div className="daily-work-reports-view">
-      {user.role !== "employee" && automaticReports.length > 0 && (
+      {user.role !== "employee" && (
         <section className="panel" aria-labelledby="pending-auto-report-heading" style={{ marginBottom: 18 }}>
           <div className="panel-heading">
             <div>
               <h2 id="pending-auto-report-heading">Automatic Check-Out Reports</h2>
-              <p>Pending employee work summaries. Attendance has already been closed.</p>
+              <p>Today's pending employee work summaries. Previous workdays are not shown.</p>
             </div>
-            <span className="panel-badge">{automaticReports.length} pending</span>
+            <span className="panel-badge">{loading ? "Loading…" : `${automaticReports.length} pending`}</span>
           </div>
-          <div className="table-scroll">
+          {loading && <LoadingState />}
+          {!loading && automaticReports.length === 0 && (
+            <EmptyState
+              title="No automatic check-out reports for today"
+              detail="Reports from previous workdays are not shown here."
+            />
+          )}
+          {automaticReports.length > 0 && <div className="table-scroll">
             <table className="work-reports-table">
               <thead><tr><th>Employee</th><th>Work date</th><th>Active hours</th><th>Due date</th><th>Status</th></tr></thead>
               <tbody>
@@ -186,7 +193,7 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata", 
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
         </section>
       )}
       {/* Search and Filters */}

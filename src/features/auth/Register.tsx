@@ -43,7 +43,7 @@ const EDUCATION_LEVELS: Array<{ value: string; documents: ApplicationDocumentTyp
 
 const DOCUMENT_SPECS: Array<{
   key: ApplicationDocumentType;
-  group: "education" | "identity" | "intern";
+  group: "education" | "identity" | "experience" | "legacy";
   label: string;
   helper: string;
   icon: ReactNode;
@@ -99,21 +99,21 @@ const DOCUMENT_SPECS: Array<{
   },
   {
     key: "experienceLetter",
-    group: "intern",
+    group: "experience",
     label: "Experience Letter",
     helper: "Upload the experience letter from your previous company.",
     icon: <FileText size={16} />,
   },
   {
     key: "paySlip",
-    group: "intern",
+    group: "experience",
     label: "Pay Slip",
     helper: "Upload a recent pay slip from your previous company.",
     icon: <FileText size={16} />,
   },
   {
     key: "offerLetter",
-    group: "intern",
+    group: "legacy",
     label: "Offer Letter",
     helper: "Upload the offer letter from your previous company.",
     icon: <FileText size={16} />,
@@ -501,6 +501,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     firstName: "",
     lastName: "",
     phone: "",
+    bloodGroup: "",
     houseNumber: "",
     street: "",
     locality: "",
@@ -514,6 +515,9 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     photoUrl: "",
     email: "",
     employmentType: "employee",
+    experienceLevel: "",
+    experienceYears: "",
+    experienceMonths: "",
     position: "",
     department: "",
     workMode: "hybrid",
@@ -524,9 +528,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     confirmPassword: "",
     privacyAcknowledged: false,
     internDesignation: "",
-    internExperienceLevel: "",
-    internCompanyName: "",
-    internCompanyContact: "",
     internReportingManager: "",
     internAgreementAccepted: false,
     internAgreementRead: false,
@@ -556,9 +557,9 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const requiredDocumentSpecs = DOCUMENT_SPECS.filter((spec) =>
     (spec.group === "education" && selectedEducationDocuments.includes(spec.key))
     || (spec.group === "identity")
-    || (spec.group === "intern"
-      && form.employmentType === "intern"
-      && form.internExperienceLevel === "experienced")
+    || (spec.group === "experience"
+      && form.employmentType === "employee"
+      && form.experienceLevel === "experienced")
   );
 
   const passwordStrength = useMemo(() => {
@@ -682,6 +683,23 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         ? { internAgreementAccepted: false }
         : {}),
     }));
+  }
+
+  function changeEmploymentType(value: string) {
+    setForm((current) => ({
+      ...current,
+      employmentType: value,
+      experienceLevel: "",
+      experienceYears: "",
+      experienceMonths: "",
+    }));
+    if (value === "intern") {
+      setDocuments((current) => ({
+        ...current,
+        experienceLetter: null,
+        paySlip: null,
+      }));
+    }
   }
 
   function updateEducation(value: string) {
@@ -856,6 +874,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
         if (!form.phone.trim()) {
           throw new Error("Please enter your mobile phone number.");
         }
+        if (!form.bloodGroup) throw new Error("Please select your blood group.");
         const addressParts = [
           form.houseNumber,
           form.street,
@@ -902,19 +921,28 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
       if (step === 3) {
         if (!form.position.trim()) throw new Error("Please specify your position / role.");
         if (!form.department.trim()) throw new Error("Please specify your department or practice area.");
+        if (form.employmentType === "employee") {
+          if (!["fresher", "experienced"].includes(form.experienceLevel)) {
+            throw new Error("Please select whether you are a fresher or experienced.");
+          }
+          if (form.experienceLevel === "experienced") {
+            const years = Number(form.experienceYears);
+            const months = Number(form.experienceMonths);
+            if (
+              !Number.isInteger(years) || years < 0 || years > 50
+              || !Number.isInteger(months) || months < 0 || months > 11
+              || (years === 0 && months === 0)
+            ) {
+              throw new Error("Enter valid experience as years and months, totaling at least one month.");
+            }
+          }
+        }
         if (form.employmentType === "intern") {
           if (!form.internDesignation.trim()) throw new Error("Please select your internship designation.");
-          if (!["fresher", "experienced"].includes(form.internExperienceLevel)) {
-            throw new Error("Please select your experience level.");
-          }
           if (!form.proposedJoiningDate) throw new Error("Please select your internship start date.");
           if (!form.internReportingManager.trim()) throw new Error("Please enter your reporting manager or mentor.");
           if (!form.internAgreementAccepted) throw new Error("Read and accept the internship agreement before continuing.");
           if (!form.internSignatureDataUrl) throw new Error("Upload or draw your signature before continuing.");
-          if (form.internExperienceLevel === "experienced") {
-            if (!form.internCompanyName.trim()) throw new Error("Please enter your previous company name.");
-            if (!form.internCompanyContact.trim()) throw new Error("Please enter your previous company contact number.");
-          }
         }
         // Discussed salary validation temporarily commented out while payroll settings are paused.
         // if (!form.discussedSalary.trim()) throw new Error("Please provide your discussed salary.");
@@ -960,6 +988,10 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           emergencyRelationship: form.emergencyRelationship,
           emergencyPhone: form.emergencyPhone,
           employmentType: form.employmentType,
+          bloodGroup: form.bloodGroup,
+          experienceLevel: form.employmentType === "employee" ? form.experienceLevel : undefined,
+          experienceYears: form.experienceLevel === "experienced" ? Number(form.experienceYears) : undefined,
+          experienceMonths: form.experienceLevel === "experienced" ? Number(form.experienceMonths) : undefined,
           position: form.position,
           department: form.department,
           workMode: form.workMode,
@@ -971,11 +1003,9 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
           photoUrl: form.photoUrl || undefined,
           internProfile: form.employmentType === "intern"
             ? {
-                experienceLevel: form.internExperienceLevel,
+                experienceLevel: "fresher",
                 designation: form.internDesignation,
                 reportingManager: form.internReportingManager,
-                companyName: form.internCompanyName,
-                companyContact: form.internCompanyContact,
                 signatureDataUrl: form.internSignatureDataUrl,
                 agreement: {
                   readComplete: form.internAgreementRead,
@@ -1165,6 +1195,15 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 <span>Contact Phone / Mobile Number <b>*</b></span>
                 <input required type="tel" minLength={10} maxLength={20} autoComplete="tel" value={form.phone} onChange={(event) => update("phone", event.target.value)} placeholder="e.g. +91 98765 43210" />
                 <small className="field-help">Your primary mobile number for employment communications and WhatsApp notices.</small>
+              </label>
+              <label>
+                <span>Blood Group <b>*</b></span>
+                <select required value={form.bloodGroup} onChange={(event) => update("bloodGroup", event.target.value)}>
+                  <option value="">Select blood group</option>
+                  {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((group) => (
+                    <option key={group} value={group}>{group}</option>
+                  ))}
+                </select>
               </label>
               <section className="full-width address-details-section" aria-labelledby="registration-address-heading">
                 <h3 id="registration-address-heading" className="doc-section-heading">Address Details</h3>
@@ -1419,11 +1458,62 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
             <>
               <label>
                 <span>Employment Category <b>*</b></span>
-                <select value={form.employmentType} onChange={(event) => update("employmentType", event.target.value)}>
+                <select value={form.employmentType} onChange={(event) => changeEmploymentType(event.target.value)}>
                   <option value="employee">Full-Time Employee</option>
                   <option value="intern">Internship</option>
                 </select>
               </label>
+              {form.employmentType === "employee" && (
+                <>
+                  <label>
+                    <span>Are you a fresher or experienced? <b>*</b></span>
+                    <select
+                      required
+                      value={form.experienceLevel}
+                      onChange={(event) => {
+                        update("experienceLevel", event.target.value);
+                        if (event.target.value !== "experienced") {
+                          update("experienceYears", "");
+                          update("experienceMonths", "");
+                          setDocuments((current) => ({ ...current, experienceLetter: null, paySlip: null }));
+                        }
+                      }}
+                    >
+                      <option value="">Select experience level</option>
+                      <option value="fresher">Fresher</option>
+                      <option value="experienced">Experienced</option>
+                    </select>
+                  </label>
+                  {form.experienceLevel === "experienced" && (
+                    <>
+                      <label>
+                        <span>Years of experience <b>*</b></span>
+                        <input
+                          required
+                          type="number"
+                          min={0}
+                          max={50}
+                          step={1}
+                          value={form.experienceYears}
+                          onChange={(event) => update("experienceYears", event.target.value)}
+                        />
+                      </label>
+                      <label>
+                        <span>Months of experience <b>*</b></span>
+                        <input
+                          required
+                          type="number"
+                          min={0}
+                          max={11}
+                          step={1}
+                          value={form.experienceMonths}
+                          onChange={(event) => update("experienceMonths", event.target.value)}
+                        />
+                      </label>
+                    </>
+                  )}
+                </>
+              )}
               <label>
                 <span>Position / Designation <b>*</b></span>
                 {form.employmentType === "intern" ? (
@@ -1469,36 +1559,6 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                       ))}
                     </select>
                   </label>
-                  <label>
-                    <span>Experience Level <b>*</b></span>
-                    <select
-                      required
-                      value={form.internExperienceLevel}
-                      onChange={(event) => {
-                        update("internExperienceLevel", event.target.value);
-                        if (event.target.value === "fresher") {
-                          update("internCompanyName", "");
-                          update("internCompanyContact", "");
-                        }
-                      }}
-                    >
-                      <option value="">Select experience level</option>
-                      <option value="fresher">Fresher</option>
-                      <option value="experienced">Experienced</option>
-                    </select>
-                  </label>
-                  {form.internExperienceLevel === "experienced" && (
-                    <>
-                      <label>
-                        <span>Previous Company Name <b>*</b></span>
-                        <input required maxLength={120} value={form.internCompanyName} onChange={(event) => update("internCompanyName", event.target.value)} placeholder="Enter company name" />
-                      </label>
-                      <label>
-                        <span>Company Contact Number <b>*</b></span>
-                        <input required type="tel" minLength={10} maxLength={25} value={form.internCompanyContact} onChange={(event) => update("internCompanyContact", event.target.value)} placeholder="Enter company contact number" />
-                      </label>
-                    </>
-                  )}
                   <label>
                     <span>Internship Start Date <b>*</b></span>
                     <input required type="date" value={form.proposedJoiningDate} onChange={(event) => update("proposedJoiningDate", event.target.value)} />
@@ -1654,11 +1714,11 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                   ))}
                 </select>
               </label>
-              {form.employmentType === "intern" && form.internExperienceLevel === "experienced" && (
+              {form.employmentType === "employee" && form.experienceLevel === "experienced" && (
                 <div className="full-width">
                   <h3 className="doc-section-heading">Previous Employment Documents</h3>
                   <div className="doc-grid">
-                    {DOCUMENT_SPECS.filter((spec) => spec.group === "intern").map((spec) => (
+                    {DOCUMENT_SPECS.filter((spec) => spec.group === "experience").map((spec) => (
                       <DocumentUploadBox
                         key={spec.key}
                         id={`doc-${spec.key}`}
@@ -1734,6 +1794,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                 <dl className="registration-review-grid">
                   <div><dt>Legal name</dt><dd>{`${form.firstName} ${form.lastName}`.trim()}</dd></div>
                   <div><dt>Mobile</dt><dd>{form.phone}</dd></div>
+                  <div><dt>Blood group</dt><dd>{form.bloodGroup}</dd></div>
                   <div><dt>Address</dt><dd>{[form.houseNumber, form.street, form.locality, form.city, form.district, form.state, form.pincode].filter(Boolean).join(", ")}</dd></div>
                   <div><dt>Emergency contact</dt><dd>{form.emergencyName} ({form.emergencyRelationship}) · {form.emergencyPhone}</dd></div>
                   <div><dt>Verified email</dt><dd>{form.email}</dd></div>
@@ -1748,19 +1809,20 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                   <div><dt>Department</dt><dd>{form.department}</dd></div>
                   <div><dt>Work mode</dt><dd>{form.workMode}</dd></div>
                   <div><dt>Highest education</dt><dd>{form.education}</dd></div>
+                  {form.employmentType === "employee" && (
+                    <>
+                      <div><dt>Experience level</dt><dd>{form.experienceLevel === "experienced" ? "Experienced" : "Fresher"}</dd></div>
+                      {form.experienceLevel === "experienced" && (
+                        <div><dt>Experience</dt><dd>{form.experienceYears} years, {form.experienceMonths} months</dd></div>
+                      )}
+                    </>
+                  )}
                   {form.proposedJoiningDate && <div><dt>Joining date</dt><dd>{form.proposedJoiningDate}</dd></div>}
                 </dl>
                 {form.employmentType === "intern" && (
                   <dl className="registration-review-grid">
                     <div><dt>Internship designation</dt><dd>{form.internDesignation}</dd></div>
-                    <div><dt>Experience level</dt><dd>{form.internExperienceLevel}</dd></div>
                     <div><dt>Reporting manager / mentor</dt><dd>{form.internReportingManager}</dd></div>
-                    {form.internExperienceLevel === "experienced" && (
-                      <>
-                        <div><dt>Previous company</dt><dd>{form.internCompanyName}</dd></div>
-                        <div><dt>Company contact</dt><dd>{form.internCompanyContact}</dd></div>
-                      </>
-                    )}
                   </dl>
                 )}
                 <Button type="button" variant="secondary" onClick={() => setStep(3)}>Edit role details</Button>

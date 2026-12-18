@@ -53,7 +53,7 @@ export function Sidebar({
     { id: "agreements", label: "Agreements", icon: <FileSignature size={20} />, roles: ["ceo"] },
     {
       id: "employees",
-      label: user.role === "ceo" || user.role === "hr" ? "People directory" : "My team",
+      label: user.role === "ceo" || user.role === "hr" ? "Employee database" : "My team",
       icon: <Users size={20} />,
       roles: ["ceo", "hr", "team_lead", "employee"],
     },

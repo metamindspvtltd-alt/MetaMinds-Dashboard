@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Area,
+  Bar,
   CartesianGrid,
   ComposedChart,
   Line,
@@ -37,9 +38,12 @@ function labelFor(key: string, range: AnalyticsRange) {
 
 export function AttendanceAnalyticsChart({
   people,
+  mode = "attendance",
 }: {
   people: NonNullable<Dashboard["activePeople"]>;
+  mode?: "attendance" | "daily-work";
 }) {
+  const isDailyWork = mode === "daily-work";
   const [range, setRange] = useState<AnalyticsRange>("day");
   const [selectedTeamId, setSelectedTeamId] = useState<number | null>(null);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
@@ -91,6 +95,7 @@ export function AttendanceAnalyticsChart({
     [people, selectedTeamId],
   );
   const hasData = chartData.some((item) => item.records > 0);
+  const defaultTitle = isDailyWork ? "Daily work activity" : "All employees · attendance average";
 
   function changeTeam(value: string) {
     setSelectedTeamId(value ? Number(value) : null);
@@ -98,18 +103,22 @@ export function AttendanceAnalyticsChart({
   }
 
   return (
-    <section className="panel attendance-analytics-panel">
+    <section className={`panel attendance-analytics-panel ${isDailyWork ? "daily-work-wave-panel" : ""}`}>
       <div className="attendance-analytics-heading">
         <div>
-          <p className="eyebrow">ATTENDANCE ANALYTICS</p>
+          <p className="eyebrow">{isDailyWork ? "DAY-TO-DAY WORK" : "ATTENDANCE ANALYTICS"}</p>
           <h2>
             {selectedPerson
-              ? `${selectedPerson.name} · attendance`
+              ? `${selectedPerson.name} · ${isDailyWork ? "daily work" : "attendance"}`
               : selectedTeam
-              ? `${selectedTeam} · team attendance`
-              : "All employees · attendance average"}
+              ? `${selectedTeam} · team ${isDailyWork ? "work" : "attendance"}`
+              : defaultTitle}
           </h2>
-          <p>Average recorded work hours across the selected team or employee.</p>
+          <p>
+            {isDailyWork
+              ? "Average recorded work hours by day, month, or year."
+              : "Average recorded work hours across the selected team or employee."}
+          </p>
         </div>
         <div className="attendance-analytics-controls">
           <CustomSelect
@@ -183,7 +192,7 @@ export function AttendanceAnalyticsChart({
               />
               <Tooltip
                 cursor={{ stroke: "#b9c7d8", strokeDasharray: "4 4" }}
-                formatter={(value) => [`${value} hours`, "Average attendance"]}
+                formatter={(value) => [`${value} hours`, isDailyWork ? "Average work hours" : "Average attendance"]}
                 labelFormatter={(label) => String(label)}
               />
               <Area
@@ -193,6 +202,15 @@ export function AttendanceAnalyticsChart({
                 fill="url(#attendanceArea)"
                 isAnimationActive
               />
+              {isDailyWork && (
+                <Bar
+                  dataKey="averageHours"
+                  fill="#8bbaf5"
+                  maxBarSize={16}
+                  radius={[4, 4, 0, 0]}
+                  isAnimationActive
+                />
+              )}
               <Line
                 type="monotone"
                 dataKey="averageHours"
@@ -207,7 +225,7 @@ export function AttendanceAnalyticsChart({
         </div>
       ) : (
         <div className="attendance-analytics-empty">
-          No attendance records are available for this view.
+          {isDailyWork ? "No day-to-day work records are available for this view." : "No attendance records are available for this view."}
         </div>
       )}
     </section>
