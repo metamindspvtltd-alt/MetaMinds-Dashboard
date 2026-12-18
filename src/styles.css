@@ -14775,7 +14775,7 @@ pre,
   border-color: #0f172a transparent transparent transparent;
 }
 
-/* Priority HR Overview Analytics + Future Events Side-by-Side */
+/* CEO overview leave cards on the left and future events on the right */
 .ceo-analytics-events-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.88fr) minmax(340px, 395px);
@@ -14813,6 +14813,25 @@ pre,
   height: auto;
   min-height: 424px;
 }
+.ceo-analytics-events-grid > .admin-leave-cards {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: 424px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+}
+.ceo-analytics-events-grid > .admin-leave-cards .admin-leave-card {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  margin: 0;
+}
+.ceo-analytics-events-grid > .admin-leave-cards .admin-leave-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
 @media (max-width: 1120px) {
   .ceo-analytics-events-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -14825,6 +14844,13 @@ pre,
   }
   .ceo-analytics-events-grid > .fe-panel .fe-scroll-region {
     max-height: 360px;
+  }
+  .ceo-analytics-events-grid > .admin-leave-cards {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .ceo-analytics-events-grid > .admin-leave-cards .admin-leave-card {
+    min-height: 320px;
   }
 }
 
@@ -14939,7 +14965,7 @@ pre,
 .admin-leave-person strong {
   overflow: hidden;
   color: #0f172a;
-  font-size: 13px;
+  font-size: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -14998,9 +15024,27 @@ pre,
 .admin-dashboard-reports > .panel-heading h2 {
   margin: 0;
 }
+.admin-workday-followup {
+  margin: 20px 0 18px;
+}
+.admin-workday-followup > .panel-heading > strong {
+  display: grid;
+  min-width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 9px;
+  background: #e2e8f0;
+  font-size: 13px;
+}
+.admin-workday-followup .admin-attendance-status-list {
+  max-height: 260px;
+}
 @media (max-width: 900px) {
   .admin-attendance-status-grid,
   .admin-leave-cards {
+    grid-template-columns: 1fr;
+  }
+  .ceo-analytics-events-grid > .admin-leave-cards {
     grid-template-columns: 1fr;
   }
 }
@@ -15032,6 +15076,7 @@ pre,
 .overview-three-grid > .panel {
   display: flex;
   flex-direction: column;
+  grid-template-columns: 1fr;
   height: auto;
   min-height: 250px;
   max-height: 360px;
@@ -19191,6 +19236,28 @@ label.consent-row input[type="checkbox"] {
   justify-content: flex-end;
   gap: 6px;
   min-width: max-content;
+}
+
+.application-mobile-access {
+  display: inline-flex;
+  min-width: 150px;
+  align-items: center;
+  gap: 8px;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.application-mobile-access input {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+}
+
+.application-mobile-access-unavailable {
+  color: #64748b;
+  font-size: 12px;
 }
 
 .application-delete-button {

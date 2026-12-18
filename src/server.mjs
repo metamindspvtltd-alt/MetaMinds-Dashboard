@@ -674,6 +674,14 @@ function requireRole(user, ...roles) {
   if (!roles.includes(user.role)) fail(403, "You do not have permission to perform this action.");
 }
 
+function requireMobileAttendanceAccess(employee, req) {
+  const userAgent = String(req?.headers?.["user-agent"] || "");
+  if (!/(android|iphone|ipad|ipod|mobile|windows phone)/i.test(userAgent)) return;
+  if (!employee.mobile_attendance_enabled) {
+    fail(403, "Mobile check-in and check-out access has not been granted by an admin.");
+  }
+}
+
 function isPrivateLanHost(hostname) {
   return (
     hostname === "localhost" ||
@@ -1448,6 +1456,13 @@ function activePeopleSummary(today, employeeIds = null) {
            e.team_id AS teamId, t.name AS team,
            u.active AS accountActive,
            CASE
+             WHEN leave.id IS NOT NULL THEN 'on_leave'
+             WHEN attendance.id IS NOT NULL AND attendance.check_out IS NULL AND attendance.status IN ('active', 'working') THEN 'active'
+             WHEN attendance.id IS NOT NULL AND attendance.check_out IS NULL AND attendance.status = 'on_break' THEN 'on_break'
+             WHEN attendance.id IS NOT NULL AND attendance.check_out IS NOT NULL THEN 'checked_out'
+             ELSE 'not_checked_in'
+           END AS workdayActivity,
+           CASE
              WHEN leave.id IS NOT NULL THEN
                CASE LOWER(leave_type.name)
                  WHEN 'sick leave' THEN CASE leave.status WHEN 'pending' THEN 'sick_leave_pending' ELSE 'sick_leave' END
@@ -1457,13 +1472,13 @@ function activePeopleSummary(today, employeeIds = null) {
                  WHEN 'unpaid leave' THEN CASE leave.status WHEN 'pending' THEN 'unpaid_leave_pending' ELSE 'unpaid_leave' END
                  ELSE CASE leave.status WHEN 'pending' THEN 'leave_pending' ELSE 'leave' END
                END
-             WHEN attendance.id IS NOT NULL THEN 'active'
+             WHEN attendance.id IS NOT NULL AND attendance.check_out IS NULL AND attendance.status IN ('active', 'working') THEN 'active'
              ELSE 'inactive'
            END AS status,
            CASE
              WHEN leave.id IS NOT NULL THEN
                CASE WHEN leave.status = 'pending' THEN 'Pending ' ELSE '' END || leave_type.name
-             WHEN attendance.id IS NOT NULL THEN 'Active'
+             WHEN attendance.id IS NOT NULL AND attendance.check_out IS NULL AND attendance.status IN ('active', 'working') THEN 'Active'
              ELSE 'Inactive'
            END AS statusLabel,
            leave_type.name AS leaveType,
@@ -1914,6 +1929,7 @@ function buildDashboard(user, context) {
       role: user.role,
       today,
       attendanceDayPolicy,
+      mobileAttendanceEnabled: Boolean(leadEmployee?.mobile_attendance_enabled),
       approvedLeaveToday: Boolean(leadEmployee && db.prepare(`
         SELECT id FROM leave_requests
         WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ?
@@ -1969,6 +1985,7 @@ function buildDashboard(user, context) {
     role: user.role,
     today,
     attendanceDayPolicy,
+    mobileAttendanceEnabled: Boolean(employee.mobile_attendance_enabled),
     approvedLeaveToday: Boolean(db.prepare(`
       SELECT id FROM leave_requests
       WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ?
@@ -3626,7 +3643,8 @@ async function route(req, res, context, body, url) {
       a.proposed_joining_date AS proposedJoiningDate, a.discussed_salary AS discussedSalary,
       a.education, a.status, a.rejection_reason AS rejectionReason,
       a.correction_requested AS correctionRequested, a.correction_doc_types AS correctionDocTypesJson,
-      a.photo_url AS photoUrl, a.created_at AS createdAt, e.employee_id AS employeeId,
+      a.photo_url AS photoUrl, a.created_at AS createdAt, e.id AS employeeRowId,
+      e.employee_id AS employeeId, e.mobile_attendance_enabled AS mobileAttendanceEnabled,
       a.intern_profile_json AS internProfileJson,
       a.intern_agreement_accepted_at AS internAgreementAcceptedAt,
       a.intern_agreement_version AS internAgreementVersion,
@@ -3666,6 +3684,7 @@ async function route(req, res, context, body, url) {
         const { internProfileJson, internSignatureEnc, correctionDocTypesJson, ...application } = row;
         return {
           ...application,
+          mobileAttendanceEnabled: Boolean(application.mobileAttendanceEnabled),
           correctionRequested: Boolean(application.correctionRequested),
           correctionDocTypes,
           internProfile,
@@ -3673,6 +3692,33 @@ async function route(req, res, context, body, url) {
           documents: listApplicationDocuments(row.id),
         };
       }),
+    };
+  }
+  const mobileAttendanceAccessMatch = path.match(/^\/api\/applications\/(\d+)\/mobile-attendance-access$/);
+  if (method === "POST" && mobileAttendanceAccessMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const applicationId = requiredPositiveInteger(mobileAttendanceAccessMatch[1], "Application ID");
+    if (typeof body.enabled !== "boolean") {
+      fail(400, "Mobile attendance access must be enabled or disabled.");
+    }
+    const employee = db.prepare(`
+      SELECT e.id, e.mobile_attendance_enabled AS mobileAttendanceEnabled
+      FROM employee_applications a
+      JOIN users u ON u.email = a.email COLLATE NOCASE
+      JOIN employees e ON e.user_id = u.id
+      WHERE a.id = ? AND LOWER(a.status) = 'approved'
+    `).get(applicationId);
+    if (!employee) {
+      fail(409, "Mobile attendance access can only be managed for an approved application with an employee profile.");
+    }
+    db.prepare("UPDATE employees SET mobile_attendance_enabled = ? WHERE id = ?")
+      .run(body.enabled ? 1 : 0, employee.id);
+    audit(user.user_id, "application.mobile_attendance_access_updated", "employee", employee.id);
+    publishRealtimeUpdate(["applications", "dashboard", "employees"]);
+    return {
+      status: 200,
+      body: { applicationId, employeeRowId: employee.id, mobileAttendanceEnabled: body.enabled },
     };
   }
   const applicationDocumentMatch = path.match(/^\/api\/applications\/(\d+)\/documents\/([A-Za-z0-9_]+)$/);
@@ -4519,6 +4565,7 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/attendance/check-in") {
     const user = requireUser(context);
     const employee = getEmployeeForUser(user);
+    requireMobileAttendanceAccess(employee, context.req);
     const settings = settingsObject();
     const zone = settings.timezone || "Asia/Kolkata";
     const date = currentDateInZone(zone, undefined, context);
@@ -4654,6 +4701,7 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/attendance/check-out") {
     const user = requireUser(context);
     const employee = getEmployeeForUser(user);
+    requireMobileAttendanceAccess(employee, context.req);
     const settings = settingsObject();
     const zone = settings.timezone || "Asia/Kolkata";
     const date = currentDateInZone(zone, undefined, context);

@@ -23,7 +23,7 @@ import {
 } from "recharts";
 */
 import type { Attendance, Dashboard, NotifyFn, Section, User } from "../../types";
-import { api, durationLabel, formatDate, formatTime, shortEmployeeId } from "../../services/api";
+import { api, durationLabel, formatDate, formatTime } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
@@ -42,7 +42,7 @@ import { AttendanceAnalyticsChart } from "./AttendanceAnalyticsChart";
 import { FutureEventsCard } from "./FutureEventsCard";
 import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
 import { DailyWorkReportsView } from "../attendance/DailyWorkReportsView";
-import { AdminAttendanceStatus, AdminLeaveCards } from "./AdminDashboardPanels";
+import { AdminAttendanceStatus, AdminLeaveCards, AdminNotAtWorkCard } from "./AdminDashboardPanels";
 
 type AssignedWorkItem = {
   id: number;
@@ -136,194 +136,6 @@ export interface OverviewProps {
   user: User;
   notify: NotifyFn;
   onNavigate: (section: Section) => void;
-}
-
-function activePersonRole(person: NonNullable<Dashboard["activePeople"]>[number]) {
-  if (person.employmentType === "intern") return { key: "intern", label: "Intern" };
-  if (person.role === "team_lead") return { key: "team-lead", label: "Team Lead" };
-  if (person.role === "hr") return { key: "hr", label: "HR" };
-  if (person.role === "ceo") return { key: "ceo", label: "HR" };
-  return { key: "employee", label: "Employee" };
-}
-
-function statusClassFor(person: NonNullable<Dashboard["activePeople"]>[number]) {
-  if (person.status.includes("sick")) return "status-sick";
-  if (person.status.includes("casual")) return "status-casual";
-  if (person.status.includes("personal")) return "status-personal";
-  if (person.status.includes("unpaid")) return "status-unpaid";
-  if (person.status.includes("annual")) return "status-annual";
-  if (person.status === "active") return "status-active";
-  if (person.status === "inactive") return "status-inactive";
-  return "status-leave";
-}
-
-function ActiveProfile({
-  person,
-  onProfileClick,
-}: {
-  person: NonNullable<Dashboard["activePeople"]>[number];
-  onProfileClick: (employeeId: number) => void;
-}) {
-  const role = activePersonRole(person);
-  const breakMinutes = person.todayBreakMinutes ?? 0;
-  const isLive = !person.todayCheckOut && Boolean(person.todayCheckIn);
-  const liveElapsed = isLive && person.todayCheckIn
-    ? Math.max(0, Math.round((Date.now() - Date.parse(person.todayCheckIn)) / 60000) - breakMinutes)
-    : 0;
-  const worked = person.todayWorkedMinutes ?? liveElapsed;
-  const overtime = Math.max(0, worked - 480);
-  const working = Math.max(0, worked - overtime);
-  const shiftCanvas = 600; // 10:00 AM -> 8:00 PM (8h shift + up to 2h OT)
-  const workingWidth = Math.min(100, (working / shiftCanvas) * 100);
-  const breakWidth = Math.min(100 - workingWidth, (breakMinutes / shiftCanvas) * 100);
-  const overtimeWidth = Math.min(100 - workingWidth - breakWidth, (overtime / shiftCanvas) * 100);
-  const positionLabel = person.position || role.label;
-  const shortId = shortEmployeeId(person.employeeId);
-
-  return (
-    <button
-      type="button"
-      className="people-status-profile people-status-profile-active"
-      onClick={() => onProfileClick(person.id)}
-      aria-label={`Open attendance details for ${person.name}`}
-    >
-      <div className="people-status-active-top">
-        <span className="people-status-avatar">
-          <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="people-status-avatar-image" />
-          <i className="status-dot-pulse status-active" />
-        </span>
-        <span className="people-status-copy">
-          <strong className="emp-name-with-id">
-            <span>{person.name}</span>
-            {shortId && <span className="emp-short-id">{shortId}</span>}
-          </strong>
-          <small title={positionLabel}>{positionLabel}</small>
-        </span>
-        <span className="people-status-active-times">
-          <span><small>Clock-in</small><strong>{formatTime(person.todayCheckIn)}</strong></span>
-          <span><small>Clock-out</small><strong>{formatTime(person.todayCheckOut)}</strong></span>
-          <span><small>Duration</small><strong>{person.todayWorkedMinutes !== null && person.todayWorkedMinutes !== undefined ? durationLabel(person.todayWorkedMinutes) : durationLabel(worked)}</strong></span>
-        </span>
-      </div>
-      <span className="people-status-active-timeline" aria-label="Today's shift timeline (10 AM – 6 PM)">
-        <span className="people-status-active-timeline-bar shift-canvas-track">
-          <i className="shift-tick" style={{ left: "0%" }} />
-          <i className="shift-tick" style={{ left: "40%" }} />
-          <i className="shift-tick shift-tick-end" style={{ left: "80%" }} />
-          {workingWidth > 0 && (
-            <i
-              className={isLive ? "timeline-working-live" : "timeline-working-indigo"}
-              style={{ width: `${Math.max(2, workingWidth)}%` }}
-            />
-          )}
-          {breakWidth > 0 && <i className="timeline-break-amber" style={{ width: `${breakWidth}%` }} />}
-          {overtimeWidth > 0 && <i className="timeline-overtime-rose" style={{ width: `${overtimeWidth}%` }} />}
-        </span>
-        <span className="people-status-active-timeline-labels">
-          <span><i className="timeline-working-indigo" />Working</span>
-          <span><i className="timeline-break-amber" />Break</span>
-          <span><i className="timeline-overtime-rose" />Overtime</span>
-        </span>
-      </span>
-    </button>
-  );
-}
-
-function PeopleStatusSection({
-  people,
-  onProfileClick,
-}: {
-  people: NonNullable<Dashboard["activePeople"]>;
-  onProfileClick: (employeeId: number) => void;
-}) {
-  const active = people.filter((person) => person.status === "active");
-  const onLeave = people.filter((person) => person.status !== "active" && person.status !== "inactive");
-  const inactive = people.filter((person) => person.status === "inactive");
-  const secondaryGroups = [
-    { key: "leave", title: "On leave", detail: "Requested or approved for today", people: onLeave, dot: "status-leave" },
-    { key: "inactive", title: "Inactive", detail: "Not on leave and no check-in today", people: inactive, dot: "status-inactive" },
-  ].filter((group) => group.people.length > 0);
-  const secondaryLayoutClass = secondaryGroups.length === 1
-    ? "people-status-secondary-grid is-single"
-    : "people-status-secondary-grid";
-
-  const renderCompactGroup = (group: (typeof secondaryGroups)[number]) => (
-    <div className={`people-status-group people-status-group-${group.key}`} key={group.key}>
-      <div className="people-status-group-title">
-        <span><i className={`status-dot-pulse ${group.dot}`} />{group.title}</span>
-        <strong>{group.people.length}</strong>
-      </div>
-      <p>{group.detail}</p>
-      <div className="people-status-profiles people-status-profiles-compact" role="list" aria-label={group.title}>
-        {group.people.map((person) => {
-          const role = activePersonRole(person);
-          const statusClass = statusClassFor(person);
-          return (
-            <button
-              type="button"
-              role="listitem"
-              className="people-status-profile"
-              key={person.id}
-              onClick={() => onProfileClick(person.id)}
-              aria-label={`Open attendance details for ${person.name}`}
-            >
-              <span className="people-status-avatar">
-                <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="people-status-avatar-image" />
-                <i className={`status-dot-pulse ${statusClass}`} />
-              </span>
-              <span className="people-status-copy">
-                <strong title={person.name}>{person.name}</strong>
-                <small title={`${role.label} · ${person.statusLabel}`}>{role.label} · {person.statusLabel}</small>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-
-  return (
-    <section className="panel people-status-panel">
-      <div className="panel-heading people-status-heading">
-        <div>
-          <p className="eyebrow">PEOPLE STATUS</p>
-          <h2>People at a glance</h2>
-          <p>Live account, attendance, and leave status. Select a profile to open full attendance.</p>
-        </div>
-        <div className="people-status-legend" aria-label="People status colour legend">
-          <span><i className="status-dot-pulse status-active" />Active</span>
-          <span><i className="status-dot-pulse status-inactive" />Inactive</span>
-          <span><i className="status-dot-pulse status-leave" />Leave</span>
-          <span><i className="status-dot-pulse status-sick" />Sick leave</span>
-          <span><i className="status-dot-pulse status-casual" />Casual</span>
-          <span><i className="status-dot-pulse status-personal" />Personal</span>
-          <span><i className="status-dot-pulse status-annual" />Annual leave</span>
-          <span><i className="status-dot-pulse status-unpaid" />Unpaid</span>
-        </div>
-      </div>
-      <div className="people-status-grid">
-        <div className="people-status-group people-status-active-group">
-          <div className="people-status-group-title">
-            <span><i className="status-dot-pulse status-active" />Present today</span>
-            <strong>{active.length}</strong>
-          </div>
-          <p>Checked in today · full attendance timeline</p>
-          <div className="people-status-profiles people-status-profiles-active">
-            {active.length
-              ? active.map((person) => (
-                <ActiveProfile person={person} onProfileClick={onProfileClick} key={person.id} />
-              ))
-              : <span className="people-status-empty">No active profiles for today.</span>}
-          </div>
-        </div>
-      </div>
-      {secondaryGroups.length > 0 && (
-        <div className={secondaryLayoutClass}>
-          {secondaryGroups.map(renderCompactGroup)}
-        </div>
-      )}
-    </section>
-  );
 }
 
 interface OverviewChartsProps {
@@ -893,13 +705,9 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           />
         </div>
         <div className="ceo-analytics-events-grid">
-          <AdminAttendanceStatus
-            people={data?.activePeople ?? []}
-            onEmployeeClick={(employeeId) => {
-              setSelectedEmployeeId(employeeId);
-              setEmployeeDetailOpen(true);
-            }}
-          />
+          {data?.today && (
+            <AdminLeaveCards today={data.today} notify={notify} onNavigate={onNavigate} />
+          )}
           {data?.today && (
             <FutureEventsCard
               user={user}
@@ -909,12 +717,9 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             />
           )}
         </div>
-        {data?.today && (
-          <AdminLeaveCards today={data.today} notify={notify} onNavigate={onNavigate} />
-        )}
-        <PeopleStatusSection
+        <AdminAttendanceStatus
           people={data?.activePeople ?? []}
-          onProfileClick={(employeeId) => {
+          onEmployeeClick={(employeeId) => {
             setSelectedEmployeeId(employeeId);
             setEmployeeDetailOpen(true);
           }}
@@ -946,6 +751,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </button>
           </div>
         )}
+        <AdminNotAtWorkCard
+          people={data?.activePeople ?? []}
+          onEmployeeClick={(employeeId) => {
+            setSelectedEmployeeId(employeeId);
+            setEmployeeDetailOpen(true);
+          }}
+        />
         {employeeDetailOpen && selectedEmployeeId && (
           <EmployeeAttendanceDetail
             employeeId={selectedEmployeeId}
@@ -963,6 +775,10 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   const dayPolicy = data?.attendanceDayPolicy;
   const isWorkingDay = dayPolicy?.isWorkingDay ?? true;
   const isApprovedLeaveToday = data?.approvedLeaveToday ?? false;
+  const isMobileAttendanceRestricted =
+    (user.role === "employee" || user.role === "team_lead") &&
+    /android|iphone|ipad|ipod|mobile|windows phone/i.test(navigator.userAgent) &&
+    !data?.mobileAttendanceEnabled;
 
   function renderTodayAtWorkPanel(subtitlePrefix?: string) {
     return (
@@ -1033,6 +849,12 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </span>
           </div>
         )}
+        {isMobileAttendanceRestricted && (
+          <div className="notice notice-warning compact-notice" role="status" style={{ marginBottom: "16px" }}>
+            <ShieldCheck size={18} />
+            <span>Mobile check-in and check-out access has not been granted by an admin.</span>
+          </div>
+        )}
         <div className="time-row">
           <div>
             <small>CHECK IN</small>
@@ -1086,9 +908,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </Button>
           ) : !todayAttendance ? (
             <Button
-              disabled={busy || !isWorkingDay}
+              disabled={busy || !isWorkingDay || isMobileAttendanceRestricted}
               onClick={() => void handleCheckIn()}
-              title={!isWorkingDay ? dayPolicy?.message : undefined}
+              title={isMobileAttendanceRestricted
+                ? "Mobile attendance access has not been granted by an admin"
+                : !isWorkingDay
+                  ? dayPolicy?.message
+                  : undefined}
             >
               <Clock3 size={16} /> Check in
             </Button>
@@ -1103,7 +929,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
               </Button>
               <Button
                 variant="secondary"
-                disabled={busy}
+                disabled={busy || isMobileAttendanceRestricted}
                 onClick={() => setCheckoutModalOpen(true)}
               >
                 <ArrowDownToLine size={16} /> Finish Session
@@ -1120,7 +946,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                 <Coffee size={16} /> Take Break
               </Button>
               <Button
-                disabled={busy}
+                disabled={busy || isMobileAttendanceRestricted}
                 onClick={() => setCheckoutModalOpen(true)}
               >
                 <ArrowDownToLine size={16} /> Check out

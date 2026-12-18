@@ -81,7 +81,9 @@ export type Application = {
   correctionRequested?: boolean;
   correctionDocTypes?: ApplicationDocumentType[];
   createdAt: string;
+  employeeRowId?: number | null;
   employeeId?: string | null;
+  mobileAttendanceEnabled?: boolean;
   activationUrl?: string;
   photoUrl?: string | null;
   internProfile?: InternProfile | null;
@@ -219,6 +221,7 @@ export type Leave = {
 export type Dashboard = {
   role: string;
   today: string;
+  mobileAttendanceEnabled?: boolean;
   settings: Record<string, string>;
   emailConfigured?: boolean;
   employees?: number;
@@ -235,6 +238,7 @@ export type Dashboard = {
     teamId?: number | null;
     team?: string | null;
     accountActive: number;
+    workdayActivity: "active" | "on_break" | "checked_out" | "on_leave" | "not_checked_in";
     status: "active" | "inactive" | "leave" | "leave_pending" | "sick_leave" | "sick_leave_pending" | "casual_leave" | "casual_leave_pending" | "personal_leave" | "personal_leave_pending" | "annual_leave" | "annual_leave_pending" | "unpaid_leave" | "unpaid_leave_pending";
     statusLabel: string;
     leaveType?: string | null;

@@ -1346,16 +1346,16 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   assert.equal(await page.locator(".overview-hero button").count(), 0, "Expected OverviewHero without action buttons");
-  await page.getByRole("heading", { name: "Active and inactive people" }).waitFor({ state: "visible" });
-  assert.equal(await page.getByRole("heading", { name: "Active people" }).count(), 1);
-  assert.equal(await page.getByRole("heading", { name: "Inactive people" }).count(), 1);
+  await page.getByRole("heading", { name: "Today's workday status" }).waitFor({ state: "visible" });
+  assert.equal(await page.getByText("Active people", { exact: true }).count(), 1);
+  assert.equal(await page.getByText("Workday activity", { exact: true }).count(), 1);
   assert.equal(await page.getByText("ATTENDANCE ANALYTICS", { exact: true }).count(), 0);
   const reportOrder = await page.evaluate(() => {
     const people = document.querySelector(".admin-attendance-status");
     const reports = document.querySelector(".admin-dashboard-reports");
     return Boolean(people && reports && (people.compareDocumentPosition(reports) & Node.DOCUMENT_POSITION_FOLLOWING));
   });
-  assert.equal(reportOrder, true, "Daily work reports should follow People Status on the dashboard.");
+  assert.equal(reportOrder, true, "Daily work reports should follow today's workday status.");
 
   const ceoFePanel = page.locator(".fe-panel");
   const feHeaderCheck = await ceoFePanel.evaluate((el) => {
@@ -1591,12 +1591,12 @@ test("Scenario 20 — Camera-only registration UI, edge notification popup, and 
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 });
 
-test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, CEO status+events layout, capsule shadow, and compact Leave", async () => {
+test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, CEO leave+events layout, capsule shadow, and compact Leave", async () => {
   await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "19:00" });
   await page.goto(`${baseUrl}/employee/`);
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
-  // 1. Verify CEO Overview replaces attendance analytics with employee work statuses and keeps Future Events
+  // 1. Verify Today/Future leaves and Future Events share a row, with workday status below
   await page.fill("#login-identifier", "ceo@metaminds.local");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
@@ -1604,18 +1604,18 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   await page.locator(".ceo-analytics-events-grid").waitFor({ state: "visible" });
 
   const ceoGridMetrics = await page.locator(".ceo-analytics-events-grid").evaluate((grid) => {
-    const status = grid.querySelector(".admin-attendance-status")?.getBoundingClientRect();
+    const leaveCards = grid.querySelector(".admin-leave-cards")?.getBoundingClientRect();
     const fe = grid.querySelector(".fe-panel")?.getBoundingClientRect();
     const scrollRegion = grid.querySelector(".fe-scroll-region")?.getBoundingClientRect();
     return {
-      sameRow: Boolean(status && fe && Math.abs(status.top - fe.top) <= 4),
-      statusWidth: status?.width ?? 0,
+      sameRow: Boolean(leaveCards && fe && Math.abs(leaveCards.top - fe.top) <= 4),
+      leaveWidth: leaveCards?.width ?? 0,
       feWidth: fe?.width ?? 0,
       scrollRightGap: fe && scrollRegion ? Math.abs(fe.right - scrollRegion.right) : 999,
     };
   });
-  assert.ok(ceoGridMetrics.sameRow, `Expected work statuses & Future Events on same row: ${JSON.stringify(ceoGridMetrics)}`);
-  assert.ok(ceoGridMetrics.statusWidth > ceoGridMetrics.feWidth * 1.5, `Expected work statuses prioritized wider than Future Events: ${JSON.stringify(ceoGridMetrics)}`);
+  assert.ok(ceoGridMetrics.sameRow, `Expected leave cards & Future Events on same row: ${JSON.stringify(ceoGridMetrics)}`);
+  assert.ok(ceoGridMetrics.leaveWidth > ceoGridMetrics.feWidth * 1.5, `Expected leave cards in the wider column: ${JSON.stringify(ceoGridMetrics)}`);
   assert.ok(ceoGridMetrics.scrollRightGap <= 6, `Expected Future Events scrollbar flush at section right edge: ${JSON.stringify(ceoGridMetrics)}`);
 
   assert.equal(await page.locator(".attendance-analytics-panel").count(), 0);
@@ -1624,16 +1624,20 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   assert.equal(await page.locator(".attendance-board-panel").count(), 0);
   const statusLeaveGap = await page.evaluate(() => {
     const status = document.querySelector(".admin-attendance-status")?.getBoundingClientRect();
-    const leave = document.querySelector(".admin-leave-card")?.getBoundingClientRect();
-    const statusList = document.querySelector(".admin-attendance-status-list");
+    const leave = document.querySelector(".ceo-analytics-events-grid")?.getBoundingClientRect();
+    const reports = document.querySelector(".admin-dashboard-reports")?.getBoundingClientRect();
+    const statusList = document.querySelector(".admin-workday-followup .admin-attendance-status-list");
     return {
+      leaveBottom: leave?.bottom ?? 0,
+      statusTop: status?.top ?? 0,
       statusBottom: status?.bottom ?? 0,
-      leaveTop: leave?.top ?? 0,
+      reportsTop: reports?.top ?? 0,
       scrollbarWidth: statusList ? getComputedStyle(statusList).scrollbarWidth : "",
     };
   });
-  assert.ok(statusLeaveGap.statusBottom <= statusLeaveGap.leaveTop, `Expected dashboard sections not to overlap: ${JSON.stringify(statusLeaveGap)}`);
-  assert.equal(statusLeaveGap.scrollbarWidth, "thin", "Expected a thin custom scrollbar in the people status list.");
+  assert.ok(statusLeaveGap.leaveBottom <= statusLeaveGap.statusTop, `Expected leave cards before workday status: ${JSON.stringify(statusLeaveGap)}`);
+  assert.ok(statusLeaveGap.statusBottom <= statusLeaveGap.reportsTop, `Expected workday status before reports: ${JSON.stringify(statusLeaveGap)}`);
+  assert.equal(statusLeaveGap.scrollbarWidth, "thin", "Expected a thin custom scrollbar in the not-checked-in list.");
   await page.setViewportSize({ width: 1024, height: 900 });
   const narrowLeaveCards = await page.locator(".admin-leave-cards").evaluate((grid) => {
     const cards = [...grid.querySelectorAll(".admin-leave-card")].map((card) => card.getBoundingClientRect());
@@ -1641,7 +1645,7 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   });
   assert.equal(narrowLeaveCards, true, "Expected leave cards to stack when the dashboard content is narrow.");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await capture("33_ceo_work_status_and_future_events.png");
+  await capture("33_ceo_leave_cards_and_future_events.png");
 
   await page.locator(".sidebar-logout").click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });
@@ -1876,7 +1880,7 @@ test("Scenario 22 — 5-minute pre-meeting alarm plays distinct sound and render
   await page.setExtraHTTPHeaders({});
 });
 
-test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reject UI, and leave notification removal on review", async () => {
+test("Scenario 23 — Workday status typography & scroll, zoomed logo, Leave Reject UI, and leave notification removal on review", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const closePanelBtn = page.locator("button[aria-label='Close notifications']");
   if (await closePanelBtn.isVisible().catch(() => false)) {
@@ -1903,18 +1907,18 @@ test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reje
   assert.equal(leaveRes.status, 201);
   assert.equal(leaveRes.payload.status, "pending");
 
-  // 2. CEO signs in -> sees zoomed logo, People Status scrollable containers, and rich leave notification
+  // 2. CEO signs in -> sees zoomed logo, a scrollable not-checked-in list, and rich leave notification
   await page.locator(".sidebar-logout").click();
   await page.fill("#login-identifier", "ceo@metaminds.local");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
   await completeAuthenticatorChallenge();
-  await page.locator(".people-status-panel").waitFor({ state: "visible" });
+  await page.locator(".admin-workday-followup").waitFor({ state: "visible" });
 
   const uiChecks = await page.evaluate(() => {
     const logoImg = document.querySelector(".brand-logo-img");
-    const compactGroup = document.querySelector(".people-status-profiles-compact");
-    const personStrong = document.querySelector(".people-status-copy strong");
+    const compactGroup = document.querySelector(".admin-workday-followup .admin-attendance-status-list");
+    const personStrong = document.querySelector(".admin-workday-followup .admin-attendance-status-person-copy strong");
     return {
       logoSrc: logoImg?.getAttribute("src") || "",
       logoObjectFit: logoImg ? getComputedStyle(logoImg).objectFit : "",
@@ -1930,7 +1934,7 @@ test("Scenario 23 — People Status typography & scroll, zoomed logo, Leave Reje
   assert.equal(uiChecks.compactOverflowY, "auto");
   assert.ok(uiChecks.compactMaxHeight > 0 && uiChecks.compactMaxHeight <= 300);
   assert.ok(uiChecks.personFontSize >= 13.5, `Expected legible >= 13.5px name font, got ${uiChecks.personFontSize}`);
-  await capture("39_ceo_people_status_and_zoomed_logo.png");
+  await capture("39_ceo_workday_status_and_zoomed_logo.png");
 
   // Open Bell -> verify rich employee leave notification with photo, ID badge, details & leave chips inside capsule card
   await page.locator(".topbar-bell-btn").click();
@@ -2004,7 +2008,7 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
       ".fe-scroll-region",
       ".admin-attendance-status-grid",
       ".admin-leave-cards",
-      ".people-status-profiles-active",
+      ".admin-workday-followup .admin-attendance-status-list",
     ];
     return selectors.map((sel) => {
       const el = document.querySelector(sel);

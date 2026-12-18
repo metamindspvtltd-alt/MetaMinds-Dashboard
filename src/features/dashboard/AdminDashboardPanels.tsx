@@ -14,19 +14,21 @@ export function AdminAttendanceStatus({
   people: ActivePerson[];
   onEmployeeClick: (employeeId: number) => void;
 }) {
-  const active = people.filter((person) => person.status === "active");
-  const inactive = people.filter((person) => person.status === "inactive");
+  const active = people.filter((person) => person.workdayActivity === "active");
+  const inactive = people.filter((person) =>
+    person.workdayActivity === "on_break" || person.workdayActivity === "checked_out"
+  );
   const groups = [
-    { key: "active", title: "Active people", detail: "Present today and not on leave", people: active, icon: <CheckCircle2 size={17} /> },
-    { key: "inactive", title: "Inactive people", detail: "No check-in today and not on leave", people: inactive, icon: <Clock3 size={17} /> },
+    { key: "active", title: "Active people", detail: "Checked in and working right now", people: active, icon: <CheckCircle2 size={17} /> },
+    { key: "activity", title: "Workday activity", detail: "Employees on break or checked out today", people: inactive, icon: <Clock3 size={17} /> },
   ];
 
   return (
-    <section className="panel admin-attendance-status" aria-label="Active and inactive people">
+    <section className="panel admin-attendance-status" aria-label="Today's workday status">
       <div className="panel-heading">
         <div>
-          <h2>Active and inactive people</h2>
-          <p>Active people appear on the left; inactive people are not on leave and have not checked in today.</p>
+          <h2>Today's workday status</h2>
+          <p>Active people are working now; workday activity includes breaks and completed sessions.</p>
         </div>
       </div>
       <div className="admin-attendance-status-grid">
@@ -39,36 +41,32 @@ export function AdminAttendanceStatus({
             <p>{group.detail}</p>
             {group.people.length ? (
               <div className="admin-attendance-status-list">
-                {group.people.map((person) => (
-                  <button
-                    className="admin-attendance-status-person"
-                    key={person.id}
-                    onClick={() => onEmployeeClick(person.id)}
-                    type="button"
-                  >
-                    <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="table-avatar" />
-                    <span className="admin-attendance-status-person-copy">
-                      <strong>{person.name}</strong>
-                      <small>{shortEmployeeId(person.employeeId) || person.position || "Employee"}</small>
-                    </span>
-                    <span className="admin-attendance-status-time">
-                      {person.todayCheckOut
-                        ? `Checked out ${formatTime(person.todayCheckOut)}`
-                        : person.todayCheckIn
-                          ? `Since ${formatTime(person.todayCheckIn)}`
-                          : "No check-in"}
-                    </span>
-                    <StatusPill
-                      status={group.key === "inactive"
-                        ? "Inactive"
-                        : person.todayCheckOut && person.todayCheckoutReason === "workday_complete"
-                          ? "Work completed"
-                          : person.todayCheckIn && !person.todayCheckOut
-                            ? "Checked in"
-                            : "Active"}
-                    />
-                  </button>
-                ))}
+                {group.people.map((person) => {
+                  const isOnBreak = person.workdayActivity === "on_break";
+                  const isCheckedOut = person.workdayActivity === "checked_out";
+                  return (
+                    <button
+                      className="admin-attendance-status-person"
+                      key={person.id}
+                      onClick={() => onEmployeeClick(person.id)}
+                      type="button"
+                    >
+                      <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="table-avatar" />
+                      <span className="admin-attendance-status-person-copy">
+                        <strong>{person.name}</strong>
+                        <small>{shortEmployeeId(person.employeeId) || person.position || "Employee"}</small>
+                      </span>
+                      <span className="admin-attendance-status-time">
+                        {isOnBreak
+                          ? "On break"
+                          : isCheckedOut
+                            ? `Checked out ${formatTime(person.todayCheckOut)}`
+                            : `Working since ${formatTime(person.todayCheckIn)}`}
+                      </span>
+                      <StatusPill status={isOnBreak ? "On break" : isCheckedOut ? "Checked out" : "Working"} />
+                    </button>
+                  );
+                })}
               </div>
             ) : (
               <p className="admin-dashboard-empty">No employees in this status today.</p>
@@ -76,6 +74,50 @@ export function AdminAttendanceStatus({
           </section>
         ))}
       </div>
+    </section>
+  );
+}
+
+export function AdminNotAtWorkCard({
+  people,
+  onEmployeeClick,
+}: {
+  people: ActivePerson[];
+  onEmployeeClick: (employeeId: number) => void;
+}) {
+  const notCheckedIn = people.filter((person) => person.workdayActivity === "not_checked_in");
+
+  return (
+    <section className="panel admin-workday-followup" aria-label="People not checked in today">
+      <div className="panel-heading">
+        <div>
+          <h2>Not checked in today</h2>
+          <p>Employees with no attendance check-in recorded today.</p>
+        </div>
+        <strong>{notCheckedIn.length}</strong>
+      </div>
+      {notCheckedIn.length ? (
+        <div className="admin-attendance-status-list">
+          {notCheckedIn.map((person) => (
+            <button
+              className="admin-attendance-status-person"
+              key={person.id}
+              onClick={() => onEmployeeClick(person.id)}
+              type="button"
+            >
+              <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="table-avatar" />
+              <span className="admin-attendance-status-person-copy">
+                <strong>{person.name}</strong>
+                <small>{shortEmployeeId(person.employeeId) || person.position || "Employee"}</small>
+              </span>
+              <span className="admin-attendance-status-time">No check-in recorded</span>
+              <StatusPill status="Not checked in" />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="admin-dashboard-empty">No employees without a check-in today.</p>
+      )}
     </section>
   );
 }
