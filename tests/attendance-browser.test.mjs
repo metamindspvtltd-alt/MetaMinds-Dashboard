@@ -1405,6 +1405,13 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await page.locator(".side-nav button:has-text('People directory')").click();
   const teamSelectTrigger = page.locator("#dir-assign-team");
   await teamSelectTrigger.waitFor({ state: "visible" });
+  await page.locator(".directory-table").waitFor({ state: "visible" });
+  const directoryNameColumn = await page.locator(".directory-table").evaluate((table) => {
+    const tableWidth = table.getBoundingClientRect().width;
+    const nameWidth = table.querySelector("thead th:first-child").getBoundingClientRect().width;
+    return nameWidth / tableWidth;
+  });
+  assert.ok(directoryNameColumn <= 0.2, `Expected a compact Name column, got ${(directoryNameColumn * 100).toFixed(1)}%`);
   await teamSelectTrigger.click();
   await page.locator(".mm-select-popover").waitFor({ state: "visible" });
   await page.waitForTimeout(160);
@@ -1614,6 +1621,25 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   assert.equal(await page.locator(".admin-leave-card").count(), 2);
   assert.equal(await page.locator(".admin-dashboard-reports").count(), 1);
   assert.equal(await page.locator(".attendance-board-panel").count(), 0);
+  const statusLeaveGap = await page.evaluate(() => {
+    const status = document.querySelector(".admin-attendance-status")?.getBoundingClientRect();
+    const leave = document.querySelector(".admin-leave-card")?.getBoundingClientRect();
+    const statusList = document.querySelector(".admin-attendance-status-list");
+    return {
+      statusBottom: status?.bottom ?? 0,
+      leaveTop: leave?.top ?? 0,
+      scrollbarWidth: statusList ? getComputedStyle(statusList).scrollbarWidth : "",
+    };
+  });
+  assert.ok(statusLeaveGap.statusBottom <= statusLeaveGap.leaveTop, `Expected dashboard sections not to overlap: ${JSON.stringify(statusLeaveGap)}`);
+  assert.equal(statusLeaveGap.scrollbarWidth, "thin", "Expected a thin custom scrollbar in the people status list.");
+  await page.setViewportSize({ width: 1024, height: 900 });
+  const narrowLeaveCards = await page.locator(".admin-leave-cards").evaluate((grid) => {
+    const cards = [...grid.querySelectorAll(".admin-leave-card")].map((card) => card.getBoundingClientRect());
+    return cards.length === 2 && cards[1].top >= cards[0].bottom;
+  });
+  assert.equal(narrowLeaveCards, true, "Expected leave cards to stack when the dashboard content is narrow.");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await capture("33_ceo_work_status_and_future_events.png");
 
   await page.locator(".sidebar-logout").click();

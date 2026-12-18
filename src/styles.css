@@ -14336,6 +14336,10 @@ pre,
   height: auto;
   margin-top: 14px;
 }
+.ceo-analytics-events-grid > .admin-attendance-status {
+  height: auto;
+  min-height: 424px;
+}
 @media (max-width: 1120px) {
   .ceo-analytics-events-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -14361,7 +14365,19 @@ pre,
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
+.admin-attendance-status {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.admin-attendance-status-grid {
+  flex: 1;
+  min-height: 0;
+}
 .admin-attendance-status-group {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
   min-width: 0;
   padding: 16px;
   border: 1px solid #e2e8f0;
@@ -14399,9 +14415,28 @@ pre,
 .admin-attendance-status-list,
 .admin-leave-list {
   display: grid;
-  max-height: 300px;
   gap: 8px;
   overflow: auto;
+  scrollbar-color: rgba(148, 163, 184, 0.55) transparent;
+  scrollbar-width: thin;
+}
+.admin-attendance-status-list {
+  max-height: 220px;
+  flex: 1;
+  min-height: 0;
+}
+.admin-leave-list {
+  max-height: 300px;
+}
+.admin-attendance-status-list::-webkit-scrollbar {
+  width: 4px;
+}
+.admin-attendance-status-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.admin-attendance-status-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.55);
 }
 .admin-attendance-status-person {
   display: flex;
@@ -14457,6 +14492,7 @@ pre,
 }
 .admin-leave-cards {
   margin-bottom: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
 }
 .admin-leave-card {
   min-width: 0;
@@ -18721,7 +18757,7 @@ label.consent-row input[type="checkbox"] {
 }
 
 .directory-table th:nth-child(1),
-.directory-table td:nth-child(1) { width: 23%; }
+.directory-table td:nth-child(1) { width: 18%; }
 .directory-table th:nth-child(2),
 .directory-table td:nth-child(2) { width: 12%; }
 .directory-table th:nth-child(3),
@@ -18735,7 +18771,7 @@ label.consent-row input[type="checkbox"] {
 .directory-table th:nth-child(7),
 .directory-table td:nth-child(7) { width: 11%; }
 .directory-table th:nth-child(8),
-.directory-table td:nth-child(8) { width: 15%; }
+.directory-table td:nth-child(8) { width: 20%; }
 
 .directory-department-cell {
   overflow: hidden;
