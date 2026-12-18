@@ -912,6 +912,33 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.ok(encryptedTemplate);
   assert.equal(encryptedTemplate.encrypted_content.includes(SAMPLE_PDF_DATA_URL), false);
 
+  const employeeEnrollmentType = adminDb.prepare("SELECT employment_type FROM employees WHERE id = ?")
+    .get(approvedEmpRow.id).employment_type;
+  const mismatchedPositionAssignment = await request("/api/company-agreements/send", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      employeeId: approvedEmpRow.id,
+      employmentType: employeeEnrollmentType === "intern" ? "employee" : "intern",
+    },
+  });
+  assert.equal(mismatchedPositionAssignment.status, 409);
+  const individualAssignment = await request("/api/company-agreements/send", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: approvedEmpRow.id, employmentType: employeeEnrollmentType },
+  });
+  assert.equal(individualAssignment.status, 201, JSON.stringify(individualAssignment.payload));
+  const assignmentId = individualAssignment.payload.agreementId;
+  const duplicateIndividualAssignment = await request("/api/company-agreements/send", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: approvedEmpRow.id, employmentType: employeeEnrollmentType },
+  });
+  assert.equal(duplicateIndividualAssignment.status, 409);
   const assignment = await request("/api/company-agreements/send-all", {
     jar: adminJar,
     csrf: adminCsrf,
@@ -919,18 +946,13 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     body: {},
   });
   assert.equal(assignment.status, 200, JSON.stringify(assignment.payload));
-  assert.ok(assignment.payload.sent >= 1);
-  const assignmentId = adminDb.prepare(`
-    SELECT id FROM employee_agreements WHERE employee_id = ? ORDER BY id DESC LIMIT 1
-  `).get(approvedEmpRow.id).id;
+  assert.ok(assignment.payload.skipped >= 1);
   const agreementTemplateType = adminDb.prepare(`
     SELECT t.employment_type AS employmentType
     FROM employee_agreements a
     JOIN company_agreement_templates t ON t.id = a.template_id
     WHERE a.id = ?
   `).get(assignmentId).employmentType;
-  const employeeEnrollmentType = adminDb.prepare("SELECT employment_type FROM employees WHERE id = ?")
-    .get(approvedEmpRow.id).employment_type;
   assert.equal(agreementTemplateType, employeeEnrollmentType);
   const repeatedSend = await request("/api/company-agreements/send-all", {
     jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
@@ -971,18 +993,39 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     method: "POST",
     body: {
       address: "100 Synthetic Test Street",
+      fullName: "Wrong Employee Name",
+      employeeId: approved.payload.employeeId,
       readAndUnderstood: true,
       acceptedTerms: true,
       signatureDataUrl: SAMPLE_PNG_DATA_URL,
     },
   });
-  assert.equal(agreementSubmission.status, 200, JSON.stringify(agreementSubmission.payload));
+  assert.equal(agreementSubmission.status, 400);
+  assert.match(agreementSubmission.payload.error, /employee name as shown in your profile/i);
+  const employeeIdentity = adminDb.prepare("SELECT full_name, employee_id FROM employees WHERE id = ?")
+    .get(approvedEmpRow.id);
+  const validAgreementSubmission = await request(`/api/me/agreements/${assignmentId}/submit`, {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: {
+      address: "100 Synthetic Test Street",
+      fullName: employeeIdentity.full_name,
+      employeeId: employeeIdentity.employee_id,
+      readAndUnderstood: true,
+      acceptedTerms: true,
+      signatureDataUrl: SAMPLE_PNG_DATA_URL,
+    },
+  });
+  assert.equal(validAgreementSubmission.status, 200, JSON.stringify(validAgreementSubmission.payload));
   const completedEmployeeAgreements = await request("/api/me/agreements", { jar: employeeJar });
   assert.equal(completedEmployeeAgreements.payload.agreements[0].status, "done");
   assert.equal(completedEmployeeAgreements.payload.agreements[0].reviewStatus, "submitted");
   const completedAgreementDetail = await request(`/api/employees/${approvedEmpRow.id}/agreements/${assignmentId}`, { jar: adminJar });
   assert.equal(completedAgreementDetail.status, 200);
   assert.equal(completedAgreementDetail.payload.response.address, "100 Synthetic Test Street");
+  assert.equal(completedAgreementDetail.payload.response.fullName, employeeIdentity.full_name);
+  assert.equal(completedAgreementDetail.payload.response.employeeId, employeeIdentity.employee_id);
   assert.equal(completedAgreementDetail.payload.reviewStatus, "submitted");
   const pendingAdminAgreements = await request("/api/company-agreements", { jar: adminJar });
   assert.equal(pendingAdminAgreements.payload.agreements[0].status, "submitted");
@@ -1036,13 +1079,23 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(approvedAgreementDetail.payload.approval.authorizedSignatory, "Synthetic Admin");
   assert.equal(approvedAgreementDetail.payload.approval.designation, "Director");
   assert.equal(approvedAgreementDetail.payload.approval.signatureDataUrl, SAMPLE_PNG_DATA_URL);
+  adminDb.prepare("UPDATE employees SET proposed_joining_date = '2025-01-01' WHERE id = ?").run(approvedEmpRow.id);
+  const nineMonthExpiredAgreements = await request("/api/company-agreements", { jar: adminJar });
+  const nineMonthExpiredAgreement = nineMonthExpiredAgreements.payload.agreements.find((agreement) =>
+    agreement.id === assignmentId);
+  assert.equal(nineMonthExpiredAgreement.status, "expired");
+  assert.equal(nineMonthExpiredAgreement.tenureExpired, true);
+  assert.equal(nineMonthExpiredAgreement.expiresAt, "2025-10-01");
+  assert.ok(nineMonthExpiredAgreements.payload.counts.expired >= 1);
+  const employeeAgreementAfterNineMonths = await request(`/api/me/agreements/${assignmentId}`, { jar: employeeJar });
+  assert.equal(employeeAgreementAfterNineMonths.payload.status, "expired");
   const employeeAgreementNotifications = await request("/api/notifications", { jar: employeeJar });
   assert.ok(employeeAgreementNotifications.payload.some((entry) =>
     entry.category === "agreement" && entry.metadata?.kind === "company_agreement_approved" &&
     entry.metadata?.agreementId === assignmentId));
   const adminAgreementDocuments = await request(`/api/employees/${approvedEmpRow.id}/company-agreements`, { jar: adminJar });
   assert.equal(adminAgreementDocuments.status, 200);
-  assert.equal(adminAgreementDocuments.payload.agreements[0].status, "done");
+  assert.equal(adminAgreementDocuments.payload.agreements[0].status, "expired");
   assert.equal(adminAgreementDocuments.payload.agreements[0].reviewStatus, "approved");
   const employeeCannotReadAdminAgreements = await request(`/api/employees/${approvedEmpRow.id}/company-agreements`, { jar: employeeJar });
   assert.equal(employeeCannotReadAdminAgreements.status, 403);

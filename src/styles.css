@@ -19312,6 +19312,61 @@ label.consent-row input[type="checkbox"] {
   border-radius: 16px;
   background: #fff;
   box-shadow: 0 8px 26px rgba(15, 23, 42, 0.045);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.agreement-metric-card:hover,
+.agreement-metric-card.is-selected {
+  border-color: #b7c8f8;
+  box-shadow: 0 10px 28px rgba(49, 95, 232, 0.12);
+  transform: translateY(-1px);
+}
+
+.agreement-metric-card:focus-visible {
+  outline: 3px solid #60a5fa;
+  outline-offset: 3px;
+}
+
+.agreement-assignment-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 0.65fr) auto;
+  align-items: end;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid #e8edf4;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 8px 26px rgba(15, 23, 42, 0.045);
+}
+
+.agreement-assignment-form label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: #526176;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.agreement-assignment-form select {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid #dbe3ec;
+  border-radius: 10px;
+  color: #334155;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+}
+
+.agreement-assignment-form select:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
 }
 
 .agreement-metric-icon,
@@ -19653,23 +19708,6 @@ label.consent-row input[type="checkbox"] {
 .agreement-table td strong { color: #29364b; font-size: 14px; font-weight: 700; line-height: 1.45; }
 .agreement-table td small { margin-top: 4px; color: #7b8799; font-size: 12px; line-height: 1.45; }
 .agreement-table tr.agreement-row-selected td { background: #f4f7ff; }
-.agreement-preview-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  border: 1px solid #dbe5f2;
-  border-radius: 9px;
-  color: #315fe8;
-  background: #ffffff;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-.agreement-preview-button:hover { border-color: #b7c8f8; background: #f3f6ff; }
-.agreement-preview-button:focus-visible { outline: 2px solid #315fe8; outline-offset: 2px; }
 .agreement-employee-cell { display: flex; align-items: center; gap: 12px; min-width: 250px; }
 .agreement-employee-cell > div { min-width: 0; }
 .agreement-employee-avatar { width: 42px; height: 42px; border: 1px solid #dfe7f1; }
@@ -19894,6 +19932,8 @@ label.consent-row input[type="checkbox"] {
 
 @media (max-width: 1000px) {
   .agreement-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .agreement-assignment-form { grid-template-columns: 1fr 1fr; }
+  .agreement-assignment-form > button { grid-column: 1 / -1; }
   .agreement-admin-grid { grid-template-columns: 1fr; }
   .agreement-dialog { width: min(100%, 840px); }
   .agreement-dialog-grid { grid-template-columns: 1fr; overflow-y: auto; }
@@ -19908,6 +19948,8 @@ label.consent-row input[type="checkbox"] {
   .agreements-secure-chip { font-size: 10px; }
   .agreement-metrics-grid { gap: 9px; }
   .agreement-metric-card { gap: 9px; padding: 12px; border-radius: 13px; }
+  .agreement-assignment-form { grid-template-columns: 1fr; padding: 15px; }
+  .agreement-assignment-form > button { grid-column: auto; }
   .agreement-metric-icon { width: 34px; height: 34px; border-radius: 10px; }
   .agreement-metric-copy strong { font-size: 20px; }
   .agreement-metric-copy small { font-size: 9px; }
@@ -20065,15 +20107,13 @@ label.consent-row input[type="checkbox"] {
 }
 
 .agreement-workspace-grid .agreement-table th:nth-child(1),
-.agreement-workspace-grid .agreement-table td:nth-child(1) { width: 31%; }
+.agreement-workspace-grid .agreement-table td:nth-child(1) { width: 34%; }
 .agreement-workspace-grid .agreement-table th:nth-child(2),
-.agreement-workspace-grid .agreement-table td:nth-child(2) { width: 24%; }
+.agreement-workspace-grid .agreement-table td:nth-child(2) { width: 25%; }
 .agreement-workspace-grid .agreement-table th:nth-child(3),
 .agreement-workspace-grid .agreement-table td:nth-child(3) { width: 18%; }
 .agreement-workspace-grid .agreement-table th:nth-child(4),
-.agreement-workspace-grid .agreement-table td:nth-child(4) { width: 19%; }
-.agreement-workspace-grid .agreement-table th:nth-child(5),
-.agreement-workspace-grid .agreement-table td:nth-child(5) { width: 8%; }
+.agreement-workspace-grid .agreement-table td:nth-child(4) { width: 23%; }
 
 .agreement-workspace-grid .agreement-table td:nth-child(1),
 .agreement-workspace-grid .agreement-table td:nth-child(2),
@@ -20086,13 +20126,6 @@ label.consent-row input[type="checkbox"] {
 .agreement-workspace-grid .agreement-table td:nth-child(4) {
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.agreement-workspace-grid .agreement-preview-button {
-  width: 32px;
-  height: 32px;
-  justify-content: center;
-  padding: 0;
 }
 
 .agreement-workspace-grid .agreement-employee-cell {
@@ -20116,17 +20149,39 @@ label.consent-row input[type="checkbox"] {
   min-height: 38px;
 }
 
-.agreement-list-controls > select {
-  width: 180px;
-  flex: 0 0 180px;
-  min-height: 40px;
-  padding: 0 11px;
-  border: 1px solid #dbe3ec;
+.agreement-status-tabs {
+  display: flex;
+  gap: 5px;
+  margin: 13px 0 10px;
+  padding: 4px;
+  overflow-x: auto;
+  border-radius: 12px;
+  background: #f1f5f9;
+}
+
+.agreement-status-tabs button {
+  min-height: 36px;
+  flex: 0 0 auto;
+  padding: 0 14px;
+  border: 0;
   border-radius: 9px;
-  color: #334155;
-  background: #fff;
+  color: #64748b;
+  background: transparent;
   font: inherit;
   font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.agreement-status-tabs button.is-active {
+  color: #1d2b45;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+}
+
+.agreement-status-tabs button:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 1px;
 }
 
 .agreement-table tbody tr {
@@ -20389,11 +20444,6 @@ label.consent-row input[type="checkbox"] {
   .agreement-list-controls {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .agreement-list-controls > select {
-    width: 100%;
-    flex: 1 1 auto;
   }
 
   .agreement-signatory-fields {

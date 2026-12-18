@@ -1,16 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  ArrowUpRight,
-  Check,
   CheckCircle2,
   Clock3,
   FileCheck2,
-  FileUp,
   Hourglass,
   Search,
-  Send,
   ShieldCheck,
-  Trash2,
 } from "lucide-react";
 import { api } from "../../services/api";
 import type { NotifyFn } from "../../types";
@@ -23,15 +18,7 @@ import { CompanyAgreementDialog } from "./CompanyAgreementDialog";
 
 type EmploymentType = "employee" | "intern";
 type AgreementStatus = "pending" | "sent" | "submitted" | "done" | "expired";
-
-type AgreementTemplate = {
-  id: number;
-  employmentType: EmploymentType;
-  version: number;
-  originalName: string;
-  sizeBytes: number;
-  updatedAt: string;
-};
+type AgreementFilter = "all" | "employee_pending" | "submitted" | "approved" | "expired";
 
 type AgreementEmployee = {
   id: number;
@@ -54,6 +41,7 @@ type AgreementRow = {
   position: string;
   department: string | null;
   status: AgreementStatus;
+  tenureExpired: boolean;
   reviewStatus: "submitted" | "approved";
   sentAt: string;
   deadlineStartedAt: string | null;
@@ -61,44 +49,16 @@ type AgreementRow = {
   completedAt: string | null;
   submittedAt: string | null;
   approvedAt: string | null;
+  expiresAt: string | null;
   templateName: string;
   templateVersion: number;
 };
 
 type AgreementsResponse = {
-  templates: AgreementTemplate[];
   employees: AgreementEmployee[];
   agreements: AgreementRow[];
   counts: Record<AgreementStatus, number>;
 };
-
-type UploadItem = {
-  file: File;
-  employmentType: EmploymentType | "";
-};
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") resolve(reader.result);
-      else reject(new Error(`Could not read ${file.name}.`));
-    };
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
-    reader.readAsDataURL(file);
-  });
-}
-
-function suggestedType(fileName: string): EmploymentType | "" {
-  const name = fileName.toLowerCase();
-  if (name.includes("intern")) return "intern";
-  if (name.includes("employee") || name.includes("full-time") || name.includes("fulltime")) return "employee";
-  return "";
-}
-
-function fileSizeLabel(sizeBytes: number) {
-  return `${Math.max(1, Math.ceil(sizeBytes / 1024))} KB`;
-}
 
 function dateLabel(value: string | null) {
   if (!value) return "Awaiting first check-in";
@@ -124,16 +84,12 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
   const [data, setData] = useState<AgreementsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
-  const [uploadBusy, setUploadBusy] = useState(false);
   const [assignBusy, setAssignBusy] = useState(false);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
+  const [selectedEmploymentType, setSelectedEmploymentType] = useState<EmploymentType>("employee");
   const [agreementQuery, setAgreementQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | AgreementStatus>("all");
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const assignmentSectionRef = useRef<HTMLDetailsElement>(null);
+  const [statusFilter, setStatusFilter] = useState<AgreementFilter>("all");
   const [previewAgreement, setPreviewAgreement] = useState<AgreementRow | null>(null);
-  const [confirmDeleteAgreement, setConfirmDeleteAgreement] = useState<AgreementRow | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -151,109 +107,42 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
     void load();
   }, [load]);
 
-  const filteredAgreements = (data?.agreements ?? []).filter((agreement) =>
-    (statusFilter === "all" || agreement.status === statusFilter) &&
-    `${agreement.employeeName} ${agreement.employeeCode} ${agreement.position} ${agreement.department ?? ""}`
-      .toLowerCase()
-      .includes(agreementQuery.trim().toLowerCase()),
-  );
-  function chooseFiles(files: FileList | null) {
-    const selected = Array.from(files ?? []);
-    if (selected.length !== 2) {
-      setError("Select exactly two PDF files together: one employee agreement and one intern agreement.");
-      setUploadItems([]);
-      return;
-    }
-    if (selected.some((file) => file.type !== "application/pdf" || !file.name.toLowerCase().endsWith(".pdf"))) {
-      setError("Both agreement templates must be PDF files.");
-      setUploadItems([]);
-      return;
-    }
-    if (selected.some((file) => file.size === 0 || file.size > 2 * 1024 * 1024)) {
-      setError("Each agreement PDF must be smaller than 2 MB.");
-      setUploadItems([]);
-      return;
-    }
-    setError("");
-    setUploadItems(selected.map((file) => ({ file, employmentType: suggestedType(file.name) })));
-  }
+  const filteredAgreements = (data?.agreements ?? []).filter((agreement) => {
+    const matchesStatus = statusFilter === "all" ||
+      (statusFilter === "employee_pending" && ["sent", "pending"].includes(agreement.status)) ||
+      (statusFilter === "submitted" && agreement.status === "submitted") ||
+      (statusFilter === "approved" && agreement.status === "done") ||
+      (statusFilter === "expired" && agreement.status === "expired");
+    return matchesStatus &&
+      `${agreement.employeeName} ${agreement.employeeCode} ${agreement.position} ${agreement.department ?? ""}`
+        .toLowerCase()
+        .includes(agreementQuery.trim().toLowerCase());
+  });
 
-  async function uploadTemplates() {
-    if (uploadItems.length !== 2 || uploadItems.some((item) => !item.employmentType)) {
-      setError("Assign one selected PDF to Employee and the other to Intern.");
-      return;
-    }
-    if (new Set(uploadItems.map((item) => item.employmentType)).size !== 2) {
-      setError("Choose one employee agreement and one intern agreement.");
-      return;
-    }
-    setUploadBusy(true);
-    setError("");
-    try {
-      const templates = await Promise.all(uploadItems.map(async ({ file, employmentType }) => ({
-        originalName: file.name,
-        employmentType,
-        dataUrl: await readFileAsDataUrl(file),
-      })));
-      await api("/api/company-agreements/templates", {
-        method: "POST",
-        body: JSON.stringify({ templates }),
-      });
-      setUploadItems([]);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      notify("Both agreement templates were uploaded and encrypted.");
-      await load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not upload the agreement templates.");
-    } finally {
-      setUploadBusy(false);
-    }
-  }
-
-  async function sendAgreementsToAll() {
+  async function submitAgreement() {
     if (assignBusy) return;
+    if (!selectedEmployeeId) {
+      setError("Select an employee or intern before submitting the agreement.");
+      return;
+    }
     setAssignBusy(true);
     setError("");
     try {
-      const result = await api<{ sent: number; skipped: number }>("/api/company-agreements/send-all", {
+      await api<{ ok: boolean; agreementId: number }>("/api/company-agreements/send", {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          employeeId: Number(selectedEmployeeId),
+          employmentType: selectedEmploymentType,
+        }),
       });
-      notify(
-        result.sent
-          ? `Sent ${result.sent} agreement(s). Skipped ${result.skipped} employee(s) who already have an agreement.`
-          : `No agreements needed to be sent. ${result.skipped} employee(s) already have an agreement.`,
-      );
+      const employee = data?.employees.find((candidate) => candidate.id === Number(selectedEmployeeId));
+      notify(`${typeLabel(selectedEmploymentType)} agreement sent to ${employee?.name ?? "the selected employee"}.`);
+      setSelectedEmployeeId("");
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not send agreements to employees.");
+      setError(cause instanceof Error ? cause.message : "Could not submit the agreement.");
     } finally {
       setAssignBusy(false);
-    }
-  }
-
-  async function deleteAgreement() {
-    if (!confirmDeleteAgreement || deleteBusy) return;
-    setDeleteBusy(true);
-    try {
-      await api(`/api/employees/${confirmDeleteAgreement.employeeId}/agreements/${confirmDeleteAgreement.id}`, {
-        method: "DELETE",
-        body: JSON.stringify({}),
-      });
-      setData((current) => current
-        ? {
-          ...current,
-          agreements: current.agreements.filter((agreement) => agreement.id !== confirmDeleteAgreement.id),
-        }
-        : current);
-      setPreviewAgreement((current) => current?.id === confirmDeleteAgreement.id ? null : current);
-      notify(`${confirmDeleteAgreement.employeeName}'s agreement was deleted.`);
-      setConfirmDeleteAgreement(null);
-      await load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not delete this agreement.");
-    } finally {
-      setDeleteBusy(false);
     }
   }
 
@@ -263,19 +152,9 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
         title="Agreements"
         subtitle="Assign employment agreements, review employee signatures, and approve the final company-signed record."
         action={
-          <div className="agreement-header-actions">
-            <span className="agreements-secure-chip">
-              <ShieldCheck size={15} aria-hidden="true" /> Encrypted and access-controlled
-            </span>
-            <Button
-              type="button"
-              disabled={assignBusy}
-              onClick={() => void sendAgreementsToAll()}
-            >
-              <Send size={15} aria-hidden="true" />
-              {assignBusy ? "Sending agreements…" : "Send agreement to all"}
-            </Button>
-          </div>
+          <span className="agreements-secure-chip">
+            <ShieldCheck size={15} aria-hidden="true" /> Encrypted and access-controlled
+          </span>
         }
       />
 
@@ -283,132 +162,81 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
 
       <section className="agreement-metrics-grid" aria-label="Agreement status summary">
         {([
-          ["pending", "Employee pending", "Awaiting employee signature", <Hourglass size={19} />],
-          ["submitted", "Admin review", "Needs company sign-off", <FileCheck2 size={19} />],
-          ["done", "Approved", "Signed and released", <CheckCircle2 size={19} />],
-          ["expired", "Expired", "Needs a new assignment", <Clock3 size={19} />],
-        ] as const).map(([key, title, caption, icon]) => (
-          <article className={`agreement-metric-card agreement-metric-${key}`} key={key}>
+          ["pending", "employee_pending", "Employee pending", "Awaiting employee signature", <Hourglass size={19} />],
+          ["submitted", "submitted", "Admin review", "Needs company sign-off", <FileCheck2 size={19} />],
+          ["done", "approved", "Approved", "Signed and released", <CheckCircle2 size={19} />],
+          ["expired", "expired", "Expired", "Needs a new assignment", <Clock3 size={19} />],
+        ] as const).map(([key, filter, title, caption, icon]) => (
+          <button
+            type="button"
+            className={`agreement-metric-card agreement-metric-${key} ${statusFilter === filter ? "is-selected" : ""}`}
+            aria-pressed={statusFilter === filter}
+            onClick={() => setStatusFilter(filter)}
+            key={key}
+          >
             <span className="agreement-metric-icon">{icon}</span>
             <span className="agreement-metric-copy">
               <span>{title}</span>
-              <strong>{key === "pending" ? (data?.counts.pending ?? 0) + (data?.counts.sent ?? 0) : data?.counts[key] ?? 0}</strong>
+              <strong>
+                {key === "pending"
+                  ? (data?.counts.pending ?? 0) + (data?.counts.sent ?? 0)
+                  : data?.counts[key] ?? 0}
+              </strong>
               <small>{caption}</small>
             </span>
-          </article>
+          </button>
         ))}
       </section>
 
-      <details className="agreement-admin-tools" ref={assignmentSectionRef}>
-        <summary>
-          <span>
-            <strong>Manage templates and assignments</strong>
-            <small>Upload the employee and intern PDFs used for bulk assignment.</small>
-          </span>
-          <span className="agreement-tools-toggle"><ArrowUpRight size={16} aria-hidden="true" /></span>
-        </summary>
-        <section className="agreement-admin-grid">
-        <article className="panel agreement-upload-card">
-          <div className="agreement-admin-card-heading">
-            <span className="agreement-admin-heading-icon"><FileUp size={19} /></span>
-            <div>
-              <span className="agreement-section-kicker">TEMPLATE LIBRARY</span>
-              <h2>Upload both agreement templates</h2>
-              <p>These two encrypted templates are assigned by each person’s enrollment type.</p>
-            </div>
-          </div>
-
-          <label className={`agreement-dropzone ${uploadItems.length ? "has-files" : ""}`}>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept="application/pdf,.pdf"
-              aria-label="Choose employee and intern agreement PDFs"
-              onChange={(event) => chooseFiles(event.currentTarget.files)}
-            />
-            <span className="agreement-dropzone-icon"><FileUp size={21} /></span>
-            <strong>{uploadItems.length ? "Choose different PDFs" : "Choose the two agreement PDFs"}</strong>
-            <span>Select 2 files · Employee and Intern · PDF · 2 MB maximum each</span>
-          </label>
-
-          {uploadItems.length > 0 && (
-            <div className="agreement-upload-file-list">
-              {uploadItems.map((item, index) => (
-                <div className="agreement-upload-file" key={`${item.file.name}-${index}`}>
-                  <span className="agreement-file-icon"><FileCheck2 size={17} /></span>
-                  <div className="agreement-file-copy">
-                    <strong title={item.file.name}>{item.file.name}</strong>
-                    <small>{fileSizeLabel(item.file.size)}</small>
-                  </div>
-                  <label>
-                    <span className="sr-only">Agreement type for {item.file.name}</span>
-                    <select
-                      value={item.employmentType}
-                      onChange={(event) => {
-                        const employmentType = event.currentTarget.value as EmploymentType | "";
-                        setUploadItems((current) => current.map((upload, uploadIndex) =>
-                          uploadIndex === index ? { ...upload, employmentType } : upload,
-                        ));
-                      }}
-                    >
-                      <option value="">Choose type</option>
-                      <option value="employee">Employee</option>
-                      <option value="intern">Intern</option>
-                    </select>
-                  </label>
-                </div>
+      <form
+        className="panel agreement-assignment-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submitAgreement();
+        }}
+      >
+        <label>
+          <span>Candidate name</span>
+          <select
+            value={selectedEmployeeId}
+            required
+            onChange={(event) => setSelectedEmployeeId(event.currentTarget.value)}
+          >
+            <option value="">Select candidate</option>
+            {(data?.employees ?? [])
+              .filter((employee) => employee.employmentType === selectedEmploymentType)
+              .map((employee) => (
+                <option value={employee.id} key={employee.id}>
+                  {employee.name} · {employee.employeeId}
+                </option>
               ))}
-              <Button type="button" onClick={() => void uploadTemplates()} disabled={uploadBusy}>
-                <Check size={16} aria-hidden="true" />
-                {uploadBusy ? "Uploading securely…" : "Upload both agreements"}
-              </Button>
-            </div>
-          )}
-
-          <div className="agreement-template-status">
-            {(["employee", "intern"] as const).map((type) => {
-              const template = data?.templates.find((item) => item.employmentType === type);
-              return (
-                <div key={type} className={template ? "is-ready" : "is-missing"}>
-                  <span>{template ? <CheckCircle2 size={16} /> : <Clock3 size={16} />}</span>
-                  <div>
-                    <strong>{typeLabel(type)} agreement</strong>
-                    <small>
-                      {template
-                        ? `${template.originalName} · Version ${template.version}`
-                        : "Template not uploaded"}
-                    </small>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </article>
-
-        <article className="panel agreement-send-card">
-          <div className="agreement-admin-card-heading">
-            <span className="agreement-admin-heading-icon agreement-send-icon"><Send size={18} /></span>
-            <div>
-              <span className="agreement-section-kicker">BULK ASSIGNMENT</span>
-              <h2>Send to eligible employees</h2>
-              <p>
-                The “Send agreement to all” action assigns the intern or employee template automatically.
-                People with an existing sent, submitted, or approved agreement are skipped.
-              </p>
-            </div>
-          </div>
-        </article>
-        </section>
-      </details>
+          </select>
+        </label>
+        <label>
+          <span>Position</span>
+          <select
+            value={selectedEmploymentType}
+            onChange={(event) => {
+              setSelectedEmploymentType(event.currentTarget.value as EmploymentType);
+              setSelectedEmployeeId("");
+            }}
+          >
+            <option value="employee">Employee</option>
+            <option value="intern">Intern</option>
+          </select>
+        </label>
+        <Button type="submit" disabled={assignBusy || !selectedEmployeeId}>
+          {assignBusy ? "Submitting…" : "Submit agreement"}
+        </Button>
+      </form>
 
       <div className="agreement-workspace-grid">
       <section className="panel agreement-history-card">
         <div className="agreement-history-heading">
           <div>
-            <span className="agreement-section-kicker">EMPLOYEE ACKNOWLEDGEMENTS</span>
-            <h2>Agreement status by team member</h2>
-            <p>Review employee submissions and complete company sign-off.</p>
+            <span className="agreement-section-kicker">AGREEMENT STATUS</span>
+            <h2>Employee agreements</h2>
+            <p>Pending agreements include employee signatures awaiting completion and admin review.</p>
           </div>
           <span className="agreement-history-count">{data?.agreements.length ?? 0} records</span>
         </div>
@@ -422,16 +250,26 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
               aria-label="Search agreements by employee"
             />
           </label>
-          <select
-            value={statusFilter}
-            onChange={(event) => setStatusFilter(event.currentTarget.value as "all" | AgreementStatus)}
-            aria-label="Filter agreements by status"
-          >
-            <option value="all">All statuses</option>
-            {(["sent", "pending", "submitted", "done", "expired"] as const).map((status) => (
-              <option value={status} key={status}>{statusLabels[status]}</option>
-            ))}
-          </select>
+        </div>
+        <div className="agreement-status-tabs" role="tablist" aria-label="Agreement status">
+          {([
+            ["all", "All"],
+            ["employee_pending", "Pending"],
+            ["submitted", "Admin review"],
+            ["approved", "Approved"],
+            ["expired", "Expired"],
+          ] as const).map(([filter, label]) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={statusFilter === filter}
+              className={statusFilter === filter ? "is-active" : ""}
+              onClick={() => setStatusFilter(filter)}
+              key={filter}
+            >
+              {label}
+            </button>
+          ))}
         </div>
         {loading ? (
           <LoadingState />
@@ -444,76 +282,65 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
                   <th>Agreement</th>
                   <th>Status</th>
                   <th>Updated</th>
-                  <th><span className="sr-only">Delete</span></th>
                 </tr>
               </thead>
               <tbody>
-                {filteredAgreements.map((agreement) => (
-                  <tr
-                    key={agreement.id}
-                  >
-                    <td>
-                      <button
-                        type="button"
-                        className="agreement-employee-cell agreement-profile-open"
-                        aria-label={`Open ${agreement.employeeName}'s agreement`}
-                        onClick={() => setPreviewAgreement(agreement)}
-                      >
-                        <UserAvatar
-                          user={{ name: agreement.employeeName, photoUrl: agreement.photoUrl }}
-                          className="agreement-employee-avatar"
-                        />
-                        <div>
-                          <strong>{agreement.employeeName}</strong>
-                          <small>{agreement.position} · {agreement.employeeCode}</small>
-                        </div>
-                      </button>
-                    </td>
-                    <td>
-                      <strong>{typeLabel(agreement.employmentType)}</strong>
-                      <small>{agreement.templateName} · v{agreement.templateVersion}</small>
-                    </td>
-                    <td>
-                      <span className={`agreement-status-pill agreement-status-${agreement.status}`}>
-                        {statusLabels[agreement.status]}
-                      </span>
-                    </td>
-                    <td>
-                      {agreement.status === "submitted"
-                        ? `Submitted ${dateLabel(agreement.submittedAt)}`
-                        : agreement.status === "done"
-                        ? `Approved ${dateLabel(agreement.approvedAt ?? agreement.completedAt)}`
-                        : agreement.status === "sent"
-                          ? `Sent ${dateLabel(agreement.sentAt)}`
-                          : agreement.status === "pending"
-                            ? `Due ${dateLabel(agreement.dueAt)}`
-                            : dateLabel(agreement.dueAt)}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="agreement-preview-button is-danger-link"
-                        aria-label={`Delete ${agreement.employeeName}'s agreement`}
-                        title="Delete agreement"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setConfirmDeleteAgreement(agreement);
-                        }}
-                      >
-                        <Trash2 size={16} aria-hidden="true" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {filteredAgreements.map((agreement) => {
+                  const isEmployeePending = agreement.status === "sent" || agreement.status === "pending";
+                  const displayStatus = isEmployeePending ? "pending" : agreement.status;
+                  return (
+                    <tr key={agreement.id}>
+                      <td>
+                        <button
+                          type="button"
+                          className="agreement-employee-cell agreement-profile-open"
+                          aria-label={`Open ${agreement.employeeName}'s agreement`}
+                          onClick={() => setPreviewAgreement(agreement)}
+                        >
+                          <UserAvatar
+                            user={{ name: agreement.employeeName, photoUrl: agreement.photoUrl }}
+                            className="agreement-employee-avatar"
+                          />
+                          <div>
+                            <strong>{agreement.employeeName}</strong>
+                            <small>{agreement.position} · {agreement.employeeCode}</small>
+                          </div>
+                        </button>
+                      </td>
+                      <td>
+                        <strong>{typeLabel(agreement.employmentType)}</strong>
+                        <small>{agreement.templateName} · v{agreement.templateVersion}</small>
+                      </td>
+                      <td>
+                        <span className={`agreement-status-pill agreement-status-${displayStatus}`}>
+                          {isEmployeePending ? "Pending" : statusLabels[agreement.status]}
+                        </span>
+                      </td>
+                      <td>
+                        {agreement.status === "submitted"
+                          ? `Submitted ${dateLabel(agreement.submittedAt)}`
+                          : agreement.status === "done"
+                            ? `Approved · Expires ${agreement.expiresAt ? dateLabel(agreement.expiresAt) : "date unavailable"}`
+                            : agreement.status === "sent"
+                              ? `Sent ${dateLabel(agreement.sentAt)}`
+                              : agreement.status === "pending"
+                                ? `Due ${dateLabel(agreement.dueAt)}`
+                                : agreement.status === "expired" && agreement.tenureExpired && agreement.expiresAt
+                                  ? `Expired ${dateLabel(agreement.expiresAt)}`
+                                  : `Expired ${dateLabel(agreement.dueAt)}`}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         ) : (
           <EmptyState
-            title="No agreement activity yet"
+            title={statusFilter === "all" && !agreementQuery ? "No agreement activity yet" : "No agreements match"}
             detail={agreementQuery || statusFilter !== "all"
               ? "Try changing the search or status filter."
-              : "Upload both templates, select an employee profile, and send the relevant agreement."}
+              : "Select an employee and position above, then submit an agreement."}
             icon={<FileCheck2 size={22} />}
           />
         )}
@@ -531,30 +358,6 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
             void load();
           }}
         />
-      )}
-      {confirmDeleteAgreement && (
-        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !deleteBusy) setConfirmDeleteAgreement(null);
-        }}>
-          <section className="modal-dialog" role="alertdialog" aria-modal="true" aria-labelledby="agreement-delete-title">
-            <div className="modal-header">
-              <h2 id="agreement-delete-title">Delete agreement?</h2>
-            </div>
-            <div className="modal-body">
-              Delete {confirmDeleteAgreement.employeeName}’s {typeLabel(confirmDeleteAgreement.employmentType).toLowerCase()} agreement?
-              The agreement and its signatures will be removed from the database.
-            </div>
-            <div className="modal-actions">
-              <Button type="button" variant="secondary" disabled={deleteBusy} onClick={() => setConfirmDeleteAgreement(null)}>
-                Cancel
-              </Button>
-              <Button type="button" disabled={deleteBusy} onClick={() => void deleteAgreement()}>
-                <Trash2 size={15} aria-hidden="true" />
-                {deleteBusy ? "Deleting…" : "Delete agreement"}
-              </Button>
-            </div>
-          </section>
-        </div>
       )}
     </div>
   );

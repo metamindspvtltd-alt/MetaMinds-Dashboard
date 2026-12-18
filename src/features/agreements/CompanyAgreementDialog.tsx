@@ -12,6 +12,7 @@ type AgreementDetail = {
   sentAt: string;
   deadlineStartedAt: string | null;
   dueAt: string | null;
+  expiresAt: string | null;
   completedAt: string | null;
   submittedAt: string | null;
   approvedAt: string | null;
@@ -19,6 +20,7 @@ type AgreementDetail = {
   templateVersion: number;
   employee: {
     fullName: string;
+    employeeId: string;
     email: string;
     address: string;
     position: string;
@@ -32,6 +34,8 @@ type AgreementDetail = {
   };
   response: {
     address: string;
+    fullName: string;
+    employeeId?: string;
     readAndUnderstood: boolean;
     acceptedTerms: boolean;
     signatureDataUrl: string;
@@ -98,7 +102,8 @@ export function CompanyAgreementDialog({
   const [approvalSignatureDataUrl, setApprovalSignatureDataUrl] = useState("");
   const [readAndUnderstood, setReadAndUnderstood] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
-  const [signatureName, setSignatureName] = useState("");
+  const [employeeName, setEmployeeName] = useState("");
+  const [employeeCode, setEmployeeCode] = useState("");
   const [authorizedSignatory, setAuthorizedSignatory] = useState("");
   const [designation, setDesignation] = useState("");
   const [approvalDate, setApprovalDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -135,7 +140,8 @@ export function CompanyAgreementDialog({
         setSignatureDataUrl(completion?.signatureDataUrl ?? "");
         setReadAndUnderstood(completion?.readAndUnderstood ?? false);
         setAcceptedTerms(completion?.acceptedTerms ?? false);
-        setSignatureName(completion ? result.employee.fullName : "");
+        setEmployeeName(completion?.fullName ?? (completion ? result.employee.fullName : ""));
+        setEmployeeCode(completion?.employeeId ?? (completion ? result.employee.employeeId : ""));
         setAuthorizedSignatory(result.approval?.authorizedSignatory ?? "");
         setDesignation(result.approval?.designation ?? "");
         setApprovalDate(
@@ -178,7 +184,14 @@ export function CompanyAgreementDialog({
         })
         : await api<{ ok: boolean }>(`/api/me/agreements/${agreementId}/submit`, {
           method: "POST",
-          body: JSON.stringify({ address, signatureDataUrl, readAndUnderstood, acceptedTerms }),
+          body: JSON.stringify({
+            address,
+            fullName: employeeName,
+            employeeId: employeeCode,
+            signatureDataUrl,
+            readAndUnderstood,
+            acceptedTerms,
+          }),
         });
       if (!result.ok) throw new Error("Agreement submission was not confirmed.");
       notify(isAdminReview
@@ -232,6 +245,8 @@ export function CompanyAgreementDialog({
                   ? "Agreement pending company approval"
                   : detail?.status === "done"
                     ? "Approved employment agreement"
+                    : detail?.status === "expired"
+                      ? "Expired employment agreement"
                     : "Employee employment agreement"}
               </h2>
             </div>
@@ -319,10 +334,6 @@ export function CompanyAgreementDialog({
                 </div>
 
                 <div className="agreement-identity-grid">
-                  <label>
-                    <span>Full Name</span>
-                    <input value={detail.employee.fullName} readOnly />
-                  </label>
                   <label className="agreement-field-wide">
                     <span>Residential Address</span>
                     <textarea
@@ -394,6 +405,29 @@ export function CompanyAgreementDialog({
                   </label>
                 </div>
 
+                <div className="agreement-identity-grid">
+                  <label>
+                    <span>Employee name</span>
+                    <input
+                      value={employeeName}
+                      maxLength={160}
+                      readOnly={readOnly}
+                      required
+                      onChange={(event) => setEmployeeName(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>Employee ID</span>
+                    <input
+                      value={employeeCode}
+                      maxLength={40}
+                      readOnly={readOnly}
+                      required
+                      onChange={(event) => setEmployeeCode(event.target.value)}
+                    />
+                  </label>
+                </div>
+
                 <div className="agreement-signature-block">
                   <div className="agreement-signature-label">
                     <div>
@@ -419,7 +453,7 @@ export function CompanyAgreementDialog({
                   {signatureDataUrl ? (
                     <div className="agreement-signature-preview">
                       <img src={signatureDataUrl} alt="Employee signature" />
-                      {signatureName && <span>{signatureName}</span>}
+                      {employeeName && <span>{employeeName}</span>}
                     </div>
                   ) : (
                     <div className="agreement-signature-empty">Your signature preview will appear here</div>

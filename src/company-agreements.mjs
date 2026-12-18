@@ -1,6 +1,7 @@
 const MAX_AGREEMENT_PDF_BYTES = 2 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES = 2 * 1024 * 1024;
 const AGREEMENT_WINDOW_MS = 48 * 60 * 60 * 1000;
+const AGREEMENT_TERM_MONTHS = 9;
 
 function safeFileName(value, field, fail) {
   if (typeof value !== "string") fail(400, `${field} must have a file name.`);
@@ -11,7 +12,33 @@ function safeFileName(value, field, fail) {
   return fileName;
 }
 
-function mapAgreement(row) {
+function agreementExpiryDate(dateOfJoining) {
+  if (typeof dateOfJoining !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateOfJoining)) return null;
+  const [year, month, day] = dateOfJoining.split("-").map(Number);
+  const joiningDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    joiningDate.getUTCFullYear() !== year ||
+    joiningDate.getUTCMonth() !== month - 1 ||
+    joiningDate.getUTCDate() !== day
+  ) return null;
+  const expiryMonth = new Date(Date.UTC(year, month - 1 + AGREEMENT_TERM_MONTHS, 1));
+  const lastDayOfMonth = new Date(Date.UTC(expiryMonth.getUTCFullYear(), expiryMonth.getUTCMonth() + 1, 0)).getUTCDate();
+  expiryMonth.setUTCDate(Math.min(day, lastDayOfMonth));
+  return expiryMonth.toISOString().slice(0, 10);
+}
+
+function agreementTenureExpired(row, now) {
+  const expiresAt = agreementExpiryDate(row.dateOfJoining);
+  return row.status === "done" && row.reviewStatus === "approved" &&
+    Boolean(expiresAt) && now.slice(0, 10) >= expiresAt;
+}
+
+function agreementStatus(row, now) {
+  if (row.status === "done" && row.reviewStatus === "submitted") return "submitted";
+  return agreementTenureExpired(row, now) ? "expired" : row.status;
+}
+
+function mapAgreement(row, now) {
   return {
     id: row.id,
     employeeId: row.employeeId,
@@ -22,7 +49,8 @@ function mapAgreement(row) {
     employmentType: row.employmentType,
     position: row.position,
     department: row.department,
-    status: row.status === "done" && row.reviewStatus === "submitted" ? "submitted" : row.status,
+    status: agreementStatus(row, now),
+    tenureExpired: agreementTenureExpired(row, now),
     reviewStatus: row.reviewStatus,
     sentAt: row.sentAt,
     deadlineStartedAt: row.deadlineStartedAt,
@@ -32,6 +60,7 @@ function mapAgreement(row) {
     approvedAt: row.approvedAt,
     templateName: row.templateName,
     templateVersion: row.templateVersion,
+    expiresAt: agreementExpiryDate(row.dateOfJoining),
   };
 }
 
@@ -68,13 +97,14 @@ function getAgreement(db, agreementId, employeeId, fail) {
   return row;
 }
 
-function buildAgreementDetail(row, decryptPayload) {
+function buildAgreementDetail(row, decryptPayload, now) {
   return {
     id: row.id,
-    status: row.status,
+    status: agreementTenureExpired(row, now) ? "expired" : row.status,
     sentAt: row.sentAt,
     deadlineStartedAt: row.deadlineStartedAt,
     dueAt: row.dueAt,
+    expiresAt: agreementExpiryDate(row.dateOfJoining),
     completedAt: row.completedAt,
     reviewStatus: row.reviewStatus,
     submittedAt: row.submittedAt,
@@ -83,6 +113,7 @@ function buildAgreementDetail(row, decryptPayload) {
     templateVersion: row.templateVersion,
     employee: {
       fullName: row.employeeName,
+      employeeId: row.employeeCode,
       email: row.email,
       address: row.address,
       position: row.position,
@@ -99,19 +130,42 @@ function buildAgreementDetail(row, decryptPayload) {
   };
 }
 
-function getEmployeeAgreementRows(db, employeeId) {
+function getEmployeeAgreementRows(db, employeeId, now) {
   return db.prepare(`
     SELECT a.id, a.status, a.sent_at AS sentAt, a.deadline_started_at AS deadlineStartedAt,
            a.due_at AS dueAt, a.completed_at AS completedAt,
            a.review_status AS reviewStatus, a.submitted_at AS submittedAt,
            a.approved_at AS approvedAt,
            t.employment_type AS employmentType, t.version AS templateVersion,
-           t.original_name AS templateName
+           t.original_name AS templateName, e.proposed_joining_date AS dateOfJoining
     FROM employee_agreements a
     JOIN company_agreement_templates t ON t.id = a.template_id
+    JOIN employees e ON e.id = a.employee_id
     WHERE a.employee_id = ?
     ORDER BY a.id DESC
+  `).all(employeeId).map((row) => {
+    const { dateOfJoining, ...agreement } = row;
+    return {
+      ...agreement,
+      status: agreementTenureExpired(row, now) ? "expired" : row.status,
+      expiresAt: agreementExpiryDate(dateOfJoining),
+    };
+  });
+}
+
+function hasCurrentAgreement(db, employeeId, now) {
+  const existing = db.prepare(`
+    SELECT a.status, a.review_status AS reviewStatus,
+           e.proposed_joining_date AS dateOfJoining
+    FROM employee_agreements a
+    JOIN employees e ON e.id = a.employee_id
+    WHERE a.employee_id = ?
   `).all(employeeId);
+  return existing.some((row) => {
+    const status = agreementStatus(row, now);
+    return status === "sent" || status === "pending" || status === "submitted" ||
+      (status === "done" && row.reviewStatus === "approved");
+  });
 }
 
 export function companyAgreementService({
@@ -171,7 +225,7 @@ export function companyAgreementService({
              a.deadline_started_at AS deadlineStartedAt, a.due_at AS dueAt,
              a.completed_at AS completedAt, a.submitted_at AS submittedAt,
              a.approved_at AS approvedAt, t.original_name AS templateName,
-             t.version AS templateVersion
+             t.version AS templateVersion, e.proposed_joining_date AS dateOfJoining
       FROM employee_agreements a
       JOIN employees e ON e.id = a.employee_id
       JOIN users u ON u.id = e.user_id
@@ -179,18 +233,15 @@ export function companyAgreementService({
       LEFT JOIN departments d ON d.id = e.department_id
       ORDER BY a.id DESC
       LIMIT 200
-    `).all().map(mapAgreement);
+    `).all().map((row) => mapAgreement(row, now));
     const counts = { pending: 0, sent: 0, submitted: 0, done: 0, expired: 0 };
-    for (const count of db.prepare(`
-      SELECT status, review_status AS reviewStatus, COUNT(*) AS count
-      FROM employee_agreements
-      GROUP BY status, review_status
+    for (const row of db.prepare(`
+      SELECT a.status, a.review_status AS reviewStatus,
+             e.proposed_joining_date AS dateOfJoining
+      FROM employee_agreements a
+      JOIN employees e ON e.id = a.employee_id
     `).all()) {
-      if (count.status === "done") {
-        counts[count.reviewStatus === "submitted" ? "submitted" : "done"] += count.count;
-      } else {
-        counts[count.status] += count.count;
-      }
+      counts[agreementStatus(row, now)] += 1;
     }
     return { status: 200, body: { templates, employees, agreements, counts } };
   }
@@ -262,6 +313,59 @@ export function companyAgreementService({
     return { status: 201, body: { ok: true, templates: savedTemplates } };
   }
 
+  if (method === "POST" && path === "/api/company-agreements/send") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(body.employeeId, "Employee ID");
+    const employmentType = body.employmentType;
+    if (!["employee", "intern"].includes(employmentType)) {
+      fail(400, "Choose Employee or Intern for the agreement.");
+    }
+    const now = timestamp();
+    expireAgreements(db, now);
+    const employee = db.prepare(`
+      SELECT e.id, e.employment_type AS employmentType, e.full_name AS name,
+             u.id AS userId
+      FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE e.id = ? AND u.role = 'employee' AND u.active = 1
+        AND u.restricted_at IS NULL AND e.archived_at IS NULL
+    `).get(employeeId);
+    if (!employee) fail(404, "Active employee or intern not found.");
+    if (employee.employmentType !== employmentType) {
+      fail(409, "The selected position does not match this employee's profile.");
+    }
+    const templateId = db.prepare(`
+      SELECT id FROM company_agreement_templates
+      WHERE employment_type = ? AND is_current = 1
+    `).get(employmentType)?.id;
+    if (!templateId) {
+      fail(409, `Upload the current ${employmentType} agreement template before assigning it.`);
+    }
+    let agreementId;
+    withTransaction(() => {
+      if (hasCurrentAgreement(db, employee.id, now)) {
+        fail(409, "This employee already has an active agreement.");
+      }
+      const result = db.prepare(`
+        INSERT INTO employee_agreements(
+          employee_id, template_id, assigned_by, status, sent_at, created_at
+        ) VALUES (?, ?, ?, 'sent', ?, ?)
+      `).run(employee.id, templateId, user.user_id, now, now);
+      agreementId = Number(result.lastInsertRowid);
+      audit(user.user_id, "company_agreement.sent", "employee_agreement", agreementId);
+      notifyUser(
+        employee.userId,
+        "agreement",
+        "Company agreement assigned",
+        `Your ${employee.employmentType} agreement is ready to review in the portal. The 48-hour completion window begins at your next check-in.`,
+        employee.id,
+        { kind: "company_agreement", agreementId },
+      );
+    });
+    return { status: 201, body: { ok: true, agreementId } };
+  }
+
   if (method === "POST" && path === "/api/company-agreements/send-all") {
     const user = requireUser(context);
     requireRole(user, "ceo");
@@ -284,14 +388,6 @@ export function companyAgreementService({
     `).all();
     const sentAt = timestamp();
     const result = withTransaction(() => {
-      const findExisting = db.prepare(`
-        SELECT id FROM employee_agreements
-        WHERE employee_id = ? AND (
-          status IN ('sent', 'pending', 'done')
-          OR (status = 'done' AND review_status = 'submitted')
-        )
-        LIMIT 1
-      `);
       const insert = db.prepare(`
         INSERT INTO employee_agreements(
           employee_id, template_id, assigned_by, status, sent_at, created_at
@@ -300,7 +396,7 @@ export function companyAgreementService({
       let sent = 0;
       let skipped = 0;
       for (const employee of recipients) {
-        if (findExisting.get(employee.id)) {
+        if (hasCurrentAgreement(db, employee.id, sentAt)) {
           skipped += 1;
           continue;
         }
@@ -332,8 +428,9 @@ export function companyAgreementService({
     const user = requireUser(context);
     requireRole(user, "employee");
     const employee = getEmployeeForUser(user);
-    expireAgreements(db, timestamp());
-    return { status: 200, body: { agreements: getEmployeeAgreementRows(db, employee.id) } };
+    const now = timestamp();
+    expireAgreements(db, now);
+    return { status: 200, body: { agreements: getEmployeeAgreementRows(db, employee.id, now) } };
   }
 
   if (method === "GET" && employeeAgreementDetailMatch) {
@@ -341,9 +438,10 @@ export function companyAgreementService({
     requireRole(user, "employee");
     const employee = getEmployeeForUser(user);
     const agreementId = requiredPositiveInteger(employeeAgreementDetailMatch[1], "Agreement ID");
-    expireAgreements(db, timestamp());
+    const now = timestamp();
+    expireAgreements(db, now);
     const row = getAgreement(db, agreementId, employee.id, fail);
-    return { status: 200, body: buildAgreementDetail(row, decryptPayload) };
+    return { status: 200, body: buildAgreementDetail(row, decryptPayload, now) };
   }
 
   if (method === "POST" && employeeAgreementSubmitMatch) {
@@ -356,6 +454,16 @@ export function companyAgreementService({
     const row = getAgreement(db, agreementId, employee.id, fail);
     if (row.status === "done") fail(409, "This agreement has already been completed.");
     if (row.status === "expired") fail(410, "This agreement expired. Please contact HR for a new copy.");
+    const fullName = typeof body.fullName === "string" ? body.fullName.trim() : "";
+    const employeeCode = typeof body.employeeId === "string" ? body.employeeId.trim() : "";
+    if (!fullName || fullName.length > 160) fail(400, "Enter your employee name (up to 160 characters).");
+    if (!employeeCode || employeeCode.length > 40) fail(400, "Enter your employee ID (up to 40 characters).");
+    if (fullName.replace(/\s+/g, " ").toLowerCase() !== row.employeeName.replace(/\s+/g, " ").toLowerCase()) {
+      fail(400, "Enter your employee name as shown in your profile.");
+    }
+    if (employeeCode.toUpperCase() !== row.employeeCode.toUpperCase()) {
+      fail(400, "Enter your employee ID as shown in your profile.");
+    }
     const address = typeof body.address === "string" ? body.address.trim() : "";
     if (!address || address.length > 600) fail(400, "Enter a residential address up to 600 characters.");
     if (body.readAndUnderstood !== true || body.acceptedTerms !== true) {
@@ -374,7 +482,8 @@ export function companyAgreementService({
     if (!signature.mimeType.startsWith("image/")) fail(400, "Upload a PNG, JPG, or WebP signature image.");
 
     const completion = {
-      fullName: row.employeeName,
+      fullName,
+      employeeId: employeeCode,
       address,
       email: row.email,
       position: row.position,
@@ -477,9 +586,10 @@ export function companyAgreementService({
     requireRole(user, "ceo");
     const employeeId = requiredPositiveInteger(adminAgreementDetailMatch[1], "Employee ID");
     const agreementId = requiredPositiveInteger(adminAgreementDetailMatch[2], "Agreement ID");
-    expireAgreements(db, timestamp());
+    const now = timestamp();
+    expireAgreements(db, now);
     const row = getAgreement(db, agreementId, employeeId, fail);
-    return { status: 200, body: buildAgreementDetail(row, decryptPayload) };
+    return { status: 200, body: buildAgreementDetail(row, decryptPayload, now) };
   }
 
   if (method === "DELETE" && adminAgreementDeleteMatch) {
@@ -526,8 +636,9 @@ export function companyAgreementService({
     const employeeId = requiredPositiveInteger(path.split("/")[3], "Employee ID");
     const employee = db.prepare("SELECT id FROM employees WHERE id = ?").get(employeeId);
     if (!employee) fail(404, "Employee not found.");
-    expireAgreements(db, timestamp());
-    return { status: 200, body: { agreements: getEmployeeAgreementRows(db, employeeId) } };
+    const now = timestamp();
+    expireAgreements(db, now);
+    return { status: 200, body: { agreements: getEmployeeAgreementRows(db, employeeId, now) } };
   }
 
   return undefined;
