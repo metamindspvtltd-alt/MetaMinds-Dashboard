@@ -3,13 +3,31 @@ import {
   CheckCircle2,
   Clock,
   ClockAlert,
+  Gauge,
   Loader2,
   MessageSquareText,
   X,
 } from "lucide-react";
+import { api } from "../../services/api";
 import type { CheckoutReason } from "../../types";
 
 export type CheckOutOption = "workday_complete" | "leaving_early" | "other";
+
+type AssignedCheckoutTask = {
+  id: number;
+  title: string;
+  status: string;
+  dueDate: string;
+};
+
+const COMPLETION_PRESETS = [
+  { value: 0, label: "0% — Not started" },
+  { value: 25, label: "25% — Just started" },
+  { value: 50, label: "50% — Halfway completed" },
+  { value: 75, label: "75% — Nearly completed" },
+  { value: 90, label: "90% — Final verification" },
+  { value: 100, label: "100% — Fully completed" },
+] as const;
 
 export interface CheckOutModalProps {
   isOpen: boolean;
@@ -17,12 +35,16 @@ export interface CheckOutModalProps {
   onConfirmCheckout: (
     reason: CheckoutReason,
     note?: string,
-    reportData?: { workSummary: string }
+    reportData?: {
+      workSummary: string;
+      workCompletionLevel?: number;
+      assignedTaskId?: number | null;
+    }
   ) => Promise<void>;
 }
 
 /**
- * Interactive single-step check-out dialog presenting session-ending option cards and contextual validation.
+ * Interactive single-step check-out dialog presenting session-ending option cards, assigned-work completion level, and contextual validation.
  */
 export function CheckOutModal({
   isOpen,
@@ -32,6 +54,9 @@ export function CheckOutModal({
   const [selectedOption, setSelectedOption] = useState<CheckOutOption>("workday_complete");
   const [workSummary, setWorkSummary] = useState("");
   const [explanationNote, setExplanationNote] = useState("");
+  const [workCompletionLevel, setWorkCompletionLevel] = useState<number>(100);
+  const [assignedTasks, setAssignedTasks] = useState<AssignedCheckoutTask[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -44,8 +69,16 @@ export function CheckOutModal({
       setSelectedOption("workday_complete");
       setWorkSummary("");
       setExplanationNote("");
+      setWorkCompletionLevel(100);
+      setSelectedTaskId("");
       setError(null);
       setSubmitting(false);
+      api<AssignedCheckoutTask[]>("/api/tasks?scope=mine")
+        .then((rows) => {
+          const openRows = rows.filter((row) => row.status !== "completed");
+          setAssignedTasks(openRows);
+        })
+        .catch(() => setAssignedTasks([]));
       setTimeout(() => {
         workSummaryRef.current?.focus();
       }, 60);
@@ -104,6 +137,8 @@ export function CheckOutModal({
       try {
         await onConfirmCheckout("workday_complete", trimmed, {
           workSummary: trimmed,
+          workCompletionLevel,
+          assignedTaskId: selectedTaskId ? Number(selectedTaskId) : null,
         });
         onClose();
       } catch (err) {
@@ -133,7 +168,11 @@ export function CheckOutModal({
 
       setSubmitting(true);
       try {
-        await onConfirmCheckout("leaving_early", trimmed);
+        await onConfirmCheckout("leaving_early", trimmed, {
+          workSummary: "",
+          workCompletionLevel,
+          assignedTaskId: selectedTaskId ? Number(selectedTaskId) : null,
+        });
         onClose();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Unable to submit departure reason.");
@@ -162,7 +201,11 @@ export function CheckOutModal({
 
       setSubmitting(true);
       try {
-        await onConfirmCheckout("other", trimmed);
+        await onConfirmCheckout("other", trimmed, {
+          workSummary: "",
+          workCompletionLevel,
+          assignedTaskId: selectedTaskId ? Number(selectedTaskId) : null,
+        });
         onClose();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Unable to submit explanation.");
@@ -368,6 +411,83 @@ export function CheckOutModal({
               </p>
             </div>
           )}
+
+          <div className="checkout-completion-panel">
+            <div className="checkout-completion-head">
+              <label htmlFor="checkout-completion-level" className="checkout-completion-label">
+                <Gauge size={16} aria-hidden="true" />
+                <span>Level of work completed (assigned work)</span>
+              </label>
+              <strong className="checkout-completion-badge">{workCompletionLevel}%</strong>
+            </div>
+
+            {assignedTasks.length > 0 && (
+              <label className="checkout-completion-task-field">
+                <span>Assigned task (optional)</span>
+                <select
+                  id="checkout-assigned-task"
+                  value={selectedTaskId}
+                  onChange={(e) => setSelectedTaskId(e.target.value)}
+                  disabled={submitting}
+                  className="checkout-select"
+                >
+                  <option value="">Overall assigned work today</option>
+                  {assignedTasks.map((task) => (
+                    <option key={task.id} value={String(task.id)}>
+                      {task.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <div className="checkout-completion-controls">
+              <div className="checkout-volume-wrap">
+                <input
+                  id="checkout-completion-volume"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={workCompletionLevel}
+                  onChange={(e) => setWorkCompletionLevel(Number(e.target.value))}
+                  disabled={submitting}
+                  aria-label="Assigned work completion volume"
+                  className="checkout-volume-slider"
+                  style={{
+                    background: `linear-gradient(90deg, #2563eb 0%, #3b82f6 ${workCompletionLevel}%, #e2e8f0 ${workCompletionLevel}%, #e2e8f0 100%)`,
+                  }}
+                />
+                <div className="checkout-volume-ticks" aria-hidden="true">
+                  <span>0%</span>
+                  <span>25%</span>
+                  <span>50%</span>
+                  <span>75%</span>
+                  <span>100%</span>
+                </div>
+              </div>
+
+              <select
+                id="checkout-completion-level"
+                value={String(workCompletionLevel)}
+                onChange={(e) => setWorkCompletionLevel(Number(e.target.value))}
+                disabled={submitting}
+                aria-label="Work completion level dropdown"
+                className="checkout-select checkout-level-select"
+              >
+                {!COMPLETION_PRESETS.some((p) => p.value === workCompletionLevel) && (
+                  <option value={String(workCompletionLevel)}>
+                    {workCompletionLevel}% — Custom completion
+                  </option>
+                )}
+                {COMPLETION_PRESETS.map((preset) => (
+                  <option key={preset.value} value={String(preset.value)}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
 
           {error && (
             <div className="checkout-error-banner" role="alert">

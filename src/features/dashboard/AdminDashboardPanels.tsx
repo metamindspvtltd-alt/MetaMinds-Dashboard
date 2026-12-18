@@ -108,16 +108,19 @@ export function AdminLeaveCards({
 
   useEffect(() => {
     void loadLeaves();
-    const interval = window.setInterval(() => void loadLeaves(), 60_000);
+    const interval = window.setInterval(() => void loadLeaves(), 15_000);
+    const onRealtime = () => void loadLeaves();
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         void loadLeaves();
       }
     };
+    window.addEventListener("metaminds:realtime-update", onRealtime);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onVisibilityChange);
     return () => {
       window.clearInterval(interval);
+      window.removeEventListener("metaminds:realtime-update", onRealtime);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onVisibilityChange);
     };

@@ -1331,6 +1331,13 @@ window.addEventListener(
 window.setTimeout(hidePreloader, 2500);
 
 async function startSite() {
+  const entryParams = new URLSearchParams(window.location.search);
+  if (["invite", "activate", "reset"].some((key) => entryParams.has(key))) {
+    const portalTarget = new URL(employeePortalUrl(), window.location.origin);
+    portalTarget.search = window.location.search;
+    window.location.replace(portalTarget.href);
+    return;
+  }
   document.documentElement.classList.add("dark");
   initializeHeader();
   installGlobalListeners();

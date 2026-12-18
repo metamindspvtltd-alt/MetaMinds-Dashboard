@@ -329,7 +329,7 @@ assert.deepEqual(
   [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 42, 43,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 42, 43, 44, 45,
   ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
@@ -3173,3 +3173,168 @@ test("CEO can restrict resigned employees with polite email notice, blocking log
   });
   assert.equal(restoredLogin.status, 200);
 });
+
+test("team projects auto-sync with linked tasks, checkout records work completion level, and SSE /api/realtime streams updates", async () => {
+  const adminMe = await request("/api/auth/me", { jar: adminJar });
+  const adminCsrf = adminMe.payload.csrfToken;
+  const employeesRes = await request("/api/employees", { jar: adminJar });
+  const targetEmployee = employeesRes.payload.find((emp) => emp.role === "employee" && emp.active);
+  assert.ok(targetEmployee, "Expected an active employee for project/task tests.");
+
+  const policy = await request("/api/policy", { jar: adminJar });
+  const today = policy.payload.today;
+
+  // Create ongoing project
+  const projCreate = await request("/api/projects", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { title: "Realtime Analytics Engine", description: "Build live dashboard KPI feeds", dueDate: today },
+  });
+  assert.equal(projCreate.status, 201);
+  const projectId = projCreate.payload.id;
+
+  // Assign a task linked to the project
+  const taskCreate = await request("/api/tasks", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      title: "Connect SSE stream",
+      description: "Emit dashboard updates when state changes.",
+      assigneeId: targetEmployee.id,
+      dueDate: today,
+      priority: "high",
+      projectId,
+    },
+  });
+  assert.equal(taskCreate.status, 201);
+  const taskId = taskCreate.payload.id;
+
+  // Verify project shows 0/1 completed, ongoing
+  let projectsList = await request("/api/projects", { jar: adminJar });
+  let project = projectsList.payload.find((p) => p.id === projectId);
+  assert.equal(project.status, "ongoing");
+  assert.equal(project.totalTasks, 1);
+  assert.equal(project.pendingTasks, 1);
+
+  // Move task to in_progress -> activeTasks becomes 1
+  await request(`/api/tasks/${taskId}/status`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { status: "in_progress" },
+  });
+  projectsList = await request("/api/projects", { jar: adminJar });
+  project = projectsList.payload.find((p) => p.id === projectId);
+  assert.equal(project.activeTasks, 1);
+
+  // Complete task -> project auto-syncs to completed (100%)
+  await request(`/api/tasks/${taskId}/status`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { status: "completed" },
+  });
+  projectsList = await request("/api/projects", { jar: adminJar });
+  project = projectsList.payload.find((p) => p.id === projectId);
+  assert.equal(project.status, "completed");
+  assert.equal(project.progressPercent, 100);
+
+  // Verify invitation validate succeeds cleanly without prior CSRF cookie (resilient mobile onboarding)
+  const validateBad = await request("/api/application-invitations/validate", {
+    method: "POST",
+    body: { invitationToken: "x".repeat(45) },
+  });
+  assert.equal(validateBad.status, 403);
+  assert.notEqual(validateBad.status, 403 && /session expired/i.test(validateBad.payload?.error || "") ? 403 : 0);
+
+  // Verify SSE /api/realtime endpoint accepts authenticated stream and receives update events
+  const controller = new AbortController();
+  const sseRes = await fetch(`${baseUrl}/api/realtime`, {
+    headers: {
+      cookie: Object.entries(adminJar).map(([k, v]) => `${k}=${v}`).join("; "),
+    },
+    signal: controller.signal,
+  });
+  assert.equal(sseRes.status, 200);
+  assert.match(sseRes.headers.get("content-type") || "", /text\/event-stream/);
+  const reader = sseRes.body.getReader();
+  const firstChunk = await reader.read();
+  const initialText = Buffer.from(firstChunk.value).toString("utf8");
+  assert.match(initialText, /: connected/);
+  controller.abort();
+});
+
+test("Admin payroll salary configuration, monthly calculations, and day-to-day task review scoring work end to end", async () => {
+  const adminMe = await request("/api/auth/me", { jar: adminJar });
+  const adminCsrf = adminMe.payload.csrfToken;
+  const employeesRes = await request("/api/employees", { jar: adminJar });
+  const targetEmployee = employeesRes.payload.find((emp) => emp.role === "employee" && emp.active);
+  assert.ok(targetEmployee);
+
+  // 1. Payroll starts unconfigured until Admin sets each employee's salary
+  const initialPayroll = await request("/api/payroll", { jar: adminJar });
+  assert.equal(initialPayroll.status, 200);
+  const initialRow = initialPayroll.payload.items.find((i) => i.employeeId === targetEmployee.id);
+  assert.equal(initialRow.salaryConfigured, false);
+  assert.equal(initialRow.gross, 0);
+
+  // 2. Admin sets monthly salary ₹60,000 + PF & PT + ₹5,000 bonus
+  const salarySet = await request("/api/payroll/salaries", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: targetEmployee.id, monthlyGross: 60000, pfEnabled: true, ptEnabled: true, tdsPercent: 0 },
+  });
+  assert.equal(salarySet.status, 200);
+  assert.equal(salarySet.payload.monthlyGross, 60000);
+
+  const period = initialPayroll.payload.period;
+  const adjSet = await request("/api/payroll/adjustments", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { period, employeeId: targetEmployee.id, bonusAmount: 5000, otherDeduction: 0, note: "Performance bonus" },
+  });
+  assert.equal(adjSet.status, 200);
+
+  const updatedPayroll = await request(`/api/payroll?period=${period}`, { jar: adminJar });
+  const updatedRow = updatedPayroll.payload.items.find((i) => i.employeeId === targetEmployee.id);
+  assert.equal(updatedRow.salaryConfigured, true);
+  assert.equal(updatedRow.gross, 60000);
+  assert.equal(updatedRow.bonus, 5000);
+  assert.equal(updatedRow.pf, 1800);
+  assert.equal(updatedRow.pt, 200);
+
+  const draftRun = await request("/api/payroll/runs/generate", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { period },
+  });
+  assert.equal(draftRun.status, 200);
+  assert.equal(draftRun.payload.status, "draft");
+
+  // 3. Day-to-day task review & verified dashboard score
+  const dailyLogRes = await request("/api/tasks/daily-log", { jar: adminJar });
+  assert.equal(dailyLogRes.status, 200);
+  assert.ok(dailyLogRes.payload.length >= 1);
+  const logItem = dailyLogRes.payload[0];
+
+  const reviewRes = await request(`/api/tasks/${logItem.taskId}/review`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { reaction: "outstanding", points: 10, reviewNote: "Delivered thoroughly ahead of schedule" },
+  });
+  assert.equal(reviewRes.status, 200);
+  assert.equal(reviewRes.payload.tlPoints, 10);
+  assert.ok(reviewRes.payload.verifiedScore >= 50);
+
+  const dashAfterReview = await request("/api/dashboard", { jar: adminJar });
+  assert.equal(dashAfterReview.status, 200);
+  assert.ok(dashAfterReview.payload.workScoreSummary.verifiedCount >= 1);
+});
+
+

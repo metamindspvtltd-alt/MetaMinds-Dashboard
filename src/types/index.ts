@@ -91,6 +91,27 @@ export type Application = {
   documents?: ApplicationDocumentMeta[];
 };
 
+export type TeamProjectStatus = "ongoing" | "completed";
+
+export type TeamProject = {
+  id: number;
+  title: string;
+  description: string;
+  teamId?: number | null;
+  teamName: string;
+  status: TeamProjectStatus;
+  dueDate?: string | null;
+  createdByName?: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+  totalTasks: number;
+  activeTasks: number;
+  pendingTasks: number;
+  completedTasks: number;
+  progressPercent: number;
+};
+
 export type CheckoutReason = "workday_complete" | "leaving_early" | "other" | "automatic_timeout";
 
 export type DailyWorkReport = {
@@ -101,6 +122,9 @@ export type DailyWorkReport = {
   workSummary: string;
   projectReference?: string | null;
   blockers?: string | null;
+  workCompletionLevel?: number | null;
+  assignedTaskId?: number | null;
+  assignedTaskTitle?: string | null;
   submittedAt: string;
   updatedAt?: string | null;
   employeeName?: string;
@@ -153,6 +177,7 @@ export type Attendance = {
   checkout_reason?: CheckoutReason | null;
   checkoutNote?: string | null;
   checkout_note?: string | null;
+  workCompletionLevel?: number | null;
   progress?: { percentage: number | null; complete: boolean; overtimeMinutes: number } | null;
   exceptionStatus?: string | null;
 };
@@ -243,6 +268,13 @@ export type Dashboard = {
   };
   pendingAutoReports?: AutoWorkReport[];
   pendingLeaves?: number;
+  workScoreSummary?: {
+    verifiedCount: number;
+    totalReviewed: number;
+    verifiedAverageScore: number | null;
+    averagePoints: number | null;
+    averageCompletionPercent: number | null;
+  };
   leaveBalance?: {
     entitled: number;
     used: number;
@@ -271,7 +303,7 @@ export type Section =
   | "employees"
   | "attendance"
   | "leave"
-  // | "payroll" // Temporarily disabled
+  | "payroll"
   | "settings"
   | "audit";
 
@@ -285,7 +317,7 @@ export const sectionTitles: Record<Section, string> = {
   employees: "People directory",
   attendance: "Attendance",
   leave: "Leave management",
-  // payroll: "Payroll",
+  payroll: "Payroll",
   settings: "Company settings",
   audit: "Audit log",
 };

@@ -688,10 +688,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
 
   useEffect(() => {
     void reload();
-    // Auto-refresh polling every 30 seconds for real-time dashboard sync
+    // Auto-refresh polling every 10 seconds + instant SSE realtime updates
     const interval = setInterval(() => {
       void reload();
-    }, 30000);
+    }, 10000);
+    const onRealtimeUpdate = () => {
+      void reload();
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         void reload();
@@ -700,11 +703,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
     const onWindowRestore = () => {
       void reload();
     };
+    window.addEventListener("metaminds:realtime-update", onRealtimeUpdate);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onWindowRestore);
     window.addEventListener("pageshow", onWindowRestore);
     return () => {
       clearInterval(interval);
+      window.removeEventListener("metaminds:realtime-update", onRealtimeUpdate);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onWindowRestore);
       window.removeEventListener("pageshow", onWindowRestore);
@@ -794,7 +799,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   async function handleCheckoutConfirm(
     reason: CheckoutReason,
     note?: string,
-    reportData?: { workSummary: string; projectReference?: string; blockers?: string }
+    reportData?: {
+      workSummary: string;
+      projectReference?: string;
+      blockers?: string;
+      workCompletionLevel?: number;
+      assignedTaskId?: number | null;
+    }
   ) {
     setBusy(true);
     try {
@@ -806,6 +817,8 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           workSummary: reportData?.workSummary,
           projectReference: reportData?.projectReference,
           blockers: reportData?.blockers,
+          workCompletionLevel: reportData?.workCompletionLevel,
+          assignedTaskId: reportData?.assignedTaskId ?? undefined,
         }),
       });
       if (reason === "workday_complete") {
@@ -1162,6 +1175,16 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           <span>Department</span>
           <strong>{user.department || "Unassigned"}</strong>
         </div>
+        {data?.workScoreSummary && (data.workScoreSummary.verifiedCount > 0 || data.workScoreSummary.averageCompletionPercent !== null) && (
+          <div className="profile-detail">
+            <span>Verified work score</span>
+            <strong className="overview-verified-score">
+              {data.workScoreSummary.verifiedAverageScore !== null
+                ? `${data.workScoreSummary.verifiedAverageScore}% (${data.workScoreSummary.verifiedCount} verified)`
+                : `${data.workScoreSummary.averageCompletionPercent ?? 0}% avg completion`}
+            </strong>
+          </div>
+        )}
       </section>
     );
   }

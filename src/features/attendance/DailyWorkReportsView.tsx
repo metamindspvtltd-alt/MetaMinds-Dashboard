@@ -294,10 +294,17 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata", 
                     </p>
                   </td>
                   <td>
-                    {report.projectReference ? (
-                      <span className="project-ref-chip" title={report.projectReference}>
-                        {report.projectReference}
-                      </span>
+                    {report.assignedTaskTitle || report.projectReference ? (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+                        <span className="project-ref-chip" title={report.assignedTaskTitle || report.projectReference || undefined}>
+                          {report.assignedTaskTitle || report.projectReference}
+                        </span>
+                        {report.workCompletionLevel !== null && report.workCompletionLevel !== undefined && (
+                          <span className="report-completion-pill">{report.workCompletionLevel}% done</span>
+                        )}
+                      </div>
+                    ) : report.workCompletionLevel !== null && report.workCompletionLevel !== undefined ? (
+                      <span className="report-completion-pill">{report.workCompletionLevel}% done</span>
                     ) : (
                       <span className="muted-cell">—</span>
                     )}
@@ -406,6 +413,12 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata", 
                   <div>
                     <small>DEPARTMENT</small>
                     <strong>{selectedReport.department}</strong>
+                  </div>
+                )}
+                {selectedReport.workCompletionLevel !== null && selectedReport.workCompletionLevel !== undefined && (
+                  <div>
+                    <small>WORK COMPLETED</small>
+                    <strong>{selectedReport.workCompletionLevel}%</strong>
                   </div>
                 )}
               </div>

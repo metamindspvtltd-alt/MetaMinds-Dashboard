@@ -9,11 +9,11 @@ import {
   CircleHelp,
   Clock3,
   FileCheck2,
-  // FileText,
   LayoutDashboard,
   LogOut,
   Settings,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import type { Section, User } from "../../types";
@@ -59,7 +59,7 @@ export function Sidebar({
     },
     { id: "attendance", label: "Attendance", icon: <Clock3 size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "leave", label: "Leave & Calendar", icon: <CalendarDays size={20} />, roles: ["ceo", "team_lead", "employee"] },
-    // { id: "payroll", label: "Payroll", icon: <FileText size={20} />, roles: ["ceo"] },
+    { id: "payroll", label: "Payroll", icon: <Wallet size={20} />, roles: ["ceo"] },
   ];
 
   function handleSidebarKeyDown(event: KeyboardEvent<HTMLElement>) {
@@ -130,7 +130,7 @@ export function Sidebar({
           <button
             type="button"
             className="sidebar-user"
-            title={collapsed ? user.name : undefined}
+            title={collapsed ? user.name : `${user.name} · ${user.position || user.role.replace("_", " ")}`}
             aria-label={`Open ${user.name}'s profile`}
             onClick={() => {
               onAccount();
