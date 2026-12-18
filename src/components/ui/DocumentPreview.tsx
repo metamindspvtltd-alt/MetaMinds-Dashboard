@@ -21,6 +21,7 @@ export const APPLICATION_DOC_LABELS: Array<{
   { key: "educationHigherDoc", title: "Undergraduate (UG) Certificate", icon: <GraduationCap size={15} /> },
   { key: "educationPgDoc", title: "Postgraduate (PG) Certificate", icon: <GraduationCap size={15} /> },
   { key: "panFront", title: "PAN Card (Front)", icon: <CreditCard size={15} /> },
+  { key: "panBack", title: "PAN Card (Back)", icon: <CreditCard size={15} /> },
   { key: "aadharFront", title: "Aadhaar Card (Front)", icon: <IdCard size={15} /> },
   { key: "aadharBack", title: "Aadhaar Card (Back)", icon: <IdCard size={15} /> },
   { key: "experienceLetter", title: "Experience Letter", icon: <FileText size={15} /> },

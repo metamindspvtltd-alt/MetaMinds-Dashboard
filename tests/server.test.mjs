@@ -215,12 +215,14 @@ async function submitVerifiedApplication({ jar, csrf, name, email, employmentTyp
   assert.equal(emailVerified.status, 200, JSON.stringify(emailVerified.payload));
   const payloadBody = {
     phone: "+91 98765 43210",
+    bloodGroup: "O+",
     address: "123 Innovation Park, Hyderabad, Telangana 500081",
     emergencyName: "Suresh Kumar",
     emergencyRelationship: "Father",
     emergencyPhone: "+91 98765 43211",
     discussedSalary: "60000",
     employmentType,
+    ...(employmentType === "employee" ? { experienceLevel: "fresher" } : {}),
     position,
     department: "Quality",
     proposedJoiningDate: "2026-11-01",
@@ -329,7 +331,7 @@ assert.deepEqual(
   [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
   ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
@@ -592,15 +594,20 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   const missingDocumentAttempt = await submitVerifiedApplication({
     jar: employeeJar,
     csrf: employeeCsrf,
-    name: "Synthetic Applicant Missing Document",
-    email: "missing-doc@example.test",
+    name: "Synthetic Experienced Applicant Missing Documents",
+    email: "missing-experience-doc@example.test",
     employmentType: "employee",
     position: "QA analyst",
     education: "10th / SSC",
-    omitFields: ["educationInterDoc", "educationHigherDoc", "educationPgDoc", "aadharBack"],
+    extraFields: {
+      experienceLevel: "experienced",
+      experienceYears: 2,
+      experienceMonths: 6,
+    },
+    omitFields: ["experienceLetter", "paySlip"],
   });
   assert.equal(missingDocumentAttempt.status, 400);
-  assert.match(missingDocumentAttempt.payload.error, /Aadhaar Card \(Back\) is required/i);
+  assert.match(missingDocumentAttempt.payload.error, /Experience Letter is required/i);
 
   const application = await submitVerifiedApplication({
     jar: employeeJar,
@@ -613,12 +620,17 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
       emergencyName: "Synthetic Employee",
       emergencyRelationship: "Father",
       emergencyPhone: "+91 98765 43211",
+      experienceLevel: "experienced",
+      experienceYears: 3,
+      experienceMonths: 4,
+      experienceLetter: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "experience-letter.pdf" },
+      paySlip: { dataUrl: SAMPLE_PDF_DATA_URL, fileName: "pay-slip.pdf" },
     },
   });
   assert.equal(application.status, 201);
   assert.match(application.payload.reference, /^MM-APP-[A-F0-9]{32}$/);
   const storedDocs = adminDb.prepare("SELECT doc_type, encrypted_content FROM application_documents WHERE application_id = ?").all(application.payload.id);
-  assert.equal(storedDocs.length, 6);
+  assert.equal(storedDocs.length, 8);
   for (const storedDoc of storedDocs) {
     assert.ok(storedDoc.encrypted_content);
     assert.equal(storedDoc.encrypted_content.includes(SAMPLE_PNG_DATA_URL), false);
@@ -629,10 +641,14 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(legacyDocCols.pan_front, null);
   assert.equal(legacyDocCols.aadhar_front, null);
   assert.equal((await request(`/api/applications/${application.payload.id}/documents/panFront`, { jar: employeeJar })).status, 401);
-  const applicationRow = adminDb.prepare("SELECT status, mobile, password_hash, email_verified_at, phone_verified_at, education FROM employee_applications WHERE id = ?").get(application.payload.id);
+  const applicationRow = adminDb.prepare("SELECT status, mobile, password_hash, email_verified_at, phone_verified_at, education, blood_group, experience_level, experience_years, experience_months FROM employee_applications WHERE id = ?").get(application.payload.id);
   assert.equal(applicationRow.status, "pending");
   assert.equal(applicationRow.mobile, "+91 98765 43210");
   assert.equal(applicationRow.education, "Undergraduate (UG)");
+  assert.equal(applicationRow.blood_group, "O+");
+  assert.equal(applicationRow.experience_level, "experienced");
+  assert.equal(applicationRow.experience_years, 3);
+  assert.equal(applicationRow.experience_months, 4);
   assert.ok(applicationRow.password_hash);
   assert.notEqual(applicationRow.password_hash, "Synthetic strong password 4321!");
   assert.ok(applicationRow.email_verified_at);
@@ -795,7 +811,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(approvedApplications.payload[0].mobileAttendanceEnabled, false);
   assert.equal("panFront" in approvedApplications.payload[0], false);
   assert.equal("aadharFront" in approvedApplications.payload[0], false);
-  assert.equal(approvedApplications.payload[0].documents.length, 6);
+  assert.equal(approvedApplications.payload[0].documents.length, 8);
   assert.equal("dataUrl" in approvedApplications.payload[0].documents[0], false);
 
   const ceoViewedDoc = await request(`/api/applications/${application.payload.id}/documents/panFront`, { jar: adminJar });
@@ -808,7 +824,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   const approvedEmpRow = adminDb.prepare("SELECT id FROM employees WHERE user_id = ?").get(provisioned.id);
   const ceoEmpDocs = await request(`/api/employees/${approvedEmpRow.id}/documents`, { jar: adminJar });
   assert.equal(ceoEmpDocs.status, 200);
-  assert.equal(ceoEmpDocs.payload.documents.length, 6);
+  assert.equal(ceoEmpDocs.payload.documents.length, 8);
   assert.equal("dataUrl" in ceoEmpDocs.payload.documents[0], false);
   const ceoViewedEmpDoc = await request(`/api/employees/${approvedEmpRow.id}/documents/panFront`, { jar: adminJar });
   assert.equal(ceoViewedEmpDoc.status, 200);
@@ -817,6 +833,12 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   const ceoAttendanceDetail = await request(`/api/employees/${approvedEmpRow.id}/attendance`, { jar: adminJar });
   assert.equal(ceoAttendanceDetail.status, 200);
   assert.equal(ceoAttendanceDetail.payload.canViewDocuments, true);
+  assert.equal(ceoAttendanceDetail.payload.personalDetails.email, "applicant@example.test");
+  assert.equal(ceoAttendanceDetail.payload.personalDetails.bloodGroup, "O+");
+  assert.equal(ceoAttendanceDetail.payload.personalDetails.address, "123 Innovation Park, Hyderabad, Telangana 500081");
+  assert.equal(adminDb.prepare("SELECT blood_group FROM employees WHERE id = ?").get(approvedEmpRow.id).blood_group, "O+");
+  const employeeSelfDetail = await request(`/api/employees/${approvedEmpRow.id}/attendance`, { jar: employeeJar });
+  assert.equal(employeeSelfDetail.status, 401);
   assert.equal(adminDb.prepare("SELECT COUNT(*) AS count FROM salary_structures WHERE employee_id = (SELECT id FROM employees WHERE user_id = ?)").get(provisioned.id).count, 0);
   assert.equal(adminDb.prepare("SELECT COUNT(*) AS count FROM leave_balances WHERE employee_id = (SELECT id FROM employees WHERE user_id = ?)").get(provisioned.id).count, 0);
   const duplicateApproval = await request(`/api/applications/${application.payload.id}/approve`, {
@@ -1549,6 +1571,14 @@ test("automatic checkout reports require owner authorization and preserve record
     INSERT INTO attendance_automation(attendance_record_id, auto_closed_at, report_due_at)
     VALUES (?, ?, '2026-12-17T18:29:00.000Z')
   `).run(attendanceRecordId, checkOut);
+  const previousRecord = Number(adminDb.prepare(`
+    INSERT INTO attendance_records(employee_id, attendance_date, check_in, check_out, worked_minutes, break_minutes, status, checkout_reason)
+    VALUES (?, '2026-12-15', ?, ?, 600, 0, 'completed', 'automatic_timeout')
+  `).run(employee.id, "2026-12-15T04:30:00.000Z", "2026-12-15T14:30:00.000Z").lastInsertRowid);
+  adminDb.prepare(`
+    INSERT INTO attendance_automation(attendance_record_id, auto_closed_at, report_due_at)
+    VALUES (?, ?, '2026-12-16T18:29:00.000Z')
+  `).run(previousRecord, "2026-12-15T14:30:00.000Z");
 
   const invalid = await request("/api/attendance/auto-report", {
     jar: reportJar, csrf: reportCsrf, method: "POST",
@@ -1556,9 +1586,13 @@ test("automatic checkout reports require owner authorization and preserve record
   });
   assert.equal(invalid.status, 400);
 
-  const pending = await request("/api/attendance/auto-reports", { jar: reportJar });
+  const pending = await request("/api/attendance/auto-reports", {
+    jar: reportJar,
+    headers: { "x-test-date": "2026-12-16" },
+  });
   assert.equal(pending.status, 200);
   assert.ok(pending.payload.some((row) => row.attendanceRecordId === attendanceRecordId && row.status !== "submitted"));
+  assert.equal(pending.payload.some((row) => row.attendanceRecordId === previousRecord), false);
 
   const submitted = await request("/api/attendance/auto-report", {
     jar: reportJar, csrf: reportCsrf, method: "POST",
@@ -1605,9 +1639,13 @@ test("automatic checkout reports require owner authorization and preserve record
   const summary = adminDb.prepare("SELECT work_summary FROM daily_work_reports WHERE attendance_record_id = ?").get(attendanceRecordId);
   assert.match(summary.work_summary, /Updated scheduled work summary/);
 
-  const management = await request("/api/attendance/auto-reports", { jar: adminJar });
+  const management = await request("/api/attendance/auto-reports", {
+    jar: adminJar,
+    headers: { "x-test-date": "2026-12-16" },
+  });
   assert.equal(management.status, 200);
   assert.ok(management.payload.some((row) => row.attendanceRecordId === attendanceRecordId && row.status === "submitted"));
+  assert.equal(management.payload.some((row) => row.attendanceRecordId === previousRecord), false);
 });
 
 

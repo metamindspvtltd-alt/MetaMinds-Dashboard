@@ -188,7 +188,10 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
     ? APPLICATION_DOC_LABELS.filter((item) => {
       if (ALL_EDUCATION_DOCUMENTS.includes(item.key)) return selectedEducationDocuments.has(item.key);
       if (["experienceLetter", "paySlip", "offerLetter"].includes(item.key)) {
-        return selected.internProfile?.experienceLevel === "experienced";
+        if (selected.employmentType === "intern") {
+          return selected.internProfile?.experienceLevel === "experienced";
+        }
+        return item.key !== "offerLetter" && selected.experienceLevel === "experienced";
       }
       return true;
     })
@@ -928,6 +931,20 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                 <small>Phone / Mobile</small>
                 <strong>{selected.phone || "Not specified"}</strong>
               </div>
+              <div>
+                <small>Blood Group</small>
+                <strong>{selected.bloodGroup || "Not provided"}</strong>
+              </div>
+              {selected.employmentType !== "intern" && (
+                <div>
+                  <small>Experience</small>
+                  <strong>
+                    {selected.experienceLevel === "experienced"
+                      ? `${selected.experienceYears ?? 0} years, ${selected.experienceMonths ?? 0} months`
+                      : selected.experienceLevel === "fresher" ? "Fresher" : "Not provided"}
+                  </strong>
+                </div>
+              )}
               <div>
                 <small>Department</small>
                 <strong>{selected.department || "General"}</strong>

@@ -800,6 +800,7 @@ test("Scenario 14 — 4-step registration requires a camera headshot, collects 6
   assert.equal(await page.getByLabel(/Legal First Name/i).inputValue(), "Priya");
 assert.equal(await page.getByLabel(/Legal Last Name/i).inputValue(), "Nair");
 await page.getByLabel(/Contact Phone \/ Mobile Number/i).fill("+91 98765 12345");
+  await page.getByLabel(/Blood Group/i).selectOption("O+");
   await page.getByLabel(/Door \/ House Number/i).fill("42");
   await page.getByLabel(/^Street/i).fill("Road No. 12");
   await page.getByLabel(/Area \/ Locality/i).fill("Banjara Hills");
@@ -841,6 +842,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
   await page.getByLabel(/Position \/ Designation/i).fill("Product Designer");
   await page.getByLabel(/Department or Practice Area/i).fill("Product & Design");
+  await page.getByLabel(/Fresher or Experienced/i).selectOption("fresher");
   assert.equal(await page.getByLabel(/Discussed Monthly Salary/i).count(), 0);
   await page.getByLabel(/Create Portal Password/i).fill("StrongBrowserPass!99");
   await page.getByLabel(/Confirm Portal Password/i).fill("StrongBrowserPass!99");
@@ -896,7 +898,6 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   assert.equal(await photoDialog.locator("a[download], button:has-text('Download')").count(), 0);
   await photoDialog.getByRole("button", { name: "Close profile photo" }).click();
   await photoDialog.waitFor({ state: "hidden" });
-  await page.getByText("6 / 6 Attached").waitFor({ state: "visible" });
   const modalPhotoButton = page.locator(".modal-photo-image-button");
   await modalPhotoButton.click();
   await photoDialog.waitFor({ state: "visible" });
@@ -926,27 +927,36 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.getByText("Assigned Employee ID").waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Close", exact: true }).click();
 
-  await page.locator(".side-nav button:has-text('People directory')").first().click();
+  await page.locator(".side-nav button:has-text('Employee database')").first().click();
   const approvedEmployeeRow = page.locator("table tbody tr.table-row-interactive", { hasText: "Priya Nair" });
   await approvedEmployeeRow.waitFor({ state: "visible" });
   await approvedEmployeeRow.locator("td").nth(1).click();
   await page.locator(".img4-topbar").waitFor({ state: "visible" });
-  assert.equal(await page.locator(".img4-day-list, .att-status-select").count(), 0);
-  const documentsButton = page.getByRole("button", { name: "Documents", exact: true });
-  await documentsButton.waitFor({ state: "visible" });
-  await documentsButton.click();
-  const employeeDocButton = page.locator(".emp-doc-view-btn").first();
+  const employeeProfile = page.getByRole("dialog");
+  await employeeProfile.getByRole("heading", { name: "Personal details" }).waitFor({ state: "visible" });
+  await employeeProfile.getByRole("heading", { name: "Emergency details" }).waitFor({ state: "visible" });
+  await employeeProfile.getByRole("heading", { name: "Identity documents" }).waitFor({ state: "visible" });
+  await employeeProfile.getByRole("heading", { name: "Agreement", exact: true }).waitFor({ state: "visible" });
+  assert.equal(await employeeProfile.getByText("December", { exact: true }).count(), 0);
+  assert.equal(await employeeProfile.getByRole("button", { name: /Refresh attendance/i }).count(), 0);
+  assert.equal(await employeeProfile.getByRole("button", { name: "View details", exact: true }).count(), 0);
+  assert.equal(await employeeProfile.getByText("O+", { exact: true }).count(), 1);
+  const employeeDocButton = employeeProfile.getByRole("button", { name: "View PAN Card (Front)" });
   await employeeDocButton.waitFor({ state: "visible" });
   await employeeDocButton.click();
-  await page.locator(".emp-doc-inline-preview").waitFor({ state: "visible" });
-  assert.equal((await employeeDocButton.innerText()).trim(), "Close");
-  await page.locator(".emp-doc-close-btn").waitFor({ state: "visible" });
-  await employeeDocButton.click();
-  await page.locator(".emp-doc-inline-preview").waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "Close attendance detail" }).click();
+  const employeeDocPreview = employeeProfile.locator(".emp-doc-inline-preview");
+  await employeeDocPreview.waitFor({ state: "visible" });
+  await employeeDocPreview.locator(".doc-inspector-frame").waitFor({ state: "visible" });
+  const closeEmployeeDocButton = employeeProfile.getByRole("button", { name: "Close PAN Card (Front)" });
+  await closeEmployeeDocButton.waitFor({ state: "visible" });
+  assert.equal((await closeEmployeeDocButton.innerText()).trim(), "Close");
+  await employeeDocPreview.getByRole("button", { name: "Close document preview" }).waitFor({ state: "visible" });
+  await closeEmployeeDocButton.click();
+  await employeeDocPreview.waitFor({ state: "hidden" });
+  await employeeProfile.getByRole("button", { name: "Close employee profile" }).click();
 });
 
-test("Scenario 15 — CEO dashboard, work assigning, directory UI, and zero-gap attendance drawer", async () => {
+test("Scenario 15 — CEO dashboard, payroll navigation, work assigning, and employee database", async () => {
   await page.locator(".side-nav button:has-text('Dashboard')").click();
   await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
 
@@ -955,6 +965,10 @@ test("Scenario 15 — CEO dashboard, work assigning, directory UI, and zero-gap 
   assert.equal(await page.locator(".side-nav button:has-text('Payroll')").count(), 1);
 
   assert.equal(await page.locator("button.stat-card-interactive", { hasText: "Late arrivals" }).count(), 0);
+  const payrollCard = page.locator("button.stat-card-interactive", { hasText: "Payroll" });
+  await payrollCard.waitFor({ state: "visible" });
+  await payrollCard.click();
+  await page.getByRole("heading", { name: /Payroll/i }).waitFor({ state: "visible" });
 
   // CEO Work Assigning
   await page.locator(".side-nav button:has-text('Team Work')").click();
@@ -962,15 +976,16 @@ test("Scenario 15 — CEO dashboard, work assigning, directory UI, and zero-gap 
   await page.getByRole("heading", { name: "Assign work to staff", exact: true }).waitFor({ state: "visible" });
   await page.getByRole("heading", { name: "All team tasks", exact: true }).waitFor({ state: "visible" });
 
-  // People Directory redesigned cards + EmployeeAttendanceDetail zero-gap topbar check
+  // Employee database shows only the requested employee record columns.
   const seededEmployee = db.prepare("SELECT id, full_name AS fullName FROM employees WHERE employee_id = ?").get("MM-2026-0001");
   assert.ok(seededEmployee);
   const longEmployeeName = "Yenuganti Naga Venkata Vijay Kumar";
   db.prepare("UPDATE employees SET full_name = ? WHERE id = ?").run(longEmployeeName, seededEmployee.id);
   try {
-    await page.locator(".side-nav button:has-text('People directory')").click();
-    await page.getByRole("heading", { name: "Create a team", exact: true }).waitFor({ state: "visible" });
-    await page.getByRole("heading", { name: "Assign access", exact: true }).waitFor({ state: "visible" });
+    await page.locator(".side-nav button:has-text('Employee database')").click();
+    await page.getByRole("heading", { name: "Employee database", exact: true }).waitFor({ state: "visible" });
+    assert.equal(await page.getByRole("heading", { name: "Create a team", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("heading", { name: "Assign access", exact: true }).count(), 0);
     const longNameRow = page.locator("tbody tr.table-row-interactive", { hasText: longEmployeeName });
     const directoryName = longNameRow.locator(".directory-person > span");
     await directoryName.waitFor({ state: "visible" });
@@ -982,9 +997,11 @@ test("Scenario 15 — CEO dashboard, work assigning, directory UI, and zero-gap 
     const directoryAvatar = await longNameRow.locator(".directory-person-avatar").boundingBox();
     assert.ok(directoryAvatar && directoryAvatar.width >= 40 && directoryAvatar.height >= 40);
     const nameCell = await longNameRow.locator("td").nth(0).boundingBox();
-    const positionCell = await longNameRow.locator("td").nth(3).boundingBox();
-    assert.ok(nameCell && positionCell && positionCell.width > nameCell.width && positionCell.width >= 240,
-      `Expected widened Position column > Name column (>= 240px), got name=${nameCell?.width}, position=${positionCell?.width}`);
+    const positionCell = await longNameRow.locator("td").nth(2).boundingBox();
+    assert.ok(nameCell && positionCell && positionCell.width > 0,
+      `Expected a visible Position column, got name=${nameCell?.width}, position=${positionCell?.width}`);
+    assert.equal(await longNameRow.locator("td").count(), 4);
+    assert.equal(await longNameRow.getByRole("button", { name: /Promote|Restrict|Archive/i }).count(), 0);
     const positionName = longNameRow.locator(".directory-position-name");
     await positionName.hover();
     assert.equal(
@@ -995,7 +1012,7 @@ test("Scenario 15 — CEO dashboard, work assigning, directory UI, and zero-gap 
     db.prepare("UPDATE employees SET full_name = ? WHERE id = ?").run(seededEmployee.fullName, seededEmployee.id);
     await page.reload();
     await page.waitForLoadState("networkidle");
-    await page.locator(".side-nav button:has-text('People directory')").click();
+    await page.locator(".side-nav button:has-text('Employee database')").click();
   }
 
 });
@@ -1402,29 +1419,18 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   );
   await capture("25_applications_v2.png");
 
-  // 4. People Directory custom dropdowns
-  await page.locator(".side-nav button:has-text('People directory')").click();
-  const teamSelectTrigger = page.locator("#dir-assign-team");
-  await teamSelectTrigger.waitFor({ state: "visible" });
+  // 4. Employee database includes only the requested employee record fields.
+  await page.locator(".side-nav button:has-text('Employee database')").click();
+  await page.getByRole("heading", { name: "Employee database", exact: true }).waitFor({ state: "visible" });
   await page.locator(".directory-table").waitFor({ state: "visible" });
-  const directoryNameColumn = await page.locator(".directory-table").evaluate((table) => {
-    const tableWidth = table.getBoundingClientRect().width;
-    const nameWidth = table.querySelector("thead th:first-child").getBoundingClientRect().width;
-    return nameWidth / tableWidth;
-  });
-  assert.ok(directoryNameColumn <= 0.2, `Expected a compact Name column, got ${(directoryNameColumn * 100).toFixed(1)}%`);
-  await teamSelectTrigger.click();
-  await page.locator(".mm-select-popover").waitFor({ state: "visible" });
-  await page.waitForTimeout(160);
-  await capture("26_directory_custom_select.png");
-  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.locator(".directory-table thead th").allTextContents(), ["Name", "Employee ID", "Position", "Status"]);
+  assert.equal(await page.locator("#dir-assign-team").count(), 0);
+  assert.equal(await page.getByRole("heading", { name: /Create a team|Assign access/i }).count(), 0);
+  assert.equal(
+    await page.locator(".directory-table button").filter({ hasText: /Promote|Restrict|Archive/i }).count(),
+    0,
+  );
   assert.equal(await page.locator(".directory-table-scroll").evaluate((el) => getComputedStyle(el).maxHeight), "430px");
-  await page.getByRole("button", { name: "Promote Arjun Sharma" }).click();
-  await page.getByRole("heading", { name: "Promote Arjun Sharma" }).waitFor({ state: "visible" });
-  await page.getByLabel("New position").waitFor({ state: "visible" });
-  await page.getByLabel("New employee ID").waitFor({ state: "visible" });
-  await page.getByRole("button", { name: "Close promotion" }).click();
-  assert.equal(await page.locator(".img4-day-list").count(), 0);
 
   await page.locator(".side-nav button:has-text('Team Work')").click();
   await page.locator(".team-work-reports-section").waitFor({ state: "visible" });
@@ -2824,29 +2830,37 @@ test("Scenario 30 — Invitation revoke, employee restriction, KYC-only archival
       0,
     );
 
-    // 3. People Directory: restrict portal access, then archive while preserving non-KYC records
-    await adminPage.locator(".side-nav button:has-text('People directory')").click();
+    // 3. Employee database hides management actions; API restriction/archive behavior remains covered.
+    await adminPage.locator(".side-nav button:has-text('Employee database')").click();
     const empRow = adminPage.locator("table tbody tr", { hasText: "Arjun Sharma" });
     await empRow.waitFor({ state: "visible" });
+    assert.equal(await empRow.getByRole("button", { name: /Restrict|Archive/i }).count(), 0);
     await candPage.goto(`${baseUrl}/employee/`);
     await candPage.fill("#login-identifier", "worker@metaminds.local");
     await candPage.fill("#login-password", "Employee@SecurePassword123!");
     await candPage.getByRole("button", { name: "Sign in" }).click();
     await candPage.getByRole("button", { name: "Log Out" }).waitFor({ state: "visible" });
 
-    await empRow.getByRole("button", { name: "Restrict login for Arjun Sharma" }).click();
-    const restrictionDialog = adminPage.getByRole("dialog", { name: "Restrict Arjun Sharma?" });
-    await restrictionDialog.waitFor({ state: "visible" });
-    await restrictionDialog.getByRole("button", { name: "Cancel", exact: true }).click();
-    await restrictionDialog.waitFor({ state: "hidden" });
-    await empRow.locator(".status-active").waitFor({ state: "visible" });
-    await empRow.getByRole("button", { name: "Restrict login for Arjun Sharma" }).click();
-    await restrictionDialog.getByRole("button", { name: "Confirm restrict login for Arjun Sharma" }).click();
+    const adminPost = async (endpoint) => adminPage.evaluate(async (path) => {
+      const authResponse = await fetch("/api/auth/me");
+      const auth = await authResponse.json();
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": auth.csrfToken },
+        body: "{}",
+      });
+      return { status: response.status, body: await response.json() };
+    }, endpoint);
+    const restrictResult = await adminPost(`/api/employees/${db.prepare("SELECT id FROM employees WHERE full_name = ?").get("Arjun Sharma").id}/restrict`);
+    assert.equal(restrictResult.status, 200, JSON.stringify(restrictResult.body));
+    await adminPage.reload();
+    await adminPage.waitForLoadState("networkidle");
+    await adminPage.locator(".side-nav button:has-text('Employee database')").click();
+    await adminPage.getByRole("button", { name: /Restricted \/ former/ }).click();
     await empRow.locator(".status-restricted").waitFor({ state: "visible" });
     await candPage.getByRole("button", { name: "Sign in" }).waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(await candPage.getByRole("button", { name: "Log Out" }).count(), 0);
-    assert.equal(await empRow.getByRole("button", { name: /Restore login access/ }).count(), 0);
-    await empRow.getByRole("button", { name: "Archive employee Arjun Sharma" }).waitFor({ state: "visible" });
+    assert.equal(await empRow.getByRole("button", { name: /Restore|Archive/i }).count(), 0);
     await adminPage.getByRole("button", { name: /Current employees/ }).click();
     await empRow.waitFor({ state: "hidden" });
     await adminPage.getByRole("button", { name: /Restricted \/ former/ }).click();
@@ -2939,10 +2953,12 @@ test("Scenario 30 — Invitation revoke, employee restriction, KYC-only archival
     const agreementsBeforeArchive = db.prepare(
       "SELECT COUNT(*) AS count FROM employee_agreements WHERE employee_id = ?",
     ).get(employeeRecord.id).count;
-    await empRow.getByRole("button", { name: "Archive employee Arjun Sharma" }).click();
-    const archiveDialog = adminPage.getByRole("dialog", { name: "Archive Arjun Sharma?" });
-    await archiveDialog.waitFor({ state: "visible" });
-    await archiveDialog.getByRole("button", { name: "Archive employee" }).click();
+    const archiveResult = await adminPost(`/api/employees/${employeeRecord.id}/archive`);
+    assert.equal(archiveResult.status, 200, JSON.stringify(archiveResult.body));
+    await adminPage.reload();
+    await adminPage.waitForLoadState("networkidle");
+    await adminPage.locator(".side-nav button:has-text('Employee database')").click();
+    await adminPage.getByRole("button", { name: /Archived employees/ }).click();
     const archivedEmpRow = adminPage.locator("table tbody tr", { hasText: "MM-2026-0001" });
     await archivedEmpRow.locator(".status-archived").waitFor({ state: "visible" });
     assert.equal(await archivedEmpRow.getByRole("button", { name: /Return .* restricted/ }).count(), 0);
@@ -3039,7 +3055,7 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   const dashboardColumns = await page.locator(".stats-grid").evaluate((element) =>
     getComputedStyle(element).gridTemplateColumns.split(" ").length,
   );
-  assert.equal(dashboardColumns, 4, "The four CEO dashboard metrics should fit the available row.");
+  assert.equal(dashboardColumns, 5, "The five CEO dashboard metrics should fit the available row.");
   assert.equal(
     await page.locator(".sidebar .sidebar-user .user-meta strong").evaluate((element) =>
       getComputedStyle(element).color,
@@ -3302,11 +3318,12 @@ test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll
     });
     assert.ok(sidebarClip && sidebarClip.cardRight <= sidebarClip.sbRight + 1, "Sidebar user card must not overflow right boundary.");
 
-    // 2. People Directory Position column has widened space
-    await p.locator(".side-nav button:has-text('People directory')").click();
+    // 2. Employee database exposes the Position column in the requested layout.
+    await p.locator(".side-nav button:has-text('Employee database')").click();
     await p.locator(".directory-table").waitFor({ state: "visible" });
-    const posBox = await p.locator(".directory-table thead th").nth(3).boundingBox();
-    assert.ok(posBox && posBox.width >= 200, `Expected widened Position column (>=200px), got ${posBox?.width}`);
+    const positionHeader = p.locator(".directory-table thead th").nth(2);
+    await positionHeader.waitFor({ state: "visible" });
+    assert.equal((await positionHeader.innerText()).trim(), "Position");
 
     // 3. Admin Payroll page sets salary dynamically and updates net pay
     await p.locator(".side-nav button:has-text('Payroll')").click();

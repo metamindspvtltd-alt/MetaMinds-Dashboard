@@ -86,6 +86,10 @@ export type Application = {
   mobileAttendanceEnabled?: boolean;
   activationUrl?: string;
   photoUrl?: string | null;
+  bloodGroup?: string | null;
+  experienceLevel?: "fresher" | "experienced" | null;
+  experienceYears?: number | null;
+  experienceMonths?: number | null;
   internProfile?: InternProfile | null;
   internAgreementAcceptedAt?: string | null;
   internAgreementVersion?: string | null;
