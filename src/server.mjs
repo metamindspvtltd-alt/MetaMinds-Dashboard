@@ -889,11 +889,62 @@ function audit(actor, action, entityType, entityId) {
   db.prepare("INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id) VALUES (?, ?, ?, ?)").run(actor ?? null, action, entityType, String(entityId));
 }
 
+const realtimeClients = new Set();
+
+function publishRealtimeUpdate(topics = ["dashboard"]) {
+  if (realtimeClients.size === 0) return;
+  const payload = `event: update\ndata: ${JSON.stringify({ topics, at: Date.now() })}\n\n`;
+  for (const client of realtimeClients) {
+    try {
+      if (client.res.writableEnded || client.res.destroyed) {
+        realtimeClients.delete(client);
+        continue;
+      }
+      client.res.write(payload);
+    } catch {
+      realtimeClients.delete(client);
+    }
+  }
+}
+
+function syncProjectStatus(projectId) {
+  const id = Number(projectId);
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  const stats = db.prepare(`
+    SELECT COUNT(*) AS total,
+           SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
+    FROM team_tasks
+    WHERE project_id = ?
+  `).get(id);
+  const total = Number(stats?.total ?? 0);
+  const completed = Number(stats?.completed ?? 0);
+  if (total === 0) return;
+  const now = timestamp();
+  if (completed === total) {
+    db.prepare(`
+      UPDATE team_projects
+      SET status = 'completed',
+          completed_at = COALESCE(completed_at, ?),
+          updated_at = ?
+      WHERE id = ?
+    `).run(now, now, id);
+  } else {
+    db.prepare(`
+      UPDATE team_projects
+      SET status = 'ongoing',
+          completed_at = NULL,
+          updated_at = ?
+      WHERE id = ?
+    `).run(now, id);
+  }
+}
+
 function notifyUser(userId, category, title, message, actorEmployeeId = null, metadata = null) {
   const metadataJson = metadata ? JSON.stringify(metadata) : null;
   db.prepare(
     "INSERT INTO notifications(user_id, category, title, message, actor_employee_id, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
   ).run(userId, category, title, message, actorEmployeeId ?? null, metadataJson);
+  publishRealtimeUpdate(["dashboard", "notifications"]);
 }
 
 function encryptPayload(payload) {
@@ -1652,7 +1703,38 @@ function buildPersonalAttendanceSnapshot(employee, today, settings, holidaysMap,
              blockers, submitted_at AS submittedAt
       FROM daily_work_reports WHERE attendance_record_id = ?
     `).get(attendance.id) || null : null,
-    recentAttendance: db.prepare("SELECT attendance_date AS date, check_in AS checkIn, check_out AS checkOut, worked_minutes AS workedMinutes, break_minutes AS breakMinutes, checkout_reason AS checkoutReason, checkout_note AS checkoutNote, status FROM attendance_records WHERE employee_id = ? ORDER BY attendance_date DESC, check_in DESC LIMIT 7").all(employee.id),
+    recentAttendance: db.prepare("SELECT attendance_date AS date, check_in AS checkIn, check_out AS checkOut, worked_minutes AS workedMinutes, break_minutes AS breakMinutes, checkout_reason AS checkoutReason, checkout_note AS checkoutNote, work_completion_level AS workCompletionLevel, status FROM attendance_records WHERE employee_id = ? ORDER BY attendance_date DESC, check_in DESC LIMIT 7").all(employee.id),
+  };
+}
+
+function buildWorkScoreSummary(employeeIds = null) {
+  if (Array.isArray(employeeIds) && employeeIds.length === 0) {
+    return {
+      verifiedCount: 0,
+      totalReviewed: 0,
+      verifiedAverageScore: null,
+      averagePoints: null,
+      averageCompletionPercent: null,
+    };
+  }
+  const taskScope = Array.isArray(employeeIds)
+    ? `WHERE task.assigned_to IN (${employeeIds.map(() => "?").join(",")})`
+    : "";
+  const taskStats = db.prepare(`
+    SELECT COUNT(task.verified_at) AS verifiedCount,
+           COUNT(task.tl_points) AS totalReviewed,
+           ROUND(AVG(task.verified_score), 1) AS verifiedAverageScore,
+           ROUND(AVG(task.tl_points), 1) AS averagePoints,
+           ROUND(AVG(CASE task.status WHEN 'completed' THEN 100 WHEN 'in_progress' THEN 50 WHEN 'blocked' THEN 25 ELSE 0 END), 1) AS averageCompletionPercent
+    FROM team_tasks task
+    ${taskScope}
+  `).get(...(Array.isArray(employeeIds) ? employeeIds : []));
+  return {
+    verifiedCount: Number(taskStats?.verifiedCount ?? 0),
+    totalReviewed: Number(taskStats?.totalReviewed ?? 0),
+    verifiedAverageScore: taskStats?.verifiedAverageScore ?? null,
+    averagePoints: taskStats?.averagePoints ?? null,
+    averageCompletionPercent: taskStats?.averageCompletionPercent ?? null,
   };
 }
 
@@ -1675,13 +1757,20 @@ function buildDashboard(user, context) {
       interns: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE e.employment_type = 'intern' AND u.active = 1 AND u.restricted_at IS NULL AND e.archived_at IS NULL").get().value,
       activePeople: activePeopleSummary(today),
       present: db.prepare(`
-        SELECT COUNT(*) AS value FROM attendance_records a
+        SELECT COUNT(DISTINCT a.employee_id) AS value FROM attendance_records a
         JOIN employees e ON e.id = a.employee_id
         JOIN users u ON u.id = e.user_id
         WHERE a.attendance_date = ? AND u.active = 1 AND u.restricted_at IS NULL AND e.archived_at IS NULL
       `).get(today).value,
       pendingApplications: db.prepare("SELECT COUNT(*) AS value FROM employee_applications WHERE status = 'pending'").get().value,
-      pendingLeaves: db.prepare("SELECT COUNT(*) AS value FROM leave_requests WHERE status = 'pending'").get().value,
+      pendingLeaves: db.prepare(`
+        SELECT COUNT(*) AS value
+        FROM leave_requests lr
+        JOIN employees e ON e.id = lr.employee_id
+        JOIN users u ON u.id = e.user_id
+        WHERE lr.status = 'pending' AND u.active = 1 AND u.restricted_at IS NULL AND e.archived_at IS NULL
+      `).get().value,
+      workScoreSummary: buildWorkScoreSummary(null),
       attendanceExceptions: db.prepare("SELECT COUNT(*) AS value FROM attendance_exceptions WHERE attendance_date = ? AND status != 'resolved'").get(today).value,
       emailQueue: db.prepare("SELECT status, COUNT(*) AS count FROM email_outbox GROUP BY status").all(),
       attendanceTrend: db.prepare(`
@@ -1836,6 +1925,7 @@ function buildDashboard(user, context) {
       present: teamAttendance.length,
       pendingLeaves: pendingTeamLeaves,
       attendanceExceptions: exceptions.length,
+      workScoreSummary: buildWorkScoreSummary(employeeIds),
       attendanceTrend: trend,
       attendance: teamAttendance,
       personalAttendance: personal?.liveAttendance ?? null,
@@ -1897,6 +1987,7 @@ function buildDashboard(user, context) {
     recentAttendance: personal.recentAttendance,
     attendanceTrend: personal.attendanceTrend,
     attendanceReport: personal.attendanceReport,
+    workScoreSummary: buildWorkScoreSummary([employee.id]),
   };
 }
 
@@ -3320,6 +3411,7 @@ async function route(req, res, context, body, url) {
     const application = createApplication(body, context);
     setCookies(res, [cookieHeader("mm_application", "", 0, true)]);
     if (application.confirmationEmailQueued) void drainOutbox();
+    publishRealtimeUpdate(["dashboard", "applications"]);
     return { status: 201, body: application };
   }
   if (method === "GET" && path === "/api/applications/status") {
@@ -3601,12 +3693,14 @@ async function route(req, res, context, body, url) {
     if (applicationAction[2] === "approve") {
       const result = approveApplication(user, id, body.employeeId);
       void drainOutbox();
+      publishRealtimeUpdate(["dashboard", "applications", "employees"]);
       return { status: 200, body: result };
     }
     const result = applicationAction[2] === "reject"
       ? rejectApplication(user, id, body.reason)
       : requestApplicationCorrection(user, id, body.reason, body.docTypes);
     void drainOutbox();
+    publishRealtimeUpdate(["dashboard", "applications"]);
     return { status: 200, body: result };
   }
   const applicationDeleteMatch = path.match(/^\/api\/applications\/(\d+)$/);
@@ -3668,6 +3762,7 @@ async function route(req, res, context, body, url) {
     if (checkpoint?.busy !== 0) {
       fail(503, "Application data was deleted, but SQLite could not securely purge its write-ahead log. Retry the delete action.");
     }
+    publishRealtimeUpdate(["dashboard", "applications"]);
     return { status: 200, body: { ok: true, id: applicationId, alreadyDeleted: false } };
   }
   if (method === "GET" && path === "/api/employees") {
@@ -3914,6 +4009,7 @@ async function route(req, res, context, body, url) {
     } else {
       emailError = activeMail.message;
     }
+    publishRealtimeUpdate(["dashboard", "employees"]);
     return {
       status: 200,
       body: {
@@ -3947,6 +4043,7 @@ async function route(req, res, context, body, url) {
     const nextActive = employee.passwordHash ? 1 : 0;
     db.prepare("UPDATE users SET active = ?, restricted_at = NULL WHERE id = ?").run(nextActive, employee.userId);
     audit(user.user_id, "employee.login_restored", "employee", employeeId, { employeeCode: employee.employeeCode });
+    publishRealtimeUpdate(["dashboard", "employees"]);
     return { status: 200, body: { ok: true, id: employeeId, active: nextActive, restrictedAt: null } };
   }
   const employeeDocumentDeleteMatch = path.match(/^\/api\/employees\/(\d+)\/documents$/);
@@ -4103,6 +4200,7 @@ async function route(req, res, context, body, url) {
     if (checkpoint?.busy !== 0) {
       fail(503, "The employee's KYC documents were removed, but SQLite could not securely purge its write-ahead log. Retry the archive action.");
     }
+    publishRealtimeUpdate(["dashboard", "employees"]);
     return {
       status: 200,
       body: {
@@ -4482,6 +4580,7 @@ async function route(req, res, context, body, url) {
         );
       }
       audit(user.user_id, "attendance.check_in", "attendance_record", `${employee.id}:${date}`);
+      publishRealtimeUpdate(["dashboard", "attendance"]);
       return { status: 201, body: { checkIn: now, date, status: "active" } };
     });
   }
@@ -4511,6 +4610,7 @@ async function route(req, res, context, body, url) {
       db.prepare("INSERT INTO attendance_breaks(attendance_record_id, break_start) VALUES (?, ?)").run(record.id, now);
       db.prepare("UPDATE attendance_records SET status = 'on_break' WHERE id = ?").run(record.id);
       audit(user.user_id, "attendance.break_start", "attendance_record", record.id);
+      publishRealtimeUpdate(["dashboard", "attendance"]);
       return { status: 200, body: { breakStart: now, status: "on_break" } };
     });
   }
@@ -4547,6 +4647,7 @@ async function route(req, res, context, body, url) {
 
       db.prepare("UPDATE attendance_records SET status = 'active', break_minutes = ? WHERE id = ?").run(totalBreakMinutes, record.id);
       audit(user.user_id, "attendance.break_resume", "attendance_record", record.id);
+      publishRealtimeUpdate(["dashboard", "attendance"]);
       return { status: 200, body: { breakEnd: now, breakMinutes: totalBreakMinutes, status: "active" } };
     });
   }
@@ -4576,6 +4677,25 @@ async function route(req, res, context, body, url) {
     let projectReference = null;
     let blockers = null;
     let note = null;
+    let workCompletionLevel = null;
+    let assignedTaskId = null;
+
+    if (body.workCompletionLevel !== undefined && body.workCompletionLevel !== null && body.workCompletionLevel !== "") {
+      const parsedCompletion = Number(body.workCompletionLevel);
+      if (!Number.isInteger(parsedCompletion) || parsedCompletion < 0 || parsedCompletion > 100) {
+        fail(400, "Work completion level must be a whole percentage between 0 and 100.");
+      }
+      workCompletionLevel = parsedCompletion;
+    }
+
+    if (body.assignedTaskId !== undefined && body.assignedTaskId !== null && body.assignedTaskId !== "") {
+      const parsedTaskId = requiredPositiveInteger(body.assignedTaskId, "Assigned task");
+      const taskRow = db.prepare("SELECT id, assigned_to AS assigneeId FROM team_tasks WHERE id = ?").get(parsedTaskId);
+      if (!taskRow || taskRow.assigneeId !== employee.id) {
+        fail(404, "Selected assigned task was not found for your account.");
+      }
+      assignedTaskId = taskRow.id;
+    }
 
     if (reason === "workday_complete") {
       workSummary = requiredString(body.workSummary, "Daily work summary", 2000, 20);
@@ -4609,25 +4729,43 @@ async function route(req, res, context, body, url) {
       minutes = workedMinutes(record.check_in, now, totalBreakMinutes);
       const checkoutResult = db.prepare(`
         UPDATE attendance_records
-        SET check_out = ?, worked_minutes = ?, break_minutes = ?, checkout_reason = ?, checkout_note = ?, status = 'completed'
+        SET check_out = ?, worked_minutes = ?, break_minutes = ?, checkout_reason = ?, checkout_note = ?, work_completion_level = ?, status = 'completed'
         WHERE id = ? AND check_out IS NULL
-      `).run(now, minutes, totalBreakMinutes, reason, note, record.id);
+      `).run(now, minutes, totalBreakMinutes, reason, note, workCompletionLevel, record.id);
       if (checkoutResult.changes !== 1) fail(409, "Attendance session is already completed.");
 
       if (reason === "workday_complete" && workSummary) {
         db.prepare(`
-          INSERT INTO daily_work_reports (employee_id, attendance_record_id, work_date, work_summary, project_reference, blockers, submitted_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO daily_work_reports (employee_id, attendance_record_id, work_date, work_summary, project_reference, blockers, work_completion_level, assigned_task_id, submitted_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(attendance_record_id) DO UPDATE SET
             work_summary = excluded.work_summary,
             project_reference = excluded.project_reference,
             blockers = excluded.blockers,
+            work_completion_level = excluded.work_completion_level,
+            assigned_task_id = excluded.assigned_task_id,
             updated_at = excluded.submitted_at
-        `).run(employee.id, record.id, record.attendance_date, workSummary, projectReference, blockers, now);
+        `).run(employee.id, record.id, record.attendance_date, workSummary, projectReference, blockers, workCompletionLevel, assignedTaskId, now);
+      }
+
+      if (assignedTaskId && workCompletionLevel !== null) {
+        const linkedTask = db.prepare("SELECT id, status, project_id AS projectId, title, created_by AS createdBy FROM team_tasks WHERE id = ?").get(assignedTaskId);
+        if (linkedTask) {
+          if (workCompletionLevel === 100 && linkedTask.status !== "completed") {
+            db.prepare("UPDATE team_tasks SET status = 'completed', updated_at = ?, completed_at = ? WHERE id = ?").run(now, now, linkedTask.id);
+            if (linkedTask.createdBy && linkedTask.createdBy !== user.user_id) {
+              notifyUser(linkedTask.createdBy, "task", "Team task completed", `${linkedTask.title} reached 100% completion during check-out.`);
+            }
+          } else if (workCompletionLevel > 0 && linkedTask.status === "assigned") {
+            db.prepare("UPDATE team_tasks SET status = 'in_progress', updated_at = ? WHERE id = ?").run(now, linkedTask.id);
+          }
+          if (linkedTask.projectId) syncProjectStatus(linkedTask.projectId);
+        }
       }
     });
 
     audit(user.user_id, "attendance.check_out", "attendance_record", `${record.id}:${reason}`);
+    publishRealtimeUpdate(["dashboard", "attendance", "tasks", "projects"]);
     return {
       status: 200,
       body: {
@@ -4636,6 +4774,8 @@ async function route(req, res, context, body, url) {
         breakMinutes: totalBreakMinutes,
         checkoutReason: reason,
         workSummary,
+        workCompletionLevel,
+        assignedTaskId,
         status: "completed",
       },
     };
@@ -4731,6 +4871,7 @@ async function route(req, res, context, body, url) {
       SELECT r.id, r.employee_id AS employeeId, r.attendance_record_id AS attendanceRecordId,
              r.work_date AS workDate, r.work_summary AS workSummary,
              r.project_reference AS projectReference, r.blockers,
+             r.work_completion_level AS workCompletionLevel, r.assigned_task_id AS assignedTaskId, t.title AS assignedTaskTitle,
              r.submitted_at AS submittedAt, r.updated_at AS updatedAt,
              e.full_name AS employeeName, e.employee_id AS companyEmployeeId, e.photo_url AS photoUrl,
              d.name AS department, a.worked_minutes AS workedMinutes,
@@ -4739,6 +4880,7 @@ async function route(req, res, context, body, url) {
       JOIN employees e ON e.id = r.employee_id
       LEFT JOIN departments d ON d.id = e.department_id
       LEFT JOIN attendance_records a ON a.id = r.attendance_record_id
+      LEFT JOIN team_tasks t ON t.id = r.assigned_task_id
       WHERE r.id = ? AND r.employee_id = ?
     `).get(reportId, employee.id);
     return { status: 200, body: report };
@@ -4757,6 +4899,7 @@ async function route(req, res, context, body, url) {
         SELECT r.id, r.employee_id AS employeeId, r.attendance_record_id AS attendanceRecordId,
                r.work_date AS workDate, r.work_summary AS workSummary,
                r.project_reference AS projectReference, r.blockers,
+               r.work_completion_level AS workCompletionLevel, r.assigned_task_id AS assignedTaskId, t.title AS assignedTaskTitle,
                r.submitted_at AS submittedAt, r.updated_at AS updatedAt,
                e.full_name AS employeeName, e.employee_id AS companyEmployeeId, e.photo_url AS photoUrl,
                d.name AS department, a.worked_minutes AS workedMinutes,
@@ -4765,6 +4908,7 @@ async function route(req, res, context, body, url) {
         JOIN employees e ON e.id = r.employee_id
         LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN attendance_records a ON a.id = r.attendance_record_id
+        LEFT JOIN team_tasks t ON t.id = r.assigned_task_id
         WHERE r.employee_id = ?
       `;
       const params = [employee.id];
@@ -4786,6 +4930,7 @@ async function route(req, res, context, body, url) {
         SELECT r.id, r.employee_id AS employeeId, r.attendance_record_id AS attendanceRecordId,
                r.work_date AS workDate, r.work_summary AS workSummary,
                r.project_reference AS projectReference, r.blockers,
+               r.work_completion_level AS workCompletionLevel, r.assigned_task_id AS assignedTaskId, t.title AS assignedTaskTitle,
                r.submitted_at AS submittedAt, r.updated_at AS updatedAt,
                e.full_name AS employeeName, e.employee_id AS companyEmployeeId, e.photo_url AS photoUrl,
                d.name AS department, a.worked_minutes AS workedMinutes,
@@ -4795,6 +4940,7 @@ async function route(req, res, context, body, url) {
         JOIN users u ON u.id = e.user_id
         LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN attendance_records a ON a.id = r.attendance_record_id
+        LEFT JOIN team_tasks t ON t.id = r.assigned_task_id
         WHERE u.restricted_at IS NULL AND e.archived_at IS NULL
       `;
       const params = [];
@@ -4841,6 +4987,7 @@ async function route(req, res, context, body, url) {
         SELECT r.id, r.employee_id AS employeeId, r.attendance_record_id AS attendanceRecordId,
                r.work_date AS workDate, r.work_summary AS workSummary,
                r.project_reference AS projectReference, r.blockers,
+               r.work_completion_level AS workCompletionLevel, r.assigned_task_id AS assignedTaskId, t.title AS assignedTaskTitle,
                r.submitted_at AS submittedAt, r.updated_at AS updatedAt,
                e.full_name AS employeeName, e.employee_id AS companyEmployeeId, e.photo_url AS photoUrl,
                d.name AS department, a.worked_minutes AS workedMinutes,
@@ -4849,6 +4996,7 @@ async function route(req, res, context, body, url) {
         JOIN employees e ON e.id = r.employee_id
         LEFT JOIN departments d ON d.id = e.department_id
         LEFT JOIN attendance_records a ON a.id = r.attendance_record_id
+        LEFT JOIN team_tasks t ON t.id = r.assigned_task_id
         WHERE r.employee_id IN (${placeholders})
       `;
       const params = [...employeeIds];
@@ -4877,7 +5025,12 @@ async function route(req, res, context, body, url) {
     validDate, countWorkingDays, withTransaction, audit, notifyUser, queueEmail,
     currentDateInZone, timestamp, searchParams: url.searchParams,
   });
-  if (selfServiceResponse) return selfServiceResponse;
+  if (selfServiceResponse) {
+    if (method === "POST" && selfServiceResponse.status >= 200 && selfServiceResponse.status < 300) {
+      publishRealtimeUpdate(["dashboard", "leave"]);
+    }
+    return selfServiceResponse;
+  }
 
   if (method === "POST" && path === "/api/leave") {
     requireUser(context);
@@ -5104,6 +5257,7 @@ async function route(req, res, context, body, url) {
         : `Your leave request was not approved.${reason ? ` Reason: ${reason}` : ""}`);
       audit(user.user_id, `leave.${decision}`, "leave_request", request.id);
     });
+    publishRealtimeUpdate(["dashboard", "leave"]);
     return { status: 200, body: { ok: true, status: decision, payTreatment: finalPayTreatment } };
   }
   // Single server-authoritative calendar snapshot: date follows the company timezone.
@@ -5205,6 +5359,7 @@ async function route(req, res, context, body, url) {
     });
     const eventId = Number(info.lastInsertRowid);
     const triggeredIds = processUpcomingMeetingAlarms(context);
+    publishRealtimeUpdate(["dashboard", "events"]);
     return { status: 201, body: { ok: true, id: eventId, startingSoon: triggeredIds.includes(eventId) } };
   }
   if (method === "DELETE" && path.startsWith("/api/events/")) {
@@ -5221,6 +5376,7 @@ async function route(req, res, context, body, url) {
       db.prepare("DELETE FROM company_events WHERE id = ?").run(id);
       audit(user.user_id, "event.deleted", "company_event", id, { title: existing.title });
     });
+    publishRealtimeUpdate(["dashboard", "events"]);
     return { status: 200, body: { ok: true } };
   }
   if (method === "GET" && path === "/api/company-holidays") {
@@ -5433,6 +5589,329 @@ async function route(req, res, context, body, url) {
     }
     return { status: 200, body: { ok: true, emailSent } };
   }
+  if (path === "/api/projects") {
+    const user = requireUser(context);
+    if (method === "GET") {
+      const projectSelect = `
+        SELECT proj.id, proj.title, proj.description, proj.team_id AS teamId,
+               COALESCE(team.name, 'Company-wide') AS teamName,
+               proj.status, proj.due_date AS dueDate,
+               COALESCE(creator_emp.full_name, CASE creator.role WHEN 'ceo' THEN 'HR' WHEN 'hr' THEN 'HR' ELSE 'Team Lead' END) AS createdByName,
+               proj.created_at AS createdAt, proj.updated_at AS updatedAt, proj.completed_at AS completedAt,
+               (SELECT COUNT(*) FROM team_tasks t WHERE t.project_id = proj.id) AS totalTasks,
+               (SELECT COUNT(*) FROM team_tasks t WHERE t.project_id = proj.id AND t.status = 'in_progress') AS activeTasks,
+               (SELECT COUNT(*) FROM team_tasks t WHERE t.project_id = proj.id AND t.status IN ('assigned', 'blocked')) AS pendingTasks,
+               (SELECT COUNT(*) FROM team_tasks t WHERE t.project_id = proj.id AND t.status = 'completed') AS completedTasks
+        FROM team_projects proj
+        LEFT JOIN teams team ON team.id = proj.team_id
+        JOIN users creator ON creator.id = proj.created_by
+        LEFT JOIN employees creator_emp ON creator_emp.user_id = creator.id
+      `;
+      let rows;
+      if (user.role === "ceo" || user.role === "hr") {
+        rows = db.prepare(`
+          ${projectSelect}
+          ORDER BY CASE WHEN proj.status = 'ongoing' THEN 0 ELSE 1 END, COALESCE(proj.due_date, '9999-12-31'), proj.id DESC
+          LIMIT 200
+        `).all();
+      } else if (user.role === "team_lead") {
+        const team = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+        rows = db.prepare(`
+          ${projectSelect}
+          WHERE (proj.team_id IS NULL OR proj.team_id = ?)
+             OR EXISTS (SELECT 1 FROM team_tasks t WHERE t.project_id = proj.id AND (t.team_id = ? OR t.assigned_to = ?))
+          ORDER BY CASE WHEN proj.status = 'ongoing' THEN 0 ELSE 1 END, COALESCE(proj.due_date, '9999-12-31'), proj.id DESC
+          LIMIT 200
+        `).all(team?.teamId ?? -1, team?.teamId ?? -1, user.employee_row_id);
+      } else {
+        const employee = getEmployeeForUser(user);
+        rows = db.prepare(`
+          ${projectSelect}
+          WHERE EXISTS (SELECT 1 FROM team_tasks t WHERE t.project_id = proj.id AND t.assigned_to = ?)
+          ORDER BY CASE WHEN proj.status = 'ongoing' THEN 0 ELSE 1 END, COALESCE(proj.due_date, '9999-12-31'), proj.id DESC
+          LIMIT 200
+        `).all(employee.id);
+      }
+      return {
+        status: 200,
+        body: rows.map((row) => ({
+          ...row,
+          progressPercent: row.totalTasks > 0
+            ? Math.round((Number(row.completedTasks) / Number(row.totalTasks)) * 100)
+            : row.status === "completed" ? 100 : 0,
+        })),
+      };
+    }
+    if (method === "POST") {
+      requireRole(user, "ceo", "hr", "team_lead");
+      const title = requiredString(body.title, "Project title", 140, 2);
+      const description = typeof body.description === "string" ? body.description.trim().slice(0, 2000) : "";
+      const dueDate = body.dueDate ? validDate(body.dueDate, "Target date") : null;
+      const requestedStatus = body.status === "completed" ? "completed" : "ongoing";
+      let projectTeamId = null;
+      if (user.role === "team_lead") {
+        const team = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+        if (!team) fail(403, "HR must assign you to a team before creating a project.");
+        projectTeamId = team.teamId;
+      } else if (body.teamId !== undefined && body.teamId !== null && body.teamId !== "") {
+        const parsedTeamId = requiredPositiveInteger(body.teamId, "Team ID");
+        const teamExists = db.prepare("SELECT id FROM teams WHERE id = ?").get(parsedTeamId);
+        if (!teamExists) fail(404, "Selected team not found.");
+        projectTeamId = parsedTeamId;
+      }
+      const taskIds = Array.isArray(body.taskIds)
+        ? body.taskIds.map((id) => Number(id)).filter((id) => Number.isSafeInteger(id) && id > 0)
+        : [];
+      const now = timestamp();
+      const projectId = withTransaction(() => {
+        const info = db.prepare(`
+          INSERT INTO team_projects (title, description, team_id, status, due_date, created_by, created_at, updated_at, completed_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(title, description, projectTeamId, requestedStatus, dueDate, user.user_id, now, now, requestedStatus === "completed" ? now : null);
+        const createdId = Number(info.lastInsertRowid);
+        for (const taskId of taskIds) {
+          if (user.role === "team_lead") {
+            db.prepare("UPDATE team_tasks SET project_id = ?, updated_at = ? WHERE id = ? AND (team_id = ? OR assigned_to = ?)").run(createdId, now, taskId, projectTeamId, user.employee_row_id);
+          } else {
+            db.prepare("UPDATE team_tasks SET project_id = ?, updated_at = ? WHERE id = ?").run(createdId, now, taskId);
+          }
+        }
+        if (taskIds.length > 0) syncProjectStatus(createdId);
+        audit(user.user_id, "team_project.created", "team_project", createdId, { title });
+        return createdId;
+      });
+      publishRealtimeUpdate(["projects", "tasks", "dashboard"]);
+      return { status: 201, body: { ok: true, id: projectId } };
+    }
+  }
+  const projectStatusAction = path.match(/^\/api\/projects\/(\d+)\/status$/);
+  if (method === "POST" && projectStatusAction) {
+    const user = requireUser(context);
+    requireRole(user, "ceo", "hr", "team_lead");
+    const projectId = requiredPositiveInteger(projectStatusAction[1], "Project ID");
+    const nextStatus = body.status;
+    if (!["ongoing", "completed"].includes(nextStatus)) fail(400, "Choose a valid project status.");
+    const project = db.prepare("SELECT id, title, team_id AS teamId FROM team_projects WHERE id = ?").get(projectId);
+    if (!project) fail(404, "Project not found.");
+    if (user.role === "team_lead") {
+      const team = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+      if (!team || project.teamId !== team.teamId) fail(403, "This project is outside your assigned team.");
+    }
+    const now = timestamp();
+    withTransaction(() => {
+      db.prepare("UPDATE team_projects SET status = ?, updated_at = ?, completed_at = ? WHERE id = ?")
+        .run(nextStatus, now, nextStatus === "completed" ? now : null, project.id);
+      audit(user.user_id, "team_project.status_updated", "team_project", project.id, { status: nextStatus });
+    });
+    publishRealtimeUpdate(["projects", "tasks", "dashboard"]);
+    return { status: 200, body: { ok: true, status: nextStatus } };
+  }
+  if (method === "GET" && path === "/api/tasks/daily-log") {
+    const user = requireUser(context);
+    requireRole(user, "ceo", "hr", "team_lead", "employee");
+    const requestedDate = url.searchParams.get("date");
+    const filterDate = requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+      ? validDate(requestedDate, "Date")
+      : null;
+
+    let scopeWhere = "1=1";
+    const scopeParams = [];
+    if (user.role === "employee") {
+      const emp = getEmployeeForUser(user);
+      scopeWhere = "task.assigned_to = ?";
+      scopeParams.push(emp.id);
+    } else if (user.role === "team_lead") {
+      const team = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+      if (team) {
+        scopeWhere = "(task.team_id = ? OR task.assigned_to = ?)";
+        scopeParams.push(team.teamId, user.employee_row_id);
+      } else {
+        scopeWhere = "task.assigned_to = ?";
+        scopeParams.push(user.employee_row_id);
+      }
+    }
+
+    const dateWhere = filterDate
+      ? " AND (substr(task.created_at, 1, 10) = ? OR task.due_date = ? OR substr(COALESCE(task.completed_at, ''), 1, 10) = ?)"
+      : "";
+    const dateParams = filterDate ? [filterDate, filterDate, filterDate] : [];
+
+    const rows = db.prepare(`
+      SELECT task.id AS taskId,
+             task.title AS taskTitle,
+             task.description AS taskDescription,
+             task.priority,
+             task.status,
+             task.due_date AS dueDate,
+             substr(task.created_at, 1, 10) AS assignedDate,
+             task.completed_at AS completedAt,
+             task.team_id AS teamId,
+             COALESCE(team.name, 'Direct assignment') AS teamName,
+             proj.title AS projectTitle,
+             assignee.id AS employeeRowId,
+             assignee.full_name AS employeeName,
+             assignee.employee_id AS employeeCode,
+             assignee.photo_url AS photoUrl,
+             assignee.position AS position,
+             COALESCE(creator_emp.full_name, CASE creator.role WHEN 'ceo' THEN 'Admin' WHEN 'hr' THEN 'HR' ELSE 'Team Lead' END) AS assignedByName,
+             (SELECT COUNT(*) FROM team_task_submissions s WHERE s.task_id = task.id) AS deliverableCount,
+             report.id AS reportId,
+             report.work_date AS reportDate,
+             report.work_summary AS employeeWorkSummary,
+             report.work_completion_level AS reportCompletionLevel,
+             task.tl_reaction AS tlReaction,
+             task.tl_points AS tlPoints,
+             task.tl_review_note AS tlReviewNote,
+             task.tl_reviewed_at AS tlReviewedAt,
+             COALESCE(reviewer_emp.full_name, CASE reviewer.role WHEN 'ceo' THEN 'Admin' WHEN 'hr' THEN 'HR' WHEN 'team_lead' THEN 'Team Lead' ELSE NULL END) AS reviewedByName,
+             task.verified_score AS verifiedScore,
+             task.verified_at AS verifiedAt
+      FROM team_tasks task
+      LEFT JOIN teams team ON team.id = task.team_id
+      LEFT JOIN team_projects proj ON proj.id = task.project_id
+      JOIN employees assignee ON assignee.id = task.assigned_to
+      JOIN users assignee_user ON assignee_user.id = assignee.user_id AND assignee_user.active = 1
+      JOIN users creator ON creator.id = task.created_by
+      LEFT JOIN employees creator_emp ON creator_emp.user_id = creator.id
+      LEFT JOIN users reviewer ON reviewer.id = task.tl_reviewed_by
+      LEFT JOIN employees reviewer_emp ON reviewer_emp.user_id = reviewer.id
+      LEFT JOIN daily_work_reports report ON report.id = (
+        SELECT r2.id
+        FROM daily_work_reports r2
+        WHERE r2.employee_id = task.assigned_to
+          AND (
+            r2.assigned_task_id = task.id
+            OR r2.work_date = COALESCE(NULLIF(substr(COALESCE(task.completed_at, ''), 1, 10), ''), task.due_date)
+            OR r2.work_date = substr(task.created_at, 1, 10)
+          )
+        ORDER BY CASE WHEN r2.assigned_task_id = task.id THEN 0 ELSE 1 END, r2.id DESC
+        LIMIT 1
+      )
+      WHERE ${scopeWhere}${dateWhere}
+      ORDER BY task.due_date DESC, task.id DESC
+      LIMIT 200
+    `).all(...scopeParams, ...dateParams);
+
+    const enriched = rows.map((row) => {
+      const derivedCompletion =
+        row.reportCompletionLevel !== null && row.reportCompletionLevel !== undefined
+          ? Number(row.reportCompletionLevel)
+          : row.status === "completed"
+            ? 100
+            : row.status === "in_progress"
+              ? 50
+              : row.status === "blocked"
+                ? 25
+                : 0;
+      return {
+        ...row,
+        workDate: row.reportDate || row.dueDate || row.assignedDate,
+        employeeCompletionPercent: derivedCompletion,
+        verified: Boolean(row.verifiedAt),
+      };
+    });
+
+    return { status: 200, body: enriched };
+  }
+  const taskReviewAction = path.match(/^\/api\/tasks\/(\d+)\/review$/);
+  if (method === "POST" && taskReviewAction) {
+    const user = requireUser(context);
+    requireRole(user, "ceo", "hr", "team_lead");
+    const taskId = requiredPositiveInteger(taskReviewAction[1], "Task ID");
+    const task = db.prepare(`
+      SELECT t.id, t.team_id AS teamId, t.assigned_to AS assigneeId, t.title, t.status, t.due_date AS dueDate,
+             e.user_id AS assigneeUserId
+      FROM team_tasks t
+      JOIN employees e ON e.id = t.assigned_to
+      WHERE t.id = ?
+    `).get(taskId);
+    if (!task) fail(404, "Task not found.");
+    if (user.role === "team_lead") {
+      const team = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+      if (task.assigneeId !== user.employee_row_id && (!team || team.teamId !== task.teamId)) {
+        fail(403, "This task is outside your assigned team.");
+      }
+    }
+    const reaction = typeof body.reaction === "string" ? body.reaction : "";
+    if (!["outstanding", "great", "good", "needs_work"].includes(reaction)) {
+      fail(400, "Select a valid reaction rating.");
+    }
+    const points = Number(body.points);
+    if (!Number.isInteger(points) || points < 0 || points > 10) {
+      fail(400, "Team Lead points must be a whole number from 0 to 10.");
+    }
+    const reviewNote = typeof body.reviewNote === "string" ? body.reviewNote.trim().slice(0, 500) : "";
+
+    const latestReport = db.prepare(`
+      SELECT id, work_completion_level AS completionLevel
+      FROM daily_work_reports
+      WHERE employee_id = ? AND (assigned_task_id = ? OR work_date = ?)
+      ORDER BY CASE WHEN assigned_task_id = ? THEN 0 ELSE 1 END, id DESC
+      LIMIT 1
+    `).get(task.assigneeId, task.id, task.dueDate, task.id);
+
+    const empCompletion =
+      latestReport?.completionLevel !== null && latestReport?.completionLevel !== undefined
+        ? Number(latestReport.completionLevel)
+        : task.status === "completed"
+          ? 100
+          : task.status === "in_progress"
+            ? 50
+            : task.status === "blocked"
+              ? 25
+              : 0;
+
+    let verifiedScore = Math.round(empCompletion * 0.5 + points * 10 * 0.5);
+    if (body.verifiedScore !== undefined && body.verifiedScore !== null && body.verifiedScore !== "") {
+      const customScore = Number(body.verifiedScore);
+      if (!Number.isInteger(customScore) || customScore < 0 || customScore > 100) {
+        fail(400, "Verified score must be between 0 and 100.");
+      }
+      verifiedScore = customScore;
+    }
+
+    const now = timestamp();
+    withTransaction(() => {
+      db.prepare(`
+        UPDATE team_tasks
+        SET tl_reaction = ?,
+            tl_points = ?,
+            tl_review_note = ?,
+            tl_reviewed_by = ?,
+            tl_reviewed_at = ?,
+            verified_score = ?,
+            verified_by = ?,
+            verified_at = ?,
+            updated_at = ?
+        WHERE id = ?
+      `).run(reaction, points, reviewNote || null, user.user_id, now, verifiedScore, user.user_id, now, now, task.id);
+
+      if (latestReport?.id) {
+        db.prepare(`
+          UPDATE daily_work_reports
+          SET tl_reaction = ?, tl_points = ?, tl_review_note = ?,
+              verified_score = ?, verified_by = ?, verified_at = ?
+          WHERE id = ?
+        `).run(reaction, points, reviewNote || null, verifiedScore, user.user_id, now, latestReport.id);
+      }
+
+      if (task.assigneeUserId && task.assigneeUserId !== user.user_id) {
+        notifyUser(
+          task.assigneeUserId,
+          "task",
+          "Work scored & verified",
+          `"${task.title}" received ${points}/10 pts (${reaction.replace("_", " ")}) · Verified score: ${verifiedScore}%.`,
+          user.employee_row_id ?? null,
+        );
+      }
+      audit(user.user_id, "team_task.reviewed", "team_task", task.id, { reaction, points, verifiedScore });
+    });
+    publishRealtimeUpdate(["tasks", "dashboard"]);
+    return {
+      status: 200,
+      body: { ok: true, tlReaction: reaction, tlPoints: points, verifiedScore, verifiedAt: now },
+    };
+  }
   if (path === "/api/tasks") {
     const user = requireUser(context);
     if (method === "GET") {
@@ -5440,6 +5919,9 @@ async function route(req, res, context, body, url) {
         SELECT task.id, task.title, task.description, task.priority, task.status, task.due_date AS dueDate,
                task.created_at AS createdAt, task.updated_at AS updatedAt, task.completed_at AS completedAt,
                task.team_id AS teamId, COALESCE(team.name, 'Direct assignment') AS teamName, task.assigned_to AS assigneeId,
+               task.project_id AS projectId, proj.title AS projectTitle,
+               task.tl_reaction AS tlReaction, task.tl_points AS tlPoints, task.tl_review_note AS tlReviewNote,
+               task.tl_reviewed_at AS tlReviewedAt, task.verified_score AS verifiedScore, task.verified_at AS verifiedAt,
                assignee.full_name AS assigneeName, assignee.employee_id AS assigneeCode,
                assignee.photo_url AS assigneePhotoUrl, assignee.employment_type AS assigneeEmploymentType,
                assignee.position AS assigneePosition,
@@ -5449,6 +5931,7 @@ async function route(req, res, context, body, url) {
                COALESCE(creator_emp.full_name, CASE creator.role WHEN 'ceo' THEN 'HR' WHEN 'hr' THEN 'HR' ELSE 'Team Lead' END) AS assignedByName
         FROM team_tasks task
         LEFT JOIN teams team ON team.id = task.team_id
+        LEFT JOIN team_projects proj ON proj.id = task.project_id
         JOIN employees assignee ON assignee.id = task.assigned_to
         JOIN users assignee_user ON assignee_user.id = assignee.user_id AND assignee_user.active = 1
         JOIN users creator ON creator.id = task.created_by
@@ -5534,10 +6017,22 @@ async function route(req, res, context, body, url) {
         taskTeamId = member.teamId ?? null;
       }
 
+      let projectId = null;
+      if (body.projectId !== undefined && body.projectId !== null && body.projectId !== "") {
+        const parsedProjectId = requiredPositiveInteger(body.projectId, "Project ID");
+        const projectRow = db.prepare("SELECT id, team_id AS teamId FROM team_projects WHERE id = ?").get(parsedProjectId);
+        if (!projectRow) fail(404, "Selected project was not found.");
+        if (user.role === "team_lead" && projectRow.teamId && projectRow.teamId !== taskTeamId) {
+          fail(403, "Selected project belongs to another team.");
+        }
+        projectId = projectRow.id;
+      }
+
       const taskId = withTransaction(() => {
-        const result = db.prepare(`INSERT INTO team_tasks(team_id, title, description, priority, due_date, assigned_to, created_by)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`)
-          .run(taskTeamId, title, description, priority, dueDate, member.id, user.user_id);
+        const result = db.prepare(`INSERT INTO team_tasks(team_id, project_id, title, description, priority, due_date, assigned_to, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(taskTeamId, projectId, title, description, priority, dueDate, member.id, user.user_id);
+        if (projectId) syncProjectStatus(projectId);
         notifyUser(member.userId, "task", "New team task assigned", `${title} is due ${dueDate}. Open Team Work to view the details.`);
         if (user.role === "team_lead" && taskTeamId) {
           const fellowMembers = db.prepare(`
@@ -5554,6 +6049,7 @@ async function route(req, res, context, body, url) {
         audit(user.user_id, "team_task.created", "team_task", result.lastInsertRowid);
         return Number(result.lastInsertRowid);
       });
+      publishRealtimeUpdate(["tasks", "projects", "dashboard"]);
       return { status: 201, body: { ok: true, id: taskId } };
     }
   }
@@ -5658,7 +6154,7 @@ async function route(req, res, context, body, url) {
     const status = body.status;
     if (!["assigned", "in_progress", "blocked", "completed"].includes(status)) fail(400, "Choose a valid task status.");
     const taskId = requiredPositiveInteger(taskStatusAction[1], "Task ID");
-    const task = db.prepare("SELECT id, team_id AS teamId, assigned_to AS assigneeId, title FROM team_tasks WHERE id = ?").get(taskId);
+    const task = db.prepare("SELECT id, team_id AS teamId, project_id AS projectId, assigned_to AS assigneeId, title FROM team_tasks WHERE id = ?").get(taskId);
     if (!task) fail(404, "Task not found.");
     if (user.role === "employee") {
       const employee = getEmployeeForUser(user);
@@ -5673,12 +6169,14 @@ async function route(req, res, context, body, url) {
     withTransaction(() => {
       db.prepare("UPDATE team_tasks SET status = ?, updated_at = ?, completed_at = ? WHERE id = ?")
         .run(status, timestamp(), completedAt, task.id);
+      if (task.projectId) syncProjectStatus(task.projectId);
       audit(user.user_id, "team_task.status_updated", "team_task", task.id);
       const creator = db.prepare("SELECT created_by FROM team_tasks WHERE id = ?").get(task.id);
       if (creator && creator.created_by !== user.user_id) {
         notifyUser(creator.created_by, "task", "Team task updated", `${task.title} was marked ${status.replace("_", " ")}.`);
       }
     });
+    publishRealtimeUpdate(["tasks", "projects", "dashboard"]);
     return { status: 200, body: { ok: true, status } };
   }
   if (method === "GET" && path === "/api/account/settings") {
@@ -6232,69 +6730,66 @@ async function route(req, res, context, body, url) {
       },
     };
   }
-  /* Payroll endpoints temporarily commented out
-  if (path === "/api/payroll" || path === "/api/payroll/runs/generate" || path === "/api/payroll/runs/disburse") {
-    fail(503, "Payroll is disabled until company-approved salary, attendance, statutory deduction, and disbursement policies are configured and reviewed.");
-  }
-  if (method === "GET" && path === "/api/payroll") {
-    const user = requireUser(context);
-    requireRole(user, "ceo", "team_lead", "employee");
-    const requestedPeriod = url.searchParams.get("period") || currentDateInZone().slice(0, 7);
+  function computePayrollSnapshot(requestedPeriod, scopedEmployeeId = null) {
+    if (!/^\d{4}-\d{2}$/.test(requestedPeriod)) fail(400, "Choose a valid YYYY-MM payroll month.");
     const [yearStr, monthStr] = requestedPeriod.split("-");
-    const year = Number(yearStr) || 2026;
-    const month = Number(monthStr) || 10;
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    if (month < 1 || month > 12) fail(400, "Choose a valid payroll month.");
     const monthStart = `${requestedPeriod}-01`;
     const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const monthEnd = `${requestedPeriod}-${String(lastDay).padStart(2, "0")}`;
+    const today = currentDateInZone();
 
     const holidaysSet = new Set(db.prepare("SELECT holiday_date FROM company_holidays").all().map((r) => r.holiday_date));
     const totalWorkingDays = countWorkingDays(monthStart, monthEnd, holidaysSet);
+    const elapsedEnd = monthEnd < today ? monthEnd : today;
+    const elapsedWorkingDays = monthStart <= today ? countWorkingDays(monthStart, elapsedEnd, holidaysSet) : 0;
 
-    // Filter employees: HR sees all active employees; employees see only themselves
-    const employees = user.role === "ceo"
+    const employees = scopedEmployeeId
       ? db.prepare(`
           SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, e.position,
-                 d.name AS department, e.photo_url AS photoUrl, u.email
+                 e.employment_type AS employmentType, d.name AS department,
+                 e.photo_url AS photoUrl, u.email, u.role
           FROM employees e
           JOIN users u ON u.id = e.user_id
           LEFT JOIN departments d ON d.id = e.department_id
-          WHERE u.active = 1
-          ORDER BY e.full_name
-        `).all()
+          WHERE e.id = ? AND u.restricted_at IS NULL AND e.archived_at IS NULL
+        `).all(scopedEmployeeId)
       : db.prepare(`
           SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, e.position,
-                 d.name AS department, e.photo_url AS photoUrl, u.email
+                 e.employment_type AS employmentType, d.name AS department,
+                 e.photo_url AS photoUrl, u.email, u.role
           FROM employees e
           JOIN users u ON u.id = e.user_id
           LEFT JOIN departments d ON d.id = e.department_id
-          WHERE e.id = ?
-        `).all(user.employee_row_id);
+          WHERE u.active = 1 AND u.restricted_at IS NULL AND e.archived_at IS NULL AND u.role != 'ceo'
+          ORDER BY e.full_name
+        `).all();
 
     const existingRun = db.prepare("SELECT * FROM payroll_runs WHERE period = ?").get(requestedPeriod);
 
     const items = employees.map((emp) => {
-      // 1. Check salary structure
-      const struct = db.prepare("SELECT id FROM salary_structures WHERE employee_id = ? ORDER BY effective_from DESC LIMIT 1").get(emp.id);
-      let basic = 37500;
-      let hra = 22500;
-      let special = 15000;
-      if (struct) {
-        const comps = db.prepare("SELECT name, kind, amount_minor FROM salary_components WHERE salary_structure_id = ?").all(struct.id);
-        const bComp = comps.find(c => c.name.toLowerCase().includes("basic"));
-        const hComp = comps.find(c => c.name.toLowerCase().includes("hra") || c.name.toLowerCase().includes("rent"));
-        const sComp = comps.find(c => c.name.toLowerCase().includes("special"));
-        if (bComp) basic = Math.round(bComp.amount_minor / 100);
-        if (hComp) hra = Math.round(hComp.amount_minor / 100);
-        if (sComp) special = Math.round(sComp.amount_minor / 100);
-      }
-      const gross = basic + hra + special;
+      const cfg = db.prepare("SELECT * FROM payroll_employee_configs WHERE employee_id = ?").get(emp.id);
+      const adj = db.prepare("SELECT * FROM payroll_period_adjustments WHERE period = ? AND employee_id = ?").get(requestedPeriod, emp.id);
 
-      // 2. Attendance & Leaves in this period
-      const attendanceCount = db.prepare(`
-        SELECT COUNT(DISTINCT attendance_date) AS count
+      const basic = Number(cfg?.basic_amount ?? 0);
+      const hra = Number(cfg?.hra_amount ?? 0);
+      const special = Number(cfg?.special_amount ?? 0);
+      const gross = Number(cfg?.monthly_gross ?? (basic + hra + special));
+      const salaryConfigured = gross > 0;
+      const pfEnabled = Boolean(cfg?.pf_enabled);
+      const ptEnabled = Boolean(cfg?.pt_enabled);
+      const tdsPercent = Number(cfg?.tds_percent ?? 0);
+      const bonus = Number(adj?.bonus_amount ?? 0);
+      const otherDeduction = Number(adj?.other_deduction ?? 0);
+
+      const attendanceStats = db.prepare(`
+        SELECT COUNT(DISTINCT attendance_date) AS daysPresent,
+               COALESCE(SUM(worked_minutes), 0) AS totalWorkedMinutes
         FROM attendance_records
         WHERE employee_id = ? AND attendance_date >= ? AND attendance_date <= ? AND (worked_minutes > 0 OR check_out IS NULL)
-      `).get(emp.id, monthStart, monthEnd)?.count ?? 0;
+      `).get(emp.id, monthStart, monthEnd);
 
       const leaves = db.prepare(`
         SELECT start_date, end_date, pay_treatment, working_days_count
@@ -6308,43 +6803,53 @@ async function route(req, res, context, body, url) {
         const spanStart = l.start_date < monthStart ? monthStart : l.start_date;
         const spanEnd = l.end_date > monthEnd ? monthEnd : l.end_date;
         const days = countWorkingDays(spanStart, spanEnd, holidaysSet);
-        if (l.pay_treatment === "half_pay") {
-          halfPayLeaveDays += days;
-        } else {
-          paidLeaveDays += days;
-        }
+        if (l.pay_treatment === "half_pay") halfPayLeaveDays += days;
+        else if (l.pay_treatment !== "unpaid") paidLeaveDays += days;
       }
 
-      const presentDays = attendanceCount;
-      const payableDays = Math.min(totalWorkingDays, presentDays + paidLeaveDays + (halfPayLeaveDays * 0.5));
-      const unpaidDays = Math.max(0, totalWorkingDays - payableDays);
-      const dailyRate = totalWorkingDays > 0 ? (gross / totalWorkingDays) : 0;
-      const leaveDeduction = Math.round(unpaidDays * dailyRate);
+      const presentDays = Number(attendanceStats?.daysPresent ?? 0);
+      const totalWorkedMinutes = Number(attendanceStats?.totalWorkedMinutes ?? 0);
+      const payableSoFar = Math.min(elapsedWorkingDays, presentDays + paidLeaveDays + halfPayLeaveDays * 0.5);
+      const unpaidDays = Math.max(0, elapsedWorkingDays - payableSoFar);
+      const payableDays = Math.max(0, totalWorkingDays - unpaidDays);
+      const dailyRate = totalWorkingDays > 0 && gross > 0 ? gross / totalWorkingDays : 0;
+      const leaveDeduction = salaryConfigured ? Math.round(unpaidDays * dailyRate) : 0;
 
-      // Statutory deductions (PF, Professional Tax, TDS)
-      const pf = Math.min(1800, Math.round(basic * 0.12));
-      const pt = 200;
-      const tds = Math.round(gross * 0.05);
-      const totalDeductions = leaveDeduction + pf + pt + tds;
-      const net = Math.max(0, gross - totalDeductions);
+      const pf = salaryConfigured && pfEnabled ? Math.min(1800, Math.round(basic * 0.12)) : 0;
+      const pt = salaryConfigured && ptEnabled && gross >= 15000 ? 200 : 0;
+      const tds = salaryConfigured && tdsPercent > 0 ? Math.round((gross + bonus) * (tdsPercent / 100)) : 0;
+      const totalDeductions = leaveDeduction + pf + pt + tds + otherDeduction;
+      const net = salaryConfigured ? Math.max(0, gross + bonus - totalDeductions) : 0;
 
       return {
         employeeId: emp.id,
         code: emp.employeeId,
         name: emp.name,
         position: emp.position,
-        department: emp.department || "Engineering",
+        employmentType: emp.employmentType,
+        department: emp.department || "General",
         photoUrl: emp.photoUrl,
         email: emp.email,
+        salaryConfigured,
         basic,
         hra,
         special,
         gross,
+        bonus,
+        otherDeduction,
+        pfEnabled,
+        ptEnabled,
+        tdsPercent,
+        notes: cfg?.notes || "",
+        adjustmentNote: adj?.note || "",
         totalWorkingDays,
+        elapsedWorkingDays,
         presentDays,
         paidLeaveDays,
         halfPayLeaveDays,
+        payableDays,
         unpaidDays,
+        totalWorkedMinutes,
         leaveDeduction,
         pf,
         pt,
@@ -6355,64 +6860,214 @@ async function route(req, res, context, body, url) {
     });
 
     const totalGross = items.reduce((s, i) => s + i.gross, 0);
+    const totalBonus = items.reduce((s, i) => s + i.bonus, 0);
     const totalDeductions = items.reduce((s, i) => s + i.totalDeductions, 0);
     const totalNet = items.reduce((s, i) => s + i.net, 0);
-
-    const historicalRuns = db.prepare("SELECT id, period, status, finalized_at AS finalizedAt FROM payroll_runs ORDER BY period DESC").all();
+    const configuredCount = items.filter((i) => i.salaryConfigured).length;
+    const historicalRuns = db.prepare("SELECT id, period, status, finalized_at AS finalizedAt FROM payroll_runs ORDER BY period DESC LIMIT 18").all();
 
     return {
-      status: 200,
-      body: {
-        period: requestedPeriod,
-        totalWorkingDays,
-        items,
-        run: existingRun ? {
-          id: existingRun.id,
-          period: existingRun.period,
-          status: existingRun.status,
-          finalizedAt: existingRun.finalized_at,
-          finalizedBy: existingRun.finalized_by,
-        } : null,
-        stats: {
-          totalGross,
-          totalDeductions,
-          totalNet,
-          totalEmployees: items.length,
-        },
-        historicalRuns,
-      }
+      period: requestedPeriod,
+      totalWorkingDays,
+      elapsedWorkingDays,
+      items,
+      run: existingRun ? {
+        id: existingRun.id,
+        period: existingRun.period,
+        status: existingRun.status,
+        finalizedAt: existingRun.finalized_at,
+        finalizedBy: existingRun.finalized_by,
+      } : null,
+      stats: {
+        totalGross,
+        totalBonus,
+        totalDeductions,
+        totalNet,
+        totalEmployees: items.length,
+        configuredCount,
+      },
+      historicalRuns,
     };
+  }
+
+  if (method === "GET" && path === "/api/payroll") {
+    const user = requireUser(context);
+    requireRole(user, "ceo", "team_lead", "employee");
+    const requestedPeriod = url.searchParams.get("period") || currentDateInZone().slice(0, 7);
+    const snapshot = computePayrollSnapshot(requestedPeriod, user.role === "ceo" ? null : user.employee_row_id);
+    return { status: 200, body: snapshot };
+  }
+  if (method === "POST" && path === "/api/payroll/salaries") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const employeeId = requiredPositiveInteger(body.employeeId, "Employee ID");
+    const employee = db.prepare("SELECT id, full_name AS fullName FROM employees WHERE id = ?").get(employeeId);
+    if (!employee) fail(404, "Employee not found.");
+
+    const rawGross = Number(body.monthlyGross);
+    if (!Number.isFinite(rawGross) || rawGross < 0 || rawGross > 10000000) {
+      fail(400, "Monthly gross salary must be between 0 and 1,00,00,000.");
+    }
+    const monthlyGross = Math.round(rawGross);
+
+    let basicAmount = body.basicAmount !== undefined && body.basicAmount !== "" ? Math.round(Number(body.basicAmount)) : Math.round(monthlyGross * 0.5);
+    let hraAmount = body.hraAmount !== undefined && body.hraAmount !== "" ? Math.round(Number(body.hraAmount)) : Math.round(monthlyGross * 0.3);
+    let specialAmount = body.specialAmount !== undefined && body.specialAmount !== ""
+      ? Math.round(Number(body.specialAmount))
+      : Math.max(0, monthlyGross - basicAmount - hraAmount);
+
+    if ([basicAmount, hraAmount, specialAmount].some((val) => !Number.isFinite(val) || val < 0)) {
+      fail(400, "Salary components cannot be negative.");
+    }
+    const componentSum = basicAmount + hraAmount + specialAmount;
+    const effectiveGross = monthlyGross > 0 && body.basicAmount === undefined && body.hraAmount === undefined
+      ? monthlyGross
+      : componentSum;
+
+    const pfEnabled = body.pfEnabled ? 1 : 0;
+    const ptEnabled = body.ptEnabled ? 1 : 0;
+    const tdsPercent = Number.isFinite(Number(body.tdsPercent))
+      ? Math.min(50, Math.max(0, Math.round(Number(body.tdsPercent) * 100) / 100))
+      : 0;
+    const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 500) : "";
+
+    withTransaction(() => {
+      db.prepare(`
+        INSERT INTO payroll_employee_configs (
+          employee_id, monthly_gross, basic_amount, hra_amount, special_amount,
+          pf_enabled, pt_enabled, tds_percent, notes, updated_by, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(employee_id) DO UPDATE SET
+          monthly_gross = excluded.monthly_gross,
+          basic_amount = excluded.basic_amount,
+          hra_amount = excluded.hra_amount,
+          special_amount = excluded.special_amount,
+          pf_enabled = excluded.pf_enabled,
+          pt_enabled = excluded.pt_enabled,
+          tds_percent = excluded.tds_percent,
+          notes = excluded.notes,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at
+      `).run(employeeId, effectiveGross, basicAmount, hraAmount, specialAmount, pfEnabled, ptEnabled, tdsPercent, notes, user.user_id, timestamp());
+
+      const effectiveDate = currentDateInZone();
+      const existingStruct = db.prepare("SELECT id FROM salary_structures WHERE employee_id = ? AND effective_from = ?").get(employeeId, effectiveDate);
+      const structId = existingStruct?.id ?? Number(
+        db.prepare("INSERT INTO salary_structures (employee_id, effective_from, currency) VALUES (?, ?, 'INR')").run(employeeId, effectiveDate).lastInsertRowid,
+      );
+      for (const [name, amount] of [["Basic", basicAmount], ["HRA", hraAmount], ["Special Allowance", specialAmount]]) {
+        db.prepare(`
+          INSERT INTO salary_components (salary_structure_id, name, kind, amount_minor)
+          VALUES (?, ?, 'earning', ?)
+          ON CONFLICT(salary_structure_id, name) DO UPDATE SET amount_minor = excluded.amount_minor
+        `).run(structId, name, amount * 100);
+      }
+      audit(user.user_id, "payroll.salary_configured", "employee", employeeId, { monthlyGross: effectiveGross });
+    });
+
+    publishRealtimeUpdate(["payroll", "dashboard"]);
+    return { status: 200, body: { ok: true, employeeId, monthlyGross: effectiveGross } };
+  }
+  if (method === "POST" && path === "/api/payroll/adjustments") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const period = requiredString(body.period, "Period", 7, 7);
+    if (!/^\d{4}-\d{2}$/.test(period)) fail(400, "Period must use YYYY-MM format.");
+    const employeeId = requiredPositiveInteger(body.employeeId, "Employee ID");
+    const bonusAmount = Math.max(0, Math.round(Number(body.bonusAmount ?? 0)));
+    const otherDeduction = Math.max(0, Math.round(Number(body.otherDeduction ?? 0)));
+    if (!Number.isFinite(bonusAmount) || !Number.isFinite(otherDeduction)) {
+      fail(400, "Bonus and deductions must be valid whole amounts.");
+    }
+    const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
+    withTransaction(() => {
+      db.prepare(`
+        INSERT INTO payroll_period_adjustments (period, employee_id, bonus_amount, other_deduction, note, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(period, employee_id) DO UPDATE SET
+          bonus_amount = excluded.bonus_amount,
+          other_deduction = excluded.other_deduction,
+          note = excluded.note,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at
+      `).run(period, employeeId, bonusAmount, otherDeduction, note, user.user_id, timestamp());
+      audit(user.user_id, "payroll.adjustment_updated", "employee", employeeId, { period, bonusAmount, otherDeduction });
+    });
+    publishRealtimeUpdate(["payroll"]);
+    return { status: 200, body: { ok: true, period, employeeId, bonusAmount, otherDeduction } };
   }
   if (method === "POST" && path === "/api/payroll/runs/generate") {
     const user = requireUser(context);
     requireRole(user, "ceo");
     const period = requiredString(body.period, "Period", 7, 7);
-    const run = db.prepare(`
-      INSERT INTO payroll_runs(period, status) VALUES (?, 'draft')
-      ON CONFLICT(period) DO UPDATE SET status = 'draft'
-      RETURNING id, period, status
-    `).get(period);
-    audit(user.user_id, "payroll.generated", "payroll_run", run.id);
+    const snapshot = computePayrollSnapshot(period, null);
+    const run = withTransaction(() => {
+      const createdRun = db.prepare(`
+        INSERT INTO payroll_runs(period, status, policy_version) VALUES (?, 'draft', 'admin-v1')
+        ON CONFLICT(period) DO UPDATE SET status = CASE WHEN payroll_runs.status = 'finalized' THEN 'finalized' ELSE 'draft' END
+        RETURNING id, period, status, finalized_at AS finalizedAt
+      `).get(period);
+      for (const item of snapshot.items) {
+        if (!item.salaryConfigured) continue;
+        db.prepare(`
+          INSERT INTO payroll_items (payroll_run_id, employee_id, calculation_snapshot, gross_minor, deductions_minor, net_minor)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(payroll_run_id, employee_id) DO UPDATE SET
+            calculation_snapshot = excluded.calculation_snapshot,
+            gross_minor = excluded.gross_minor,
+            deductions_minor = excluded.deductions_minor,
+            net_minor = excluded.net_minor
+        `).run(createdRun.id, item.employeeId, JSON.stringify(item), (item.gross + item.bonus) * 100, item.totalDeductions * 100, item.net * 100);
+      }
+      audit(user.user_id, "payroll.generated", "payroll_run", createdRun.id);
+      return createdRun;
+    });
+    publishRealtimeUpdate(["payroll"]);
     return { status: 200, body: run };
   }
   if (method === "POST" && path === "/api/payroll/runs/disburse") {
     const user = requireUser(context);
     requireRole(user, "ceo");
     const period = requiredString(body.period, "Period", 7, 7);
-    const run = db.prepare(`
-      INSERT INTO payroll_runs(period, status, finalized_by, finalized_at)
-      VALUES (?, 'finalized', ?, ?)
-      ON CONFLICT(period) DO UPDATE SET status = 'finalized', finalized_by = excluded.finalized_by, finalized_at = excluded.finalized_at
-      RETURNING id, period, status, finalized_at AS finalizedAt
-    `).get(period, user.user_id, timestamp());
-
-    for (const emp of db.prepare("SELECT user_id, full_name FROM employees").all()) {
-      notifyUser(emp.user_id, "payroll", "Salary Disbursed", `Your salary and payslip for ${period} have been approved and disbursed.`);
+    const snapshot = computePayrollSnapshot(period, null);
+    if (snapshot.stats.configuredCount === 0) {
+      fail(400, "Set a monthly salary for at least one active employee before disbursing payroll.");
     }
-    audit(user.user_id, "payroll.disbursed", "payroll_run", run.id);
+    const now = timestamp();
+    const run = withTransaction(() => {
+      const finalizedRun = db.prepare(`
+        INSERT INTO payroll_runs(period, status, policy_version, finalized_by, finalized_at)
+        VALUES (?, 'finalized', 'admin-v1', ?, ?)
+        ON CONFLICT(period) DO UPDATE SET status = 'finalized', finalized_by = excluded.finalized_by, finalized_at = excluded.finalized_at
+        RETURNING id, period, status, finalized_at AS finalizedAt
+      `).get(period, user.user_id, now);
+      for (const item of snapshot.items) {
+        if (!item.salaryConfigured) continue;
+        const itemRow = db.prepare(`
+          INSERT INTO payroll_items (payroll_run_id, employee_id, calculation_snapshot, gross_minor, deductions_minor, net_minor)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(payroll_run_id, employee_id) DO UPDATE SET
+            calculation_snapshot = excluded.calculation_snapshot,
+            gross_minor = excluded.gross_minor,
+            deductions_minor = excluded.deductions_minor,
+            net_minor = excluded.net_minor
+          RETURNING id
+        `).get(finalizedRun.id, item.employeeId, JSON.stringify(item), (item.gross + item.bonus) * 100, item.totalDeductions * 100, item.net * 100);
+        db.prepare(`
+          INSERT OR IGNORE INTO payslips (payroll_item_id, private_storage_key)
+          VALUES (?, ?)
+        `).run(itemRow.id, `payslip-${period}-${item.employeeId}-${itemRow.id}`);
+        const empUser = db.prepare("SELECT user_id FROM employees WHERE id = ?").get(item.employeeId);
+        if (empUser?.user_id) {
+          notifyUser(empUser.user_id, "payroll", "Salary disbursed", `Your payroll and payslip for ${period} (Net: ₹${item.net.toLocaleString("en-IN")}) have been finalized.`);
+        }
+      }
+      audit(user.user_id, "payroll.disbursed", "payroll_run", finalizedRun.id);
+      return finalizedRun;
+    });
+    publishRealtimeUpdate(["payroll", "dashboard"]);
     return { status: 200, body: { ok: true, run } };
   }
-  */
   if (method === "GET" && path === "/api/notifications") {
     const user = requireUser(context);
     processUpcomingMeetingAlarms(context);
@@ -6569,6 +7224,33 @@ const server = createServer(async (req, res) => {
         fail(415, "Requests must use application/json.");
       }
       const context = { ...getSession(req, res), req };
+      if (req.method === "GET" && url.pathname === "/api/realtime") {
+        const user = requireUser(context);
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "Connection": "keep-alive",
+        });
+        res.write(": connected\n\n");
+        const client = { res, userId: user.user_id, role: user.role };
+        realtimeClients.add(client);
+        const heartbeat = setInterval(() => {
+          try {
+            if (!res.writableEnded && !res.destroyed) res.write(": ping\n\n");
+          } catch {
+            clearInterval(heartbeat);
+            realtimeClients.delete(client);
+          }
+        }, 25_000);
+        heartbeat.unref();
+        const cleanup = () => {
+          clearInterval(heartbeat);
+          realtimeClients.delete(client);
+        };
+        req.on("close", cleanup);
+        res.on("close", cleanup);
+        return;
+      }
       const requestMaxBytes = req.method === "POST" && (
         url.pathname === "/api/applications" ||
         url.pathname.endsWith("/submissions") ||
@@ -6663,6 +7345,12 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) {
   process.on(signal, async () => {
     if (serverShuttingDown) return;
     serverShuttingDown = true;
+    for (const client of realtimeClients) {
+      try {
+        client.res.end();
+      } catch {}
+    }
+    realtimeClients.clear();
     server.close();
     server.closeAllConnections?.();
     await delay(50);

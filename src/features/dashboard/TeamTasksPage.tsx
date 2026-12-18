@@ -1,22 +1,41 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   Activity,
+  ArrowUpRight,
+  Award,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   CircleAlert,
   ClipboardList,
+  Clock3,
   Download,
   FileCode2,
+  FolderKanban,
   FolderUp,
   ListTodo,
   Paperclip,
+  Plus,
+  Rocket,
   Search,
+  ShieldCheck,
   Sparkles,
+  Star,
   Upload,
   UserRound,
   X,
 } from "lucide-react";
-import type { NotifyFn, User } from "../../types";
+import type { NotifyFn, TeamProject, TeamProjectStatus, User } from "../../types";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { api, formatDate, shortEmployeeId } from "../../services/api";
 import { playNotificationSound } from "../../services/sound";
 import { Button } from "../../components/ui/Button";
@@ -37,6 +56,8 @@ type TeamTask = {
   dueDate: string;
   teamId: number;
   teamName: string;
+  projectId?: number | null;
+  projectTitle?: string | null;
   assigneeId: number;
   assigneeName: string;
   assigneeCode: string;
@@ -49,6 +70,56 @@ type TeamTask = {
   createdAt: string;
   updatedAt: string;
 };
+
+type TaskReaction = "outstanding" | "great" | "good" | "needs_work";
+
+type DailyWorkLogItem = {
+  taskId: number;
+  taskTitle: string;
+  taskDescription: string;
+  priority: TeamTask["priority"];
+  status: TeamTask["status"];
+  dueDate: string;
+  assignedDate: string;
+  workDate: string;
+  teamId?: number | null;
+  teamName: string;
+  projectTitle?: string | null;
+  employeeRowId: number;
+  employeeName: string;
+  employeeCode: string;
+  photoUrl?: string | null;
+  position?: string | null;
+  assignedByName?: string | null;
+  deliverableCount: number;
+  reportId?: number | null;
+  employeeWorkSummary?: string | null;
+  employeeCompletionPercent: number;
+  tlReaction?: TaskReaction | null;
+  tlPoints?: number | null;
+  tlReviewNote?: string | null;
+  tlReviewedAt?: string | null;
+  reviewedByName?: string | null;
+  verifiedScore?: number | null;
+  verifiedAt?: string | null;
+  verified: boolean;
+};
+
+const REACTION_OPTIONS: Array<{ value: TaskReaction; label: string; badge: string }> = [
+  { value: "outstanding", label: "Outstanding", badge: "Top Impact" },
+  { value: "great", label: "Great work", badge: "Exceeded" },
+  { value: "good", label: "Good progress", badge: "On track" },
+  { value: "needs_work", label: "Needs improvement", badge: "Follow-up" },
+];
+
+type TeamOption = {
+  id: number;
+  name: string;
+};
+
+type TaskStatusFilter = "all" | "pending" | TeamTask["status"];
+type AdminTaskStatKey = "active" | "completed" | "pending";
+type ProjectFilter = "all" | TeamProjectStatus;
 
 type TeamMember = {
   id: number;
@@ -103,6 +174,8 @@ function formatFileSize(bytes: number): string {
 
 export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }) {
   const [tasks, setTasks] = useState<TeamTask[]>([]);
+  const [projects, setProjects] = useState<TeamProject[]>([]);
+  const [teams, setTeams] = useState<TeamOption[]>([]);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -110,14 +183,32 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
+  const [taskProjectId, setTaskProjectId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [priority, setPriority] = useState<TeamTask["priority"]>("normal");
 
   const [expandedTaskId, setExpandedTaskId] = useState<number | null>(null);
-  const [statusFilter, setStatusFilter] = useState<"all" | TeamTask["status"]>("all");
+  const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("all");
   const [priorityFilter, setPriorityFilter] = useState<"all" | TeamTask["priority"]>("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
+  const [projectFilter, setProjectFilter] = useState<string>("all");
   const [taskSearch, setTaskSearch] = useState("");
+  const [hoveredTaskCard, setHoveredTaskCard] = useState<AdminTaskStatKey | null>(null);
+  const [projectDrawerFilter, setProjectDrawerFilter] = useState<ProjectFilter | null>(null);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [projectTitleInput, setProjectTitleInput] = useState("");
+  const [projectDescInput, setProjectDescInput] = useState("");
+  const [projectTeamInput, setProjectTeamInput] = useState("");
+  const [projectDueInput, setProjectDueInput] = useState("");
+  const [selectedLinkTaskIds, setSelectedLinkTaskIds] = useState<number[]>([]);
+  const [savingProject, setSavingProject] = useState(false);
+  const [dailyLog, setDailyLog] = useState<DailyWorkLogItem[]>([]);
+  const [logDateFilter, setLogDateFilter] = useState<string>("");
+  const [reviewingItem, setReviewingItem] = useState<DailyWorkLogItem | null>(null);
+  const [reviewReaction, setReviewReaction] = useState<TaskReaction>("great");
+  const [reviewPoints, setReviewPoints] = useState<number>(8);
+  const [reviewNoteInput, setReviewNoteInput] = useState("");
+  const [savingReview, setSavingReview] = useState(false);
   const [submissionsByTask, setSubmissionsByTask] = useState<Record<number, TaskSubmission[]>>({});
   const [stagedFiles, setStagedFiles] = useState<Record<number, StagedDeliverable[]>>({});
   const [submissionNote, setSubmissionNote] = useState<Record<number, string>>({});
@@ -125,19 +216,27 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
 
   const fileInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
   const folderInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
+  const taskBoardRef = useRef<HTMLElement | null>(null);
 
   const isManagement = user.role === "ceo" || user.role === "hr";
   const canAssign = isManagement || user.role === "team_lead";
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const [taskRows, policy, people] = await Promise.all([
+      const logUrl = logDateFilter ? `/api/tasks/daily-log?date=${encodeURIComponent(logDateFilter)}` : "/api/tasks/daily-log";
+      const [taskRows, projectRows, dailyLogRows, policy, people, teamRows] = await Promise.all([
         api<TeamTask[]>("/api/tasks"),
+        api<TeamProject[]>("/api/projects"),
+        api<DailyWorkLogItem[]>(logUrl),
         api<{ today: string }>("/api/policy"),
         canAssign ? api<TeamMember[]>("/api/employees") : Promise.resolve([] as TeamMember[]),
+        isManagement ? api<TeamOption[]>("/api/teams") : Promise.resolve([] as TeamOption[]),
       ]);
       setTasks(taskRows);
+      setProjects(projectRows);
+      setDailyLog(dailyLogRows);
+      setTeams(teamRows);
       setToday(policy.today);
       setDueDate((current) => current || policy.today);
       const assignableMembers = people.filter((person) =>
@@ -149,12 +248,17 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     } catch (error) {
       notify(error instanceof Error ? error.message : "Team work could not be loaded.", "error");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [canAssign, isManagement, notify]);
+  }, [canAssign, isManagement, logDateFilter, notify]);
 
   useEffect(() => {
-    void load();
+    void load(false);
+    const onRealtimeUpdate = () => {
+      void load(true);
+    };
+    window.addEventListener("metaminds:realtime-update", onRealtimeUpdate);
+    return () => window.removeEventListener("metaminds:realtime-update", onRealtimeUpdate);
   }, [load]);
 
   const loadSubmissions = useCallback(async (taskId: number) => {
@@ -256,18 +360,71 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     try {
       await api("/api/tasks", {
         method: "POST",
-        body: JSON.stringify({ title, description, assigneeId: Number(assigneeId), dueDate, priority }),
+        body: JSON.stringify({
+          title,
+          description,
+          assigneeId: Number(assigneeId),
+          dueDate,
+          priority,
+          projectId: taskProjectId ? Number(taskProjectId) : undefined,
+        }),
       });
       setTitle("");
       setDescription("");
       notify("Task assigned. The team member has been notified.");
       playNotificationSound();
       window.dispatchEvent(new Event("metaminds:refresh-notifications"));
-      await load();
+      await load(true);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Task could not be assigned.", "error");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function createProject(event: FormEvent) {
+    event.preventDefault();
+    setSavingProject(true);
+    try {
+      await api("/api/projects", {
+        method: "POST",
+        body: JSON.stringify({
+          title: projectTitleInput,
+          description: projectDescInput,
+          teamId: projectTeamInput ? Number(projectTeamInput) : undefined,
+          dueDate: projectDueInput || undefined,
+          taskIds: selectedLinkTaskIds,
+        }),
+      });
+      setProjectTitleInput("");
+      setProjectDescInput("");
+      setProjectTeamInput("");
+      setProjectDueInput("");
+      setSelectedLinkTaskIds([]);
+      setNewProjectOpen(false);
+      notify("Project created successfully.");
+      await load(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Project could not be created.", "error");
+    } finally {
+      setSavingProject(false);
+    }
+  }
+
+  async function toggleProjectStatus(project: TeamProject) {
+    const nextStatus: TeamProjectStatus = project.status === "completed" ? "ongoing" : "completed";
+    setSavingProject(true);
+    try {
+      await api(`/api/projects/${project.id}/status`, {
+        method: "POST",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      notify(nextStatus === "completed" ? `Marked "${project.title}" as completed.` : `Reopened "${project.title}" as ongoing.`);
+      await load(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Project status could not be updated.", "error");
+    } finally {
+      setSavingProject(false);
     }
   }
 
@@ -276,7 +433,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     try {
       await api(`/api/tasks/${task.id}/status`, { method: "POST", body: JSON.stringify({ status }) });
       notify("Task progress updated.");
-      await load();
+      await load(true);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Task status could not be updated.", "error");
     } finally {
@@ -284,11 +441,125 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     }
   }
 
+  async function submitTaskReview(event: FormEvent) {
+    event.preventDefault();
+    if (!reviewingItem || savingReview) return;
+    setSavingReview(true);
+    try {
+      await api(`/api/tasks/${reviewingItem.taskId}/review`, {
+        method: "POST",
+        body: JSON.stringify({
+          reaction: reviewReaction,
+          points: reviewPoints,
+          reviewNote: reviewNoteInput,
+        }),
+      });
+      notify(`Saved reaction & verified work score for ${reviewingItem.employeeName}.`);
+      setReviewingItem(null);
+      await load(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to verify work score.", "error");
+    } finally {
+      setSavingReview(false);
+    }
+  }
+
+  function openReviewModal(entry: DailyWorkLogItem) {
+    setReviewingItem(entry);
+    setReviewReaction(entry.tlReaction || "great");
+    setReviewPoints(entry.tlPoints ?? (entry.employeeCompletionPercent >= 90 ? 9 : entry.employeeCompletionPercent >= 60 ? 7 : 5));
+    setReviewNoteInput(entry.tlReviewNote || "");
+  }
+
+  const employeeCompletionAverages = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        employeeId: number;
+        name: string;
+        shortName: string;
+        totalTasks: number;
+        completedTasks: number;
+        sumCompletion: number;
+        verifiedCount: number;
+        sumVerifiedScore: number;
+      }
+    >();
+    const sourceRows = dailyLog.length > 0
+      ? dailyLog.map((d) => ({
+          empId: d.employeeRowId,
+          name: d.employeeName,
+          completed: d.status === "completed" || d.employeeCompletionPercent === 100,
+          pct: d.employeeCompletionPercent,
+          verifiedScore: d.verifiedScore,
+        }))
+      : tasks.map((t) => ({
+          empId: t.assigneeId,
+          name: t.assigneeName,
+          completed: t.status === "completed",
+          pct: t.status === "completed" ? 100 : t.status === "in_progress" ? 50 : t.status === "blocked" ? 25 : 0,
+          verifiedScore: null,
+        }));
+
+    for (const item of sourceRows) {
+      const existing = map.get(item.empId) || {
+        employeeId: item.empId,
+        name: item.name,
+        shortName: item.name.split(/\s+/).slice(0, 2).join(" "),
+        totalTasks: 0,
+        completedTasks: 0,
+        sumCompletion: 0,
+        verifiedCount: 0,
+        sumVerifiedScore: 0,
+      };
+      existing.totalTasks += 1;
+      if (item.completed) existing.completedTasks += 1;
+      existing.sumCompletion += item.pct;
+      if (item.verifiedScore !== null && item.verifiedScore !== undefined) {
+        existing.verifiedCount += 1;
+        existing.sumVerifiedScore += Number(item.verifiedScore);
+      }
+      map.set(item.empId, existing);
+    }
+
+    return [...map.values()]
+      .map((entry) => ({
+        ...entry,
+        avgCompletionPercent: Math.round(entry.sumCompletion / entry.totalTasks),
+        avgVerifiedScore: entry.verifiedCount > 0 ? Math.round(entry.sumVerifiedScore / entry.verifiedCount) : null,
+      }))
+      .sort((a, b) => b.avgCompletionPercent - a.avgCompletionPercent || a.name.localeCompare(b.name));
+  }, [dailyLog, tasks]);
+
+  const activeTasksList = tasks.filter((task) => task.status === "in_progress");
+  const completedTasksList = tasks.filter((task) => task.status === "completed");
+  const pendingTasksList = tasks.filter((task) => task.status === "assigned" || task.status === "blocked");
   const openCount = tasks.filter((task) => task.status !== "completed").length;
-  const inProgressCount = tasks.filter((task) => task.status === "in_progress").length;
+  const inProgressCount = activeTasksList.length;
+  const completedCount = completedTasksList.length;
+  const pendingCount = pendingTasksList.length;
   const blockedCount = tasks.filter((task) => task.status === "blocked").length;
   const overdueCount = tasks.filter((task) => task.status !== "completed" && task.dueDate < today).length;
+  const completedProjects = projects.filter((proj) => proj.status === "completed");
+  const ongoingProjects = projects.filter((proj) => proj.status === "ongoing");
+  const ongoingLinkedActiveTasks = ongoingProjects.reduce((sum, proj) => sum + Number(proj.activeTasks || 0) + Number(proj.pendingTasks || 0), 0);
+  const projectCompletionPct = projects.length > 0 ? Math.round((completedProjects.length / projects.length) * 100) : 0;
+  const visibleProjectsDrawer = projectDrawerFilter === null
+    ? []
+    : projects.filter((proj) => projectDrawerFilter === "all" || proj.status === projectDrawerFilter);
   const isIntern = user.employmentType === "intern";
+
+  const openTaskCategory = (nextStatus: TaskStatusFilter, expandTaskId?: number) => {
+    setStatusFilter(nextStatus);
+    setHoveredTaskCard(null);
+    if (expandTaskId) {
+      setExpandedTaskId(expandTaskId);
+      void loadSubmissions(expandTaskId);
+    }
+    requestAnimationFrame(() => {
+      taskBoardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
 
   const priorityWeight: Record<TeamTask["priority"], number> = {
     urgent: 0,
@@ -306,11 +577,16 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const normalizedTaskQuery = taskSearch.trim().toLowerCase();
   const visibleTasks = tasks
     .filter((task) => {
-      if (statusFilter !== "all" && task.status !== statusFilter) return false;
+      if (statusFilter === "pending") {
+        if (task.status !== "assigned" && task.status !== "blocked") return false;
+      } else if (statusFilter !== "all" && task.status !== statusFilter) {
+        return false;
+      }
       if (priorityFilter !== "all" && task.priority !== priorityFilter) return false;
       if (canAssign && assigneeFilter !== "all" && String(task.assigneeId) !== assigneeFilter) return false;
+      if (projectFilter !== "all" && String(task.projectId ?? "") !== projectFilter) return false;
       if (!normalizedTaskQuery) return true;
-      return `${task.title} ${task.description} ${task.assigneeName} ${task.assigneeCode} ${task.teamName}`
+      return `${task.title} ${task.description} ${task.assigneeName} ${task.assigneeCode} ${task.teamName} ${task.projectTitle || ""}`
         .toLowerCase()
         .includes(normalizedTaskQuery);
     })
@@ -354,42 +630,326 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
             : "Review your assigned work, due dates, and submit deliverables."
         }
         action={
-          <span className="count-chip">
-            {tasks.length} {tasks.length === 1 ? "assignment" : "assignments"}
-          </span>
+          <div className="tw-header-actions">
+            {isManagement && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setNewProjectOpen(true)}
+                className="tw-new-project-btn"
+              >
+                <Plus size={15} /> New project
+              </Button>
+            )}
+            <span className="count-chip">
+              {tasks.length} {tasks.length === 1 ? "assignment" : "assignments"}
+            </span>
+          </div>
         }
       />
 
-      <div className="team-work-stats team-work-stats-four">
-        <article className="tw-stat-card tone-blue">
-          <span className="tw-stat-icon"><ListTodo size={18} /></span>
-          <div>
-            <strong>{openCount}</strong>
-            <span>Open tasks</span>
+      {isManagement && (
+        <>
+          <div className="team-projects-stats" aria-label="Project overview">
+            <button
+              type="button"
+              className={`tw-stat-card tw-project-card tone-blue ${projectDrawerFilter === "all" ? "is-selected" : ""}`}
+              onClick={() => setProjectDrawerFilter((curr) => (curr === "all" ? null : "all"))}
+            >
+              <span className="tw-stat-icon"><FolderKanban size={18} /></span>
+              <div className="tw-project-card-copy">
+                <strong>{projects.length}</strong>
+                <span>Total projects</span>
+                <small>
+                  {projects.length
+                    ? `${ongoingProjects.length} ongoing · ${completedProjects.length} completed`
+                    : "Click to create or view projects"}
+                </small>
+              </div>
+              <ArrowUpRight size={15} className="tw-card-corner-icon" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className={`tw-stat-card tw-project-card tone-green ${projectDrawerFilter === "completed" ? "is-selected" : ""}`}
+              onClick={() => setProjectDrawerFilter((curr) => (curr === "completed" ? null : "completed"))}
+            >
+              <span className="tw-stat-icon"><CheckCircle2 size={18} /></span>
+              <div className="tw-project-card-copy">
+                <strong>{completedProjects.length}</strong>
+                <span>Completed projects</span>
+                <small>
+                  {projects.length
+                    ? `${projectCompletionPct}% delivery rate`
+                    : "No completed projects yet"}
+                </small>
+              </div>
+              <ArrowUpRight size={15} className="tw-card-corner-icon" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className={`tw-stat-card tw-project-card tone-indigo ${projectDrawerFilter === "ongoing" ? "is-selected" : ""}`}
+              onClick={() => setProjectDrawerFilter((curr) => (curr === "ongoing" ? null : "ongoing"))}
+            >
+              <span className="tw-stat-icon"><Rocket size={18} /></span>
+              <div className="tw-project-card-copy">
+                <strong>{ongoingProjects.length}</strong>
+                <span>On going projects</span>
+                <small>
+                  {ongoingProjects.length
+                    ? `${ongoingLinkedActiveTasks} active or pending task(s)`
+                    : "No active projects in flight"}
+                </small>
+              </div>
+              <ArrowUpRight size={15} className="tw-card-corner-icon" aria-hidden="true" />
+            </button>
           </div>
-        </article>
-        <article className="tw-stat-card tone-indigo">
-          <span className="tw-stat-icon"><Activity size={18} /></span>
-          <div>
-            <strong>{inProgressCount}</strong>
-            <span>In progress</span>
-          </div>
-        </article>
-        <article className="tw-stat-card tone-amber">
-          <span className="tw-stat-icon"><CircleAlert size={18} /></span>
-          <div>
-            <strong>{blockedCount}</strong>
-            <span>Blocked</span>
-          </div>
-        </article>
-        <article className="tw-stat-card tone-rose">
-          <span className="tw-stat-icon"><CalendarClock size={18} /></span>
-          <div>
-            <strong>{overdueCount}</strong>
-            <span>Past due</span>
-          </div>
-        </article>
-      </div>
+
+          {projectDrawerFilter !== null && (
+            <section className="panel tw-projects-drawer" aria-label="Projects list">
+              <div className="panel-heading">
+                <div>
+                  <h2>
+                    {projectDrawerFilter === "all"
+                      ? "All company projects"
+                      : projectDrawerFilter === "completed"
+                      ? "Completed projects"
+                      : "On going projects"}
+                  </h2>
+                  <p>
+                    Linked tasks automatically sync project completion when all tasks reach completed status.
+                  </p>
+                </div>
+                <div className="tw-projects-drawer-actions">
+                  <Button type="button" variant="secondary" onClick={() => setNewProjectOpen(true)}>
+                    <Plus size={14} /> Add project
+                  </Button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    aria-label="Close projects panel"
+                    onClick={() => setProjectDrawerFilter(null)}
+                  >
+                    <X size={15} /> Close
+                  </button>
+                </div>
+              </div>
+
+              {visibleProjectsDrawer.length > 0 ? (
+                <div className="tw-projects-grid">
+                  {visibleProjectsDrawer.map((proj) => (
+                    <article
+                      key={proj.id}
+                      className={`tw-project-item ${proj.status === "completed" ? "is-completed" : "is-ongoing"}`}
+                    >
+                      <div className="tw-project-item-top">
+                        <div>
+                          <span className="team-task-team">{proj.teamName}</span>
+                          <h3>{proj.title}</h3>
+                        </div>
+                        <span className={`tw-project-status-pill is-${proj.status}`}>
+                          {proj.status === "completed" ? "Completed" : "On going"}
+                        </span>
+                      </div>
+                      {proj.description && <p className="tw-project-desc">{proj.description}</p>}
+                      <div className="tw-project-progress-row">
+                        <span>
+                          {proj.completedTasks}/{proj.totalTasks} tasks completed
+                          {proj.dueDate ? ` · Due ${formatDate(proj.dueDate)}` : ""}
+                        </span>
+                        <strong>{proj.progressPercent}%</strong>
+                      </div>
+                      <div className="tw-project-progress-track" aria-hidden="true">
+                        <div style={{ width: `${proj.progressPercent}%` }} />
+                      </div>
+                      <div className="tw-project-item-actions">
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => {
+                            setProjectFilter(String(proj.id));
+                            setStatusFilter("all");
+                            taskBoardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                          }}
+                        >
+                          View tasks ({proj.totalTasks})
+                        </button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={savingProject}
+                          onClick={() => void toggleProjectStatus(proj)}
+                        >
+                          {proj.status === "completed" ? "Mark on going" : "Mark completed"}
+                        </Button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <EmptyState
+                  title={
+                    projectDrawerFilter === "completed"
+                      ? "No completed projects yet"
+                      : projectDrawerFilter === "ongoing"
+                      ? "No ongoing projects"
+                      : "No projects created yet"
+                  }
+                  detail="Create a project and link team tasks to track milestone completion here."
+                  icon={<FolderKanban size={22} />}
+                />
+              )}
+            </section>
+          )}
+        </>
+      )}
+
+      {isManagement ? (
+        <div className="team-work-stats team-work-stats-three" aria-label="Task summary">
+          {(
+            [
+              {
+                key: "active" as const,
+                label: "Active tasks",
+                count: inProgressCount,
+                statusTarget: "in_progress" as const,
+                tone: "tone-indigo",
+                icon: <Activity size={18} />,
+                items: activeTasksList,
+                emptyText: "No tasks are currently in progress.",
+                hint: "Currently underway across teams",
+              },
+              {
+                key: "completed" as const,
+                label: "Completed tasks",
+                count: completedCount,
+                statusTarget: "completed" as const,
+                tone: "tone-green",
+                icon: <CheckCircle2 size={18} />,
+                items: completedTasksList,
+                emptyText: "No tasks have been completed yet.",
+                hint: "Finished & delivered assignments",
+              },
+              {
+                key: "pending" as const,
+                label: "Pending tasks",
+                count: pendingCount,
+                statusTarget: "pending" as const,
+                tone: "tone-amber",
+                icon: <Clock3 size={18} />,
+                items: pendingTasksList,
+                emptyText: "All tasks have started or completed.",
+                hint: `${blockedCount} blocked · ${overdueCount} past due`,
+              },
+            ]
+          ).map((stat) => {
+            const isHovered = hoveredTaskCard === stat.key;
+            const isSelected = statusFilter === stat.statusTarget;
+            return (
+              <div
+                key={stat.key}
+                className={`tw-stat-dropdown-wrap ${isHovered ? "is-open" : ""}`}
+                onMouseEnter={() => setHoveredTaskCard(stat.key)}
+                onMouseLeave={() => setHoveredTaskCard((curr) => (curr === stat.key ? null : curr))}
+              >
+                <button
+                  type="button"
+                  className={`tw-stat-card tw-stat-card-clickable ${stat.tone} ${isSelected ? "is-selected" : ""}`}
+                  aria-expanded={isHovered}
+                  onClick={() => openTaskCategory(stat.statusTarget)}
+                >
+                  <span className="tw-stat-icon">{stat.icon}</span>
+                  <div className="tw-stat-copy">
+                    <strong>{stat.count}</strong>
+                    <span className="tw-stat-label-row">
+                      <span>{stat.label}</span>
+                      <ChevronDown size={14} className="tw-stat-chevron" aria-hidden="true" />
+                    </span>
+                    <small>{stat.hint}</small>
+                  </div>
+                </button>
+
+                {isHovered && (
+                  <div className="tw-card-hover-dropdown" role="region" aria-label={`${stat.label} preview`}>
+                    <div className="tw-hover-dropdown-head">
+                      <span>{stat.label} ({stat.items.length})</span>
+                      <button
+                        type="button"
+                        className="tw-hover-view-all"
+                        onClick={() => openTaskCategory(stat.statusTarget)}
+                      >
+                        Open all
+                      </button>
+                    </div>
+                    {stat.items.length > 0 ? (
+                      <ul className="tw-hover-dropdown-list">
+                        {stat.items.slice(0, 6).map((item) => {
+                          const itemOverdue = item.status !== "completed" && item.dueDate < today;
+                          return (
+                            <li key={item.id}>
+                              <button
+                                type="button"
+                                className="tw-hover-dropdown-item"
+                                onClick={() => openTaskCategory(stat.statusTarget, item.id)}
+                              >
+                                <span className={`tw-prio-dot is-${item.priority}`} aria-hidden="true" />
+                                <span className="tw-hover-item-main">
+                                  <strong>{item.title}</strong>
+                                  <small>
+                                    {item.assigneeName} · Due {formatDate(item.dueDate)}
+                                    {itemOverdue ? " · Overdue" : ""}
+                                  </small>
+                                </span>
+                                <span className={`task-status status-${item.status}`}>
+                                  {item.status.replace("_", " ")}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="tw-hover-dropdown-empty">{stat.emptyText}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="team-work-stats team-work-stats-four">
+          <article className="tw-stat-card tone-blue">
+            <span className="tw-stat-icon"><ListTodo size={18} /></span>
+            <div>
+              <strong>{openCount}</strong>
+              <span>Open tasks</span>
+            </div>
+          </article>
+          <article className="tw-stat-card tone-indigo">
+            <span className="tw-stat-icon"><Activity size={18} /></span>
+            <div>
+              <strong>{inProgressCount}</strong>
+              <span>In progress</span>
+            </div>
+          </article>
+          <article className="tw-stat-card tone-amber">
+            <span className="tw-stat-icon"><CircleAlert size={18} /></span>
+            <div>
+              <strong>{blockedCount}</strong>
+              <span>Blocked</span>
+            </div>
+          </article>
+          <article className="tw-stat-card tone-rose">
+            <span className="tw-stat-icon"><CalendarClock size={18} /></span>
+            <div>
+              <strong>{overdueCount}</strong>
+              <span>Past due</span>
+            </div>
+          </article>
+        </div>
+      )}
 
       <div className={canAssign ? "team-work-workspace" : "team-work-single"}>
         {canAssign && (
@@ -488,6 +1048,27 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   </div>
                 </div>
 
+                {projects.length > 0 && (
+                  <div className="tw-field-group">
+                    <span className="tw-field-label">Project (optional)</span>
+                    <CustomSelect
+                      ariaLabel="Link task to project"
+                      searchable={projects.length > 6}
+                      value={taskProjectId}
+                      onChange={setTaskProjectId}
+                      placeholder="Standalone task (no project)"
+                      options={[
+                        { value: "", label: "Standalone task (no project)" },
+                        ...projects.map((proj) => ({
+                          value: String(proj.id),
+                          label: proj.title,
+                          badge: proj.status === "completed" ? "Completed" : "Ongoing",
+                        })),
+                      ]}
+                    />
+                  </div>
+                )}
+
                 <label>
                   <span className="tw-label-between">
                     <span>Description &amp; acceptance criteria</span>
@@ -512,7 +1093,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
           </section>
         )}
 
-        <section className="team-task-list team-task-list-modern panel">
+        <section ref={taskBoardRef} className="team-task-list team-task-list-modern panel">
           <div className="panel-heading">
             <div>
               <h2>{isManagement ? "All team tasks" : canAssign ? "Team task board" : "Assigned to me"}</h2>
@@ -527,10 +1108,11 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                 {(
                   [
                     { id: "all", label: "All", count: tasks.length },
+                    { id: "in_progress", label: isManagement ? "Active" : "In progress", count: inProgressCount },
+                    { id: "pending", label: "Pending", count: pendingCount },
                     { id: "assigned", label: "Assigned", count: tasks.filter((t) => t.status === "assigned").length },
-                    { id: "in_progress", label: "In progress", count: inProgressCount },
                     { id: "blocked", label: "Blocked", count: blockedCount },
-                    { id: "completed", label: "Completed", count: tasks.filter((t) => t.status === "completed").length },
+                    { id: "completed", label: "Completed", count: completedCount },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -599,6 +1181,26 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   />
                 </div>
               )}
+
+              {projects.length > 0 && (
+                <div className="tw-member-filter">
+                  <CustomSelect
+                    id="tw-project-filter"
+                    ariaLabel="Filter tasks by project"
+                    searchable={projects.length > 6}
+                    value={projectFilter}
+                    onChange={(next) => setProjectFilter(next || "all")}
+                    options={[
+                      { value: "all", label: "All projects" },
+                      ...projects.map((proj) => ({
+                        value: String(proj.id),
+                        label: proj.title,
+                        badge: `${proj.completedTasks}/${proj.totalTasks}`,
+                      })),
+                    ]}
+                  />
+                </div>
+              )}
             </div>
           </div>
 
@@ -618,6 +1220,11 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                     <div className="team-task-badges">
                       <span className={`task-priority priority-${task.priority}`}>{task.priority}</span>
                       <span className="team-task-team">{task.teamName}</span>
+                      {task.projectTitle && (
+                        <span className="task-project-badge" title={`Project: ${task.projectTitle}`}>
+                          {task.projectTitle}
+                        </span>
+                      )}
                       {task.assigneeEmploymentType === "intern" && (
                         <span className="task-intern-badge">Intern</span>
                       )}
@@ -842,6 +1449,227 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
         )}
         </section>
       </div>
+      <section className="panel tw-employee-avg-chart-section" aria-label="Employee average task completion chart">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">COMPLETION ANALYTICS</p>
+            <h2>Average task completion by employee</h2>
+            <p>Live average completion percentage across assigned day-to-day tasks and submitted checkout progress.</p>
+          </div>
+          <span className="count-chip">
+            {employeeCompletionAverages.length} {employeeCompletionAverages.length === 1 ? "member" : "members"}
+          </span>
+        </div>
+
+        {employeeCompletionAverages.length > 0 ? (
+          <div className="tw-emp-chart-wrap">
+            <ResponsiveContainer width="100%" height={270}>
+              <BarChart
+                data={employeeCompletionAverages}
+                margin={{ top: 14, right: 18, left: -8, bottom: 16 }}
+                barCategoryGap="24%"
+              >
+                <defs>
+                  <linearGradient id="twEmpAvgGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#2563eb" />
+                    <stop offset="100%" stopColor="#60a5fa" />
+                  </linearGradient>
+                  <linearGradient id="twEmpDoneGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#16a34a" />
+                    <stop offset="100%" stopColor="#4ade80" />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                <XAxis
+                  dataKey="shortName"
+                  tick={{ fill: "#475569", fontSize: 12, fontWeight: 600 }}
+                  axisLine={{ stroke: "#cbd5e1" }}
+                  tickLine={false}
+                />
+                <YAxis
+                  domain={[0, 100]}
+                  ticks={[0, 25, 50, 75, 100]}
+                  tickFormatter={(v) => `${v}%`}
+                  tick={{ fill: "#64748b", fontSize: 11.5 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  cursor={{ fill: "rgba(37, 99, 235, 0.06)" }}
+                  content={({ active, payload }) => {
+                    if (!active || !payload?.length) return null;
+                    const row = payload[0].payload as (typeof employeeCompletionAverages)[number];
+                    return (
+                      <div className="tw-chart-tooltip">
+                        <strong>{row.name}</strong>
+                        <span>Avg completion: <b>{row.avgCompletionPercent}%</b></span>
+                        <span>Tasks completed: <b>{row.completedTasks} / {row.totalTasks}</b></span>
+                        {row.avgVerifiedScore !== null && (
+                          <span>Verified score avg: <b>{row.avgVerifiedScore}%</b></span>
+                        )}
+                      </div>
+                    );
+                  }}
+                />
+                <Bar dataKey="avgCompletionPercent" radius={[8, 8, 2, 2]} maxBarSize={52}>
+                  {employeeCompletionAverages.map((entry) => (
+                    <Cell
+                      key={entry.employeeId}
+                      fill={entry.avgCompletionPercent >= 85 ? "url(#twEmpDoneGrad)" : "url(#twEmpAvgGrad)"}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <EmptyState
+            title="No task completion data yet"
+            detail="Once work is assigned to employees, their average task completion bar appears here."
+            icon={<Award size={22} />}
+          />
+        )}
+      </section>
+
+      <section className="panel tw-daily-log-section" aria-label="Day to day work assignment table">
+        <div className="tw-daily-log-head">
+          <div>
+            <p className="eyebrow">DAY-TO-DAY TRACKING &amp; VERIFICATION</p>
+            <h2>Daily work assignments, summaries &amp; Team Lead scores</h2>
+            <p>
+              Track what was assigned each day, how much the employee completed, Team Lead reaction points, and verified dashboard scores.
+            </p>
+          </div>
+          <div className="tw-daily-log-filters">
+            <div className="tw-daily-date-pick">
+              <CustomDatePicker
+                value={logDateFilter}
+                onChange={setLogDateFilter}
+                todayDate={today}
+                placeholder="Filter by date (all days)"
+                ariaLabel="Filter daily work log by date"
+              />
+            </div>
+            {logDateFilter && (
+              <Button type="button" variant="secondary" onClick={() => setLogDateFilter("")}>
+                All days
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {dailyLog.length > 0 ? (
+          <div className="table-scroll">
+            <table className="tw-daily-log-table">
+              <thead>
+                <tr>
+                  <th>Date &amp; Employee</th>
+                  <th>Work Assigned</th>
+                  <th>Completed by Employee</th>
+                  <th>Employee Work Summary</th>
+                  <th>Team Lead Reaction &amp; Points</th>
+                  <th>Verified Score</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dailyLog.map((entry) => {
+                  const reactionMeta = REACTION_OPTIONS.find((r) => r.value === entry.tlReaction);
+                  return (
+                    <tr key={entry.taskId}>
+                      <td>
+                        <div className="tw-daily-emp-cell">
+                          <span className="tw-daily-date-chip">{formatDate(entry.workDate)}</span>
+                          <div className="employee-cell-with-avatar">
+                            <UserAvatar user={{ name: entry.employeeName, photoUrl: entry.photoUrl }} className="tiny-avatar" />
+                            <div>
+                              <strong>{entry.employeeName}</strong>
+                              <small>{shortEmployeeId(entry.employeeCode)} · {entry.teamName}</small>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="tw-daily-task-cell">
+                          <strong>{entry.taskTitle}</strong>
+                          <div className="tw-daily-task-tags">
+                            <span className={`task-priority priority-${entry.priority}`}>{entry.priority}</span>
+                            <span className={`task-status status-${entry.status}`}>{entry.status.replace("_", " ")}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="tw-daily-completion-cell">
+                          <div className="tw-daily-completion-top">
+                            <strong>{entry.employeeCompletionPercent}%</strong>
+                            {entry.deliverableCount > 0 && <small>{entry.deliverableCount} file(s)</small>}
+                          </div>
+                          <div className="tw-daily-progress-bar" aria-hidden="true">
+                            <div style={{ width: `${entry.employeeCompletionPercent}%` }} />
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="tw-daily-summary-cell" title={entry.employeeWorkSummary || entry.taskDescription}>
+                          {entry.employeeWorkSummary ? (
+                            <p>{entry.employeeWorkSummary}</p>
+                          ) : (
+                            <span className="muted-cell">No checkout summary submitted yet</span>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="tw-daily-reaction-cell">
+                          {entry.tlReaction ? (
+                            <>
+                              <div className="tw-reaction-badges">
+                                <span className={`tw-reaction-pill is-${entry.tlReaction}`}>
+                                  <Star size={12} /> {reactionMeta?.label || entry.tlReaction}
+                                </span>
+                                <strong className="tw-points-chip">{entry.tlPoints ?? 0}/10 pts</strong>
+                              </div>
+                              {entry.tlReviewNote && <small className="tw-review-note">{entry.tlReviewNote}</small>}
+                            </>
+                          ) : (
+                            <span className="muted-cell">Awaiting Team Lead reaction</span>
+                          )}
+                          {canAssign && (
+                            <button
+                              type="button"
+                              className="tw-score-btn"
+                              onClick={() => openReviewModal(entry)}
+                            >
+                              {entry.tlReaction ? "Update score" : "React & score"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        {entry.verified && entry.verifiedScore !== null && entry.verifiedScore !== undefined ? (
+                          <div className="tw-verified-cell">
+                            <span className="tw-verified-pill">
+                              <ShieldCheck size={13} /> Verified · {entry.verifiedScore}%
+                            </span>
+                            {entry.reviewedByName && <small>By {entry.reviewedByName}</small>}
+                          </div>
+                        ) : (
+                          <span className="tw-pending-verify-pill">Pending verification</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <EmptyState
+            title="No day-to-day work logs for this date"
+            detail={logDateFilter ? "Select All days or another date to view assigned work records." : "Assigned tasks and daily checkout work summaries will appear here."}
+            icon={<ClipboardList size={22} />}
+          />
+        )}
+      </section>
+
       <section className="team-work-reports-section">
         <div className="panel-heading">
           <div>
@@ -852,6 +1680,233 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
         </div>
         <DailyWorkReportsView user={user} notify={notify} />
       </section>
+
+      {isManagement && newProjectOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingProject) setNewProjectOpen(false);
+          }}
+        >
+          <div className="modal-dialog tw-project-modal" role="dialog" aria-modal="true" aria-labelledby="new-project-title">
+            <div className="modal-header">
+              <div>
+                <h2 id="new-project-title">Create New Project</h2>
+                <p>Group assignments under a deliverable milestone and track real-time completion.</p>
+              </div>
+              <button
+                type="button"
+                className="checkout-close-btn"
+                aria-label="Close create project dialog"
+                disabled={savingProject}
+                onClick={() => setNewProjectOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={createProject} className="team-task-form-modern">
+              <label>
+                <span>Project title</span>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={140}
+                  value={projectTitleInput}
+                  onChange={(e) => setProjectTitleInput(e.target.value)}
+                  placeholder="e.g. Client Portal v2 Launch"
+                />
+              </label>
+
+              <div className="tw-form-row-two">
+                <div className="tw-field-group">
+                  <span className="tw-field-label">Team (optional)</span>
+                  <CustomSelect
+                    ariaLabel="Assign project to team"
+                    searchable={teams.length > 6}
+                    value={projectTeamInput}
+                    onChange={setProjectTeamInput}
+                    placeholder="Company-wide project"
+                    options={[
+                      { value: "", label: "Company-wide project" },
+                      ...teams.map((team) => ({
+                        value: String(team.id),
+                        label: team.name,
+                      })),
+                    ]}
+                  />
+                </div>
+                <div className="tw-field-group">
+                  <span className="tw-field-label">Target date (optional)</span>
+                  <CustomDatePicker
+                    value={projectDueInput}
+                    onChange={setProjectDueInput}
+                    minDate={today}
+                    todayDate={today}
+                    placeholder="Select target date"
+                    ariaLabel="Project target date"
+                  />
+                </div>
+              </div>
+
+              <label>
+                <span>Project scope / description</span>
+                <textarea
+                  rows={3}
+                  maxLength={2000}
+                  value={projectDescInput}
+                  onChange={(e) => setProjectDescInput(e.target.value)}
+                  placeholder="Brief overview of goals and deliverables..."
+                />
+              </label>
+
+              {tasks.filter((t) => !t.projectId).length > 0 && (
+                <div className="tw-field-group">
+                  <span className="tw-field-label">Link existing ungrouped tasks (optional)</span>
+                  <div className="tw-link-tasks-list">
+                    {tasks.filter((t) => !t.projectId).slice(0, 12).map((t) => {
+                      const checked = selectedLinkTaskIds.includes(t.id);
+                      return (
+                        <label key={t.id} className="tw-link-task-option">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setSelectedLinkTaskIds((curr) =>
+                                e.target.checked ? [...curr, t.id] : curr.filter((id) => id !== t.id)
+                              )
+                            }
+                          />
+                          <span>{t.title}</span>
+                          <small>{t.assigneeName}</small>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="checkout-modal-footer">
+                <button
+                  type="button"
+                  className="checkout-btn-cancel"
+                  disabled={savingProject}
+                  onClick={() => setNewProjectOpen(false)}
+                >
+                  Cancel
+                </button>
+                <Button type="submit" disabled={savingProject || projectTitleInput.trim().length < 2}>
+                  <FolderKanban size={15} /> {savingProject ? "Creating…" : "Create project"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {canAssign && reviewingItem && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingReview) setReviewingItem(null);
+          }}
+        >
+          <div className="modal-dialog tw-review-modal" role="dialog" aria-modal="true" aria-labelledby="tw-review-title">
+            <div className="modal-header">
+              <div>
+                <h2 id="tw-review-title">React &amp; Verify Work Score</h2>
+                <p>{reviewingItem.employeeName} · {reviewingItem.taskTitle}</p>
+              </div>
+              <button
+                type="button"
+                className="checkout-close-btn"
+                aria-label="Close review dialog"
+                disabled={savingReview}
+                onClick={() => setReviewingItem(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={submitTaskReview} className="team-task-form-modern">
+              <div className="tw-review-context">
+                <span>Employee completion: <strong>{reviewingItem.employeeCompletionPercent}%</strong></span>
+                <span>
+                  Calculated Verified Score:{" "}
+                  <strong>{Math.round(reviewingItem.employeeCompletionPercent * 0.5 + reviewPoints * 10 * 0.5)}%</strong>
+                </span>
+              </div>
+
+              <div className="tw-field-group">
+                <span className="tw-field-label">Team Lead reaction</span>
+                <div className="tw-reaction-selector">
+                  {REACTION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`tw-reaction-option is-${opt.value} ${reviewReaction === opt.value ? "is-selected" : ""}`}
+                      onClick={() => setReviewReaction(opt.value)}
+                    >
+                      <strong>{opt.label}</strong>
+                      <small>{opt.badge}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="tw-field-group">
+                <span className="tw-field-label">Reaction points (0 – 10 pts)</span>
+                <div className="tw-points-picker">
+                  {[2, 4, 6, 8, 9, 10].map((pts) => (
+                    <button
+                      key={pts}
+                      type="button"
+                      className={`tw-point-pill ${reviewPoints === pts ? "is-selected" : ""}`}
+                      onClick={() => setReviewPoints(pts)}
+                    >
+                      {pts} pts
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={reviewPoints}
+                    onChange={(e) => setReviewPoints(Math.max(0, Math.min(10, Number(e.target.value || 0))))}
+                    aria-label="Points out of 10"
+                    style={{ width: "74px" }}
+                  />
+                </div>
+              </div>
+
+              <label>
+                <span>Feedback remark (optional)</span>
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  value={reviewNoteInput}
+                  onChange={(e) => setReviewNoteInput(e.target.value)}
+                  placeholder="Share verification remarks or follow-up guidance..."
+                />
+              </label>
+
+              <div className="checkout-modal-footer">
+                <button
+                  type="button"
+                  className="checkout-btn-cancel"
+                  disabled={savingReview}
+                  onClick={() => setReviewingItem(null)}
+                >
+                  Cancel
+                </button>
+                <Button type="submit" disabled={savingReview}>
+                  <ShieldCheck size={15} /> {savingReview ? "Verifying…" : "Verify & Save Score"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

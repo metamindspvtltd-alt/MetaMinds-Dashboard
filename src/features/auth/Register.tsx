@@ -719,6 +719,7 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const [cameraError, setCameraError] = useState("");
   const [cameraReady, setCameraReady] = useState(false);
   const cameraVideoRef = useRef<HTMLVideoElement>(null);
+  const mobileCameraInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!showCamera || !cameraStream || !cameraVideoRef.current) return;
@@ -737,27 +738,74 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
     setCameraReady(false);
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError(!window.isSecureContext
-        ? "Camera access requires HTTPS or localhost. On this computer, open this same registration link using localhost instead of the local network IP."
-        : "Live camera access is unavailable in this browser. Open registration in a current browser with camera support.");
+        ? "Camera access requires HTTPS or localhost. On mobile browsers without live stream access, use your device camera below."
+        : "Live browser camera preview is unavailable here. Tap Use device camera below to take your headshot.");
       setShowCamera(true);
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: "user" }, width: { ideal: 1280 }, height: { ideal: 960 } },
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: "user" }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: "user" },
+        });
+      }
       setCameraStream(stream);
       setShowCamera(true);
     } catch (caught) {
       const name = caught instanceof DOMException ? caught.name : "";
       setCameraError(name === "NotAllowedError"
-        ? "Camera permission was denied. Allow camera access in your browser's site settings and try again."
+        ? "Live browser camera permission was denied. Allow camera access or tap Use device camera below."
         : name === "NotFoundError"
-          ? "No camera was found on this device. Connect a camera or update your headshot later in Profile."
-          : "Unable to open the camera. Close other apps using the camera and try again.");
+          ? "No live browser camera was detected. Tap Use device camera below or try again."
+          : "Unable to open the live browser camera. Close other apps using the camera or tap Use device camera below.");
       setShowCamera(true);
     }
+  }
+
+  function handleMobileCameraCapture(file?: File) {
+    if (!file) return;
+    setCameraError("");
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let scale = Math.min(1, 960 / Math.max(img.width || 1, img.height || 1));
+        let quality = 0.85;
+        let dataUrl = "";
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) break;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          dataUrl = canvas.toDataURL("image/jpeg", quality);
+          if (Math.ceil((dataUrl.length * 3) / 4) <= 2 * 1024 * 1024) break;
+          scale *= 0.75;
+          quality = Math.max(0.6, quality - 0.1);
+        }
+        if (dataUrl) {
+          update("photoUrl", dataUrl);
+          closeRegistrationCamera();
+        } else {
+          setCameraError("Unable to process captured photo. Please try again.");
+        }
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      setCameraError("Selected image could not be loaded. Capture a clear photo with your camera.");
+    };
+    img.src = objectUrl;
   }
 
   function closeRegistrationCamera() {
@@ -1310,6 +1358,29 @@ export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
                             <Button type="button" variant="primary" disabled={!cameraReady} onClick={captureRegistrationPhoto}>
                               <Camera size={14} /> Capture photo
                             </Button>
+                          )}
+                          {cameraError && (
+                            <>
+                              <input
+                                ref={mobileCameraInputRef}
+                                type="file"
+                                accept="image/*"
+                                capture="user"
+                                style={{ display: "none" }}
+                                onChange={(event) => {
+                                  const file = event.target.files?.[0];
+                                  event.target.value = "";
+                                  handleMobileCameraCapture(file);
+                                }}
+                              />
+                              <Button
+                                type="button"
+                                variant="primary"
+                                onClick={() => mobileCameraInputRef.current?.click()}
+                              >
+                                <Camera size={14} /> Use device camera
+                              </Button>
+                            </>
                           )}
                           <Button type="button" variant="quiet" onClick={closeRegistrationCamera}>
                             <X size={14} /> Close camera

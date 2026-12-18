@@ -37,7 +37,7 @@ import { CompanyAgreementDialog } from "./features/agreements/CompanyAgreementDi
 import { AttendancePage } from "./features/attendance";
 import { ManageLeavePage } from "./features/leave/ManageLeavePage";
 import { EmployeeLeavePage } from "./features/leave/EmployeeLeavePage";
-// import { PayrollPage } from "./features/payroll";
+import { PayrollPage } from "./features/payroll";
 import { SettingsPage } from "./features/settings";
 import { AuditPage } from "./features/audit";
 
@@ -318,6 +318,27 @@ function normalizeUrlToken(raw: string | null): string {
   }, [user, scheduleEdgeDismiss]);
 
   useEffect(() => {
+    if (!user?.id || typeof EventSource === "undefined") return;
+    const stream = new EventSource("/api/realtime");
+    stream.addEventListener("update", (event) => {
+      let topics: string[] = ["dashboard"];
+      try {
+        const parsed = JSON.parse((event as MessageEvent<string>).data || "{}");
+        if (Array.isArray(parsed.topics)) topics = parsed.topics;
+      } catch {
+        // Default to dashboard topic on malformed payload.
+      }
+      window.dispatchEvent(new CustomEvent("metaminds:realtime-update", { detail: { topics } }));
+      if (topics.includes("notifications") || topics.includes("events") || topics.includes("dashboard")) {
+        refreshHeaderStatus();
+      }
+    });
+    return () => {
+      stream.close();
+    };
+  }, [user?.id, refreshHeaderStatus]);
+
+  useEffect(() => {
     if (!user) return;
     let cancelled = false;
     const alarmTimers: number[] = [];
@@ -387,6 +408,27 @@ function normalizeUrlToken(raw: string | null): string {
         setLoading(false);
       });
   }, []);
+
+  useEffect(() => {
+    if (!user?.id || typeof EventSource === "undefined") return;
+    const stream = new EventSource("/api/realtime");
+    stream.addEventListener("update", (event) => {
+      let topics: string[] = ["dashboard"];
+      try {
+        const parsed = JSON.parse((event as MessageEvent<string>).data || "{}");
+        if (Array.isArray(parsed.topics)) topics = parsed.topics;
+      } catch {
+        // Default to dashboard topic on malformed payload.
+      }
+      window.dispatchEvent(new CustomEvent("metaminds:realtime-update", { detail: { topics } }));
+      if (topics.includes("notifications") || topics.includes("events") || topics.includes("dashboard")) {
+        refreshHeaderStatus();
+      }
+    });
+    return () => {
+      stream.close();
+    };
+  }, [user?.id, refreshHeaderStatus]);
 
   useEffect(() => {
     if (!user) return;
@@ -649,7 +691,7 @@ function normalizeUrlToken(raw: string | null): string {
         )}
         {section === "attendance" && <AttendancePage user={user} notify={notify} />}
         {section === "leave" && (user.role === "employee" ? <EmployeeLeavePage user={user} notify={notify} /> : <ManageLeavePage user={user} notify={notify} />)}
-        {/* {section === "payroll" && user.role === "ceo" && <PayrollPage />} */}
+        {section === "payroll" && user.role === "ceo" && <PayrollPage notify={notify} />}
         {section === "settings" && (user.role === "ceo" || user.role === "team_lead") && (
           <SettingsPage
             user={user}

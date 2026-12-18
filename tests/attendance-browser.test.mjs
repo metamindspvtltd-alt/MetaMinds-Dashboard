@@ -950,9 +950,9 @@ test("Scenario 15 — CEO dashboard, work assigning, directory UI, and zero-gap 
   await page.locator(".side-nav button:has-text('Dashboard')").click();
   await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
 
-  // Payroll and People Intelligence navigation links are disabled/commented out
+  // People Intelligence remains commented out; Admin Payroll is enabled for CEO
   assert.equal(await page.locator(".side-nav button:has-text('People Intelligence')").count(), 0);
-  assert.equal(await page.locator(".side-nav button:has-text('Payroll')").count(), 0);
+  assert.equal(await page.locator(".side-nav button:has-text('Payroll')").count(), 1);
 
   assert.equal(await page.locator("button.stat-card-interactive", { hasText: "Late arrivals" }).count(), 0);
 
@@ -983,7 +983,8 @@ test("Scenario 15 — CEO dashboard, work assigning, directory UI, and zero-gap 
     assert.ok(directoryAvatar && directoryAvatar.width >= 40 && directoryAvatar.height >= 40);
     const nameCell = await longNameRow.locator("td").nth(0).boundingBox();
     const positionCell = await longNameRow.locator("td").nth(3).boundingBox();
-    assert.ok(nameCell && positionCell && nameCell.width > positionCell.width);
+    assert.ok(nameCell && positionCell && positionCell.width > nameCell.width && positionCell.width >= 240,
+      `Expected widened Position column > Name column (>= 240px), got name=${nameCell?.width}, position=${positionCell?.width}`);
     const positionName = longNameRow.locator(".directory-position-name");
     await positionName.hover();
     assert.equal(
@@ -1714,13 +1715,13 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   await page.getByPlaceholder(/Outline requirements/i).fill("Clean minor CSS spacing notes.");
   await page.locator(".tw-priority-pill.is-low").click();
   await page.getByRole("button", { name: "Assign work" }).click();
-  await page.getByText("Low priority cleanup").waitFor({ state: "visible" });
+  await page.locator(".team-task-cards").getByText("Low priority cleanup").waitFor({ state: "visible" });
 
   await page.getByPlaceholder("e.g. Finalize Q4 API documentation").fill("Urgent production hotfix");
   await page.getByPlaceholder(/Outline requirements/i).fill("Patch auth session edge case immediately.");
   await page.locator(".tw-priority-pill.is-urgent").click();
   await page.getByRole("button", { name: "Assign work" }).click();
-  await page.getByText("Urgent production hotfix").waitFor({ state: "visible" });
+  await page.locator(".team-task-cards").getByText("Urgent production hotfix").waitFor({ state: "visible" });
 
   const firstTaskTitle = await page.locator(".team-task-card .team-task-body h3").first().innerText();
   assert.equal(firstTaskTitle.trim(), "Urgent production hotfix");
@@ -2666,9 +2667,10 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
       "Expected Audit Log to be removed from sidebar navigation.",
     );
 
-    // Confirm commented-out Payroll & People Intelligence remain hidden from navigation
-    const disabledNavCount = await portalPage.locator("nav a:has-text('Payroll'), nav button:has-text('Payroll'), nav a:has-text('People intelligence'), nav button:has-text('People intelligence')").count();
-    assert.equal(disabledNavCount, 0, "Expected Payroll and People intelligence nav items to remain commented out / hidden.");
+    // Confirm People Intelligence remains hidden while Payroll is active for CEO
+    const disabledNavCount = await portalPage.locator("nav a:has-text('People intelligence'), nav button:has-text('People intelligence')").count();
+    assert.equal(disabledNavCount, 0, "Expected People intelligence nav item to remain hidden.");
+    assert.equal(await portalPage.locator("nav button:has-text('Payroll')").count(), 1);
   } finally {
     await portalContext.close();
   }
@@ -3154,3 +3156,178 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   await page.getByRole("heading", { name: "Approved employment agreement" }).waitFor({ state: "visible" });
   await page.getByText("Vijay Meta · Director · 15 Oct 2026").waitFor({ state: "visible" });
 });
+
+test("Scenario 34 — Admin project cards above interactive task hover cards, checkout completion level, and realtime Overview cards", async () => {
+  const sharedHeaders = { "x-test-date": "2026-12-18", "x-test-time": "10:10" };
+  const adminContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: sharedHeaders });
+  const empContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: sharedHeaders });
+  try {
+    const adminPage = await adminContext.newPage();
+    await adminPage.goto(`${baseUrl}/employee/`);
+    await adminPage.fill("#login-identifier", "ceo@metaminds.local");
+    await adminPage.fill("#login-password", "Admin@SecurePassword123!");
+    await adminPage.getByRole("button", { name: "Sign in" }).click();
+    await completeAuthenticatorChallenge(adminPage);
+
+    // Capture initial "Number of people present today" KPI count on Admin Overview
+    const presentStatCard = adminPage.locator(".stats-grid .stat-card", { hasText: "Number of people present today" });
+    await presentStatCard.waitFor({ state: "visible" });
+    const initialPresentCount = Number(await presentStatCard.locator("strong").innerText());
+
+    // Open Company Work and verify project cards appear ABOVE .team-work-stats
+    await adminPage.locator(".side-nav button:has-text('Team Work')").click();
+    await adminPage.locator(".team-projects-stats").waitFor({ state: "visible" });
+    const projBox = await adminPage.locator(".team-projects-stats").boundingBox();
+    const taskStatsBox = await adminPage.locator(".team-work-stats").boundingBox();
+    assert.ok(projBox && taskStatsBox && projBox.y < taskStatsBox.y, "Project cards must render above .team-work-stats");
+
+    // Verify all 3 project cards exist
+    await adminPage.locator(".team-projects-stats button:has-text('Total projects')").waitFor({ state: "visible" });
+    await adminPage.locator(".team-projects-stats button:has-text('Completed projects')").waitFor({ state: "visible" });
+    await adminPage.locator(".team-projects-stats button:has-text('On going projects')").waitFor({ state: "visible" });
+
+    // Create a project via New project modal and assign an in-progress / pending task
+    await adminPage.locator("button:has-text('New project')").click();
+    await adminPage.locator(".tw-project-modal").waitFor({ state: "visible" });
+    await adminPage.locator(".tw-project-modal input[placeholder*='Client Portal']").fill("Q4 Mobile Onboarding");
+    await adminPage.locator(".tw-project-modal button[type='submit']").click();
+    await adminPage.locator(".tw-project-modal").waitFor({ state: "hidden" });
+
+    // Open On going projects card drawer to verify the created project appears
+    await adminPage.locator(".team-projects-stats button:has-text('On going projects')").click();
+    await adminPage.locator(".tw-projects-drawer").getByText("Q4 Mobile Onboarding").waitFor({ state: "visible" });
+    await adminPage.locator(".tw-projects-drawer button[aria-label='Close projects panel']").click();
+
+    // Assign a task to employee and verify .team-work-stats hover dropdown + leave + click filtering
+    await adminPage.locator(".team-task-compose-modern input[placeholder*='API documentation']").fill("Verify Q4 Checkout Level");
+    await adminPage.locator(".team-task-compose-modern textarea").fill("Verify completion slider and dropdown inside checkout modal.");
+    await adminPage.locator(".team-task-compose-modern button[type='submit']").click();
+    await adminPage.getByText("Verify Q4 Checkout Level").first().waitFor({ state: "visible" });
+
+    // Hover on Pending tasks card -> dropdown opens -> mouse away -> disappears -> click -> filters task board
+    const pendingCard = adminPage.locator(".team-work-stats button:has-text('Pending tasks')");
+    await pendingCard.hover();
+    const dropdown = adminPage.locator(".tw-card-hover-dropdown");
+    await dropdown.waitFor({ state: "visible" });
+    assert.match(await dropdown.innerText(), /Verify Q4 Checkout Level/);
+
+    await adminPage.mouse.move(10, 10);
+    await dropdown.waitFor({ state: "hidden" });
+
+    await pendingCard.click();
+    assert.ok(await pendingCard.evaluate((el) => el.classList.contains("is-selected")));
+
+    // Navigate back to Admin Dashboard to test real-time KPI update when employee checks in
+    await adminPage.locator(".side-nav button:has-text('Dashboard')").click();
+    await presentStatCard.waitFor({ state: "visible" });
+
+    // Seed an active employee without prior today check-in for real-time test
+    const rtEmail = `realtime.worker.${Date.now()}@metaminds.local`;
+    const rtPassword = "RealTimeWorker!2026";
+    const rtUserId = Number(
+      db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'employee', 1)")
+        .run(rtEmail, hashPassword(rtPassword)).lastInsertRowid,
+    );
+    db.prepare(`
+      INSERT INTO employees (user_id, employee_id, full_name, employment_type, position, department_id, proposed_joining_date)
+      VALUES (?, ?, 'Aarav Realtime', 'employee', 'Engineer', 1, '2026-10-01')
+    `).run(rtUserId, `MM-RT-${String(rtUserId).padStart(4, "0")}`);
+
+    const empPage = await empContext.newPage();
+    await empPage.goto(`${baseUrl}/employee/`);
+    await empPage.fill("#login-identifier", rtEmail);
+    await empPage.fill("#login-password", rtPassword);
+    await empPage.getByRole("button", { name: "Sign in" }).click();
+    await completeAuthenticatorChallenge(empPage);
+
+    // Employee checks in -> Admin Overview card updates in real time without manual reload
+    await empPage.locator(".attendance-actions button:has-text('Check in')").click();
+    await adminPage.waitForFunction(
+      (prev) => {
+        const card = Array.from(document.querySelectorAll(".stats-grid .stat-card"))
+          .find((el) => el.textContent?.includes("Number of people present today"));
+        const strong = card?.querySelector("strong");
+        return strong ? Number(strong.textContent) === prev + 1 : false;
+      },
+      initialPresentCount,
+      { timeout: 6000 },
+    );
+
+    // Employee opens Check-Out modal and sets completion level to 75% via dropdown
+    await empPage.locator(".attendance-actions button:has-text('Check out')").click();
+    const modal = empPage.locator(".checkout-modal-card");
+    await modal.waitFor({ state: "visible" });
+    await empPage.locator("#checkout-completion-level").selectOption("75");
+    assert.equal(await empPage.locator(".checkout-completion-badge").innerText(), "75%");
+    await empPage.locator("#daily-work-summary").fill("Completed API integration tests and verified mobile invitation flow.");
+    await empPage.locator(".checkout-modal-card button[type='submit']").click();
+    await modal.waitFor({ state: "hidden" });
+
+    // Confirm 75% work completion level is stored on the Daily Work Report in DB
+    const reportRow = db.prepare(`
+      SELECT r.work_completion_level
+      FROM daily_work_reports r
+      JOIN employees e ON e.id = r.employee_id
+      WHERE e.user_id = ?
+      ORDER BY r.id DESC LIMIT 1
+    `).get(rtUserId);
+    assert.equal(reportRow?.work_completion_level, 75);
+  } finally {
+    await adminContext.close().catch(() => {});
+    await empContext.close().catch(() => {});
+  }
+});
+
+test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll salary configuration, and Team Work daily score & employee bar chart", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const p = await ctx.newPage();
+    await p.goto(`${baseUrl}/employee/`);
+    await p.fill("#login-identifier", "ceo@metaminds.local");
+    await p.fill("#login-password", "Admin@SecurePassword123!");
+    await p.getByRole("button", { name: "Sign in" }).click();
+    await completeAuthenticatorChallenge(p);
+
+    // 1. Sidebar footer account card stays inside sidebar without overflowing
+    const sidebarClip = await p.locator(".sidebar").evaluate((sb) => {
+      const card = sb.querySelector(".sidebar-user");
+      if (!sb || !card) return null;
+      return { sbRight: sb.getBoundingClientRect().right, cardRight: card.getBoundingClientRect().right };
+    });
+    assert.ok(sidebarClip && sidebarClip.cardRight <= sidebarClip.sbRight + 1, "Sidebar user card must not overflow right boundary.");
+
+    // 2. People Directory Position column has widened space
+    await p.locator(".side-nav button:has-text('People directory')").click();
+    await p.locator(".directory-table").waitFor({ state: "visible" });
+    const posBox = await p.locator(".directory-table thead th").nth(3).boundingBox();
+    assert.ok(posBox && posBox.width >= 200, `Expected widened Position column (>=200px), got ${posBox?.width}`);
+
+    // 3. Admin Payroll page sets salary dynamically and updates net pay
+    await p.locator(".side-nav button:has-text('Payroll')").click();
+    await p.getByRole("heading", { name: "Payroll & Compensation" }).waitFor({ state: "visible" });
+    await p.locator(".payroll-action-btn.is-primary").first().click();
+    await p.locator(".payroll-edit-modal").waitFor({ state: "visible" });
+    await p.locator(".payroll-edit-modal input[type='number']").first().fill("70000");
+    await p.locator(".payroll-edit-modal button[type='submit']").click();
+    await p.locator(".payroll-edit-modal").waitFor({ state: "hidden" });
+    await p.getByText("₹70,000").first().waitFor({ state: "visible" });
+
+    // 4. Team Work shows employee average completion bar chart & day-to-day table with Team Lead scoring
+    await p.locator(".side-nav button:has-text('Team Work')").click();
+    await p.locator(".tw-employee-avg-chart-section").waitFor({ state: "visible" });
+    await p.locator(".tw-daily-log-section").waitFor({ state: "visible" });
+    const scoreBtn = p.locator(".tw-score-btn").first();
+    await scoreBtn.waitFor({ state: "visible" });
+    await scoreBtn.click();
+    await p.locator(".tw-review-modal").waitFor({ state: "visible" });
+    await p.locator(".tw-reaction-option.is-outstanding").click();
+    await p.locator(".tw-point-pill:has-text('10 pts')").click();
+    await p.locator(".tw-review-modal button[type='submit']").click();
+    await p.locator(".tw-review-modal").waitFor({ state: "hidden" });
+    await p.locator(".tw-verified-pill").first().waitFor({ state: "visible" });
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+});
+
+
