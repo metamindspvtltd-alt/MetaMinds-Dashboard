@@ -78,6 +78,52 @@ export function AdminAttendanceStatus({
   );
 }
 
+export function AdminOpenCheckinsCard({
+  people,
+  onEmployeeClick,
+}: {
+  people: ActivePerson[];
+  onEmployeeClick: (employeeId: number) => void;
+}) {
+  const openCheckins = people.filter((person) => person.todayCheckIn && !person.todayCheckOut);
+
+  return (
+    <section className="panel admin-open-checkins" aria-label="Employees checked in but not checked out">
+      <div className="panel-heading">
+        <div>
+          <h2>Checked in but not checked out</h2>
+          <p>Employees with an open attendance session today.</p>
+        </div>
+        <strong>{openCheckins.length}</strong>
+      </div>
+      {openCheckins.length ? (
+        <div className="admin-attendance-status-list">
+          {openCheckins.map((person) => (
+            <button
+              className="admin-attendance-status-person"
+              key={person.id}
+              onClick={() => onEmployeeClick(person.id)}
+              type="button"
+            >
+              <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="table-avatar" />
+              <span className="admin-attendance-status-person-copy">
+                <strong>{person.name}</strong>
+                <small>{shortEmployeeId(person.employeeId) || person.position || "Employee"}</small>
+              </span>
+              <span className="admin-attendance-status-time">
+                Checked in {formatTime(person.todayCheckIn)}
+              </span>
+              <StatusPill status={person.workdayActivity === "on_break" ? "On break" : "Check-out pending"} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="admin-dashboard-empty">No employees are waiting to check out today.</p>
+      )}
+    </section>
+  );
+}
+
 export function AdminNotAtWorkCard({
   people,
   onEmployeeClick,

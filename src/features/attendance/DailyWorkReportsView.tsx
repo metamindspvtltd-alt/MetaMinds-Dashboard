@@ -10,7 +10,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { AutoWorkReport, DailyWorkReport, NotifyFn, User } from "../../types";
+import type { DailyWorkReport, NotifyFn, User } from "../../types";
 import { api, durationLabel, formatDate, formatTime, shortEmployeeId } from "../../services/api";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
@@ -26,7 +26,6 @@ export interface DailyWorkReportsViewProps {
 
 export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata", initialDate = "" }: DailyWorkReportsViewProps) {
   const [reports, setReports] = useState<DailyWorkReport[]>([]);
-  const [automaticReports, setAutomaticReports] = useState<AutoWorkReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [dateFrom, setDateFrom] = useState(initialDate);
@@ -45,12 +44,8 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata", 
       if (dateTo) params.set("to", dateTo);
       if (search.trim()) params.set("employeeId", search.trim());
       const query = params.toString() ? `?${params.toString()}` : "";
-      const [data, automation] = await Promise.all([
-        api<DailyWorkReport[]>(`/api/daily-work-reports${query}`),
-        api<AutoWorkReport[]>("/api/attendance/auto-reports"),
-      ]);
+      const data = await api<DailyWorkReport[]>(`/api/daily-work-reports${query}`);
       setReports(data);
-      setAutomaticReports(automation.filter((item) => item.status !== "submitted"));
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to load daily work reports.", "error");
     } finally {
@@ -129,73 +124,6 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata", 
 
   return (
     <div className="daily-work-reports-view">
-      {user.role !== "employee" && (
-        <section className="panel" aria-labelledby="pending-auto-report-heading" style={{ marginBottom: 18 }}>
-          <div className="panel-heading">
-            <div>
-              <h2 id="pending-auto-report-heading">Automatic Check-Out Reports</h2>
-              <p>Today's pending employee work summaries. Previous workdays are not shown.</p>
-            </div>
-            <span className="panel-badge">{loading ? "Loading…" : `${automaticReports.length} pending`}</span>
-          </div>
-          {loading && <LoadingState />}
-          {!loading && automaticReports.length === 0 && (
-            <EmptyState
-              title="No automatic check-out reports for today"
-              detail="Reports from previous workdays are not shown here."
-            />
-          )}
-          {automaticReports.length > 0 && <div className="table-scroll">
-            <table className="work-reports-table">
-              <thead><tr><th>Employee</th><th>Work date</th><th>Active hours</th><th>Due date</th><th>Status</th></tr></thead>
-              <tbody>
-                {automaticReports.map((entry) => (
-                  <tr
-                    key={entry.attendanceRecordId}
-                    className={entry.employeeRowId ? "table-row-interactive" : undefined}
-                    onClick={() => entry.employeeRowId && setSelectedEmployeeId(entry.employeeRowId)}
-                  >
-                    <td>
-                      {entry.employeeRowId ? (
-                        <button
-                          type="button"
-                          className="table-person"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setSelectedEmployeeId(entry.employeeRowId!);
-                          }}
-                        >
-                          <UserAvatar user={{ name: entry.employeeName || "Employee", photoUrl: entry.photoUrl }} className="table-avatar" />
-                          <div>
-                            <strong className="emp-name-with-id">
-                              <span>{entry.employeeName}</span>
-                              {entry.employeeCode && <span className="emp-short-id">{shortEmployeeId(entry.employeeCode)}</span>}
-                            </strong>
-                          </div>
-                        </button>
-                      ) : (
-                        <div className="employee-cell-with-avatar">
-                          <UserAvatar user={{ name: entry.employeeName || "Employee", photoUrl: entry.photoUrl }} className="table-avatar" />
-                          <div>
-                            <strong className="emp-name-with-id">
-                              <span>{entry.employeeName}</span>
-                              {entry.employeeCode && <span className="emp-short-id">{shortEmployeeId(entry.employeeCode)}</span>}
-                            </strong>
-                          </div>
-                        </div>
-                      )}
-                    </td>
-                    <td>{formatDate(entry.workDate)}</td>
-                    <td>{durationLabel(entry.activeWorkMinutes)}</td>
-                    <td>{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: timezone }).format(new Date(entry.dueAt))}</td>
-                    <td><span className="status-pill">{entry.status === "overdue" ? "Overdue" : "Pending"}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>}
-        </section>
-      )}
       {/* Search and Filters */}
       <div className="reports-filter-bar">
         <div className="reports-search-wrap">

@@ -63,13 +63,6 @@ type DetailResponse = {
   visibleEmployeeCount: number;
 };
 
-const IDENTITY_DOCUMENT_TYPES = new Set<ApplicationDocumentType>([
-  "aadharFront",
-  "aadharBack",
-  "panFront",
-  "panBack",
-]);
-
 export function EmployeeAttendanceDetail({
   employeeId,
   notify,
@@ -126,7 +119,7 @@ export function EmployeeAttendanceDetail({
         api<{ documents: ApplicationDocumentMeta[] }>(`/api/employees/${employeeId}/documents`),
         api<{ agreements: CompanyAgreementDocument[] }>(`/api/employees/${employeeId}/company-agreements`),
       ]);
-      setDocuments(documentsResponse.documents.filter((item) => IDENTITY_DOCUMENT_TYPES.has(item.docType)));
+      setDocuments(documentsResponse.documents);
       setAgreements(agreementsResponse.agreements);
     } catch (cause) {
       setDocumentsError(cause instanceof Error ? cause.message : "Employee records could not be loaded.");
@@ -292,14 +285,14 @@ export function EmployeeAttendanceDetail({
                   )}
                 </section>
 
-                <section className="employee-profile-record-card" aria-labelledby="employee-identity-documents-title">
+                <section className="employee-profile-record-card" aria-labelledby="employee-application-documents-title">
                   <div className="employee-profile-card-heading">
                     <FileText size={18} aria-hidden="true" />
-                    <h3 id="employee-identity-documents-title">Identity documents</h3>
-                    <span> Aadhaar &amp; PAN</span>
+                    <h3 id="employee-application-documents-title">Application documents</h3>
+                    <span>All submitted documents</span>
                   </div>
                   {!allowDocumentViewing || !detail.canViewDocuments ? (
-                    <p className="employee-profile-private-note">Encrypted Aadhaar and PAN documents are restricted to the CEO.</p>
+                    <p className="employee-profile-private-note">Encrypted application documents are restricted to the CEO.</p>
                   ) : documentsLoading ? (
                     <LoadingState />
                   ) : documentsError ? (
@@ -345,7 +338,7 @@ export function EmployeeAttendanceDetail({
                       )}
                     </>
                   ) : (
-                    <p className="emp-docs-empty">No Aadhaar or PAN documents are attached to this employee record.</p>
+                    <p className="emp-docs-empty">No application documents are attached to this employee record.</p>
                   )}
                 </section>
 

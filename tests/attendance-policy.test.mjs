@@ -133,7 +133,7 @@ after(() => {
   }
 });
 
-test("Sunday check-in is rejected and no attendance record is inserted", async () => {
+test("Sunday check-in is permitted and the session can be completed", async () => {
   const sunday = "2026-11-01";
   const res = await request("/api/attendance/check-in", {
     jar: employeeJar,
@@ -143,16 +143,21 @@ test("Sunday check-in is rejected and no attendance record is inserted", async (
     testDate: sunday,
   });
 
-  assert.equal(res.status, 403);
-  const errMsg = res.payload.error || res.payload.message;
-  assert.match(errMsg, /Sunday.*weekly off/i);
+  assert.equal(res.status, 201);
+  assert.equal(res.payload.date, sunday);
 
-  // Verify no attendance record inserted
   const record = db.prepare("SELECT * FROM attendance_records WHERE attendance_date = ?").get(sunday);
-  assert.equal(record, undefined);
+  assert.ok(record);
+  await request("/api/attendance/check-out", {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: { reason: "workday_complete", workSummary: "Completed Sunday work and recorded the daily progress." },
+    testDate: sunday,
+  });
 });
 
-test("Second Saturday check-in is rejected and no attendance record is inserted", async () => {
+test("Second Saturday check-in is permitted and the session can be completed", async () => {
   const secondSat = "2026-11-14";
   const res = await request("/api/attendance/check-in", {
     jar: employeeJar,
@@ -162,12 +167,18 @@ test("Second Saturday check-in is rejected and no attendance record is inserted"
     testDate: secondSat,
   });
 
-  assert.equal(res.status, 403);
-  const errMsg = res.payload.error || res.payload.message;
-  assert.match(errMsg, /second Saturday.*weekly off/i);
+  assert.equal(res.status, 201);
+  assert.equal(res.payload.date, secondSat);
 
   const record = db.prepare("SELECT * FROM attendance_records WHERE attendance_date = ?").get(secondSat);
-  assert.equal(record, undefined);
+  assert.ok(record);
+  await request("/api/attendance/check-out", {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: { reason: "workday_complete", workSummary: "Completed Saturday work and recorded the daily progress." },
+    testDate: secondSat,
+  });
 });
 
 test("First Saturday check-in is permitted for working schedule", async () => {
@@ -243,7 +254,7 @@ test("Fourth Saturday check-in is permitted for working schedule", async () => {
   });
 });
 
-test("Company holiday check-in is rejected with configured holiday name", async () => {
+test("Company holiday check-in is permitted", async () => {
   // Choose a future Wednesday so this case remains valid as calendar time advances.
   const future = new Date(Date.now() + 21 * 24 * 60 * 60 * 1000);
   while (future.getUTCDay() !== 3) future.setUTCDate(future.getUTCDate() + 1);
@@ -267,12 +278,18 @@ test("Company holiday check-in is rejected with configured holiday name", async 
     testDate: holidayDate,
   });
 
-  assert.equal(res.status, 403);
-  const errMsg = res.payload.error || res.payload.message;
-  assert.match(errMsg, /company holiday.*Diwali/i);
+  assert.equal(res.status, 201);
+  assert.equal(res.payload.date, holidayDate);
 
   const record = db.prepare("SELECT * FROM attendance_records WHERE attendance_date = ?").get(holidayDate);
-  assert.equal(record, undefined);
+  assert.ok(record);
+  await request("/api/attendance/check-out", {
+    jar: employeeJar,
+    csrf: employeeCsrf,
+    method: "POST",
+    body: { reason: "workday_complete", workSummary: "Completed holiday work and recorded the daily progress." },
+    testDate: holidayDate,
+  });
 });
 
 test("Normal weekday check-in and check-out work end-to-end with duplicate protection", async () => {

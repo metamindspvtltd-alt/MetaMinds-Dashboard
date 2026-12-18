@@ -217,6 +217,7 @@ export function companyAgreementService({
         AND e.archived_at IS NULL
       ORDER BY e.full_name COLLATE NOCASE
     `).all();
+    const pendingAssignments = employees.filter((employee) => !hasCurrentAgreement(db, employee.id, now));
     const agreements = db.prepare(`
       SELECT a.id, a.employee_id AS employeeId, e.full_name AS employeeName,
              e.employee_id AS employeeCode, e.photo_url AS photoUrl, u.email, t.employment_type AS employmentType,
@@ -243,7 +244,7 @@ export function companyAgreementService({
     `).all()) {
       counts[agreementStatus(row, now)] += 1;
     }
-    return { status: 200, body: { templates, employees, agreements, counts } };
+    return { status: 200, body: { templates, employees, pendingAssignments, agreements, counts } };
   }
 
   if (method === "POST" && path === "/api/company-agreements/templates") {
