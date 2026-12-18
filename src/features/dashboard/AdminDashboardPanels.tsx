@@ -108,6 +108,19 @@ export function AdminLeaveCards({
 
   useEffect(() => {
     void loadLeaves();
+    const interval = window.setInterval(() => void loadLeaves(), 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void loadLeaves();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onVisibilityChange);
+    };
   }, [loadLeaves]);
 
   const relevantLeaves = useMemo(
