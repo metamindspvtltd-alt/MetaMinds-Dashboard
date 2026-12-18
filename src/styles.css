@@ -19544,6 +19544,10 @@ label.consent-row input[type="checkbox"] {
   cursor: pointer;
 }
 
+.applicant-list-details-static {
+  cursor: default;
+}
+
 .applicant-list-details-button span,
 .applicant-list-details-button strong,
 .applicant-list-details-button small {
