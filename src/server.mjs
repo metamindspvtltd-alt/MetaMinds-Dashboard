@@ -7267,7 +7267,7 @@ const server = createServer(async (req, res) => {
     serveStatic(req, res, url);
   } catch (error) {
     const status = error instanceof HttpError ? error.status : error instanceof URIError ? 400 : 500;
-    if (status >= 500) {
+    if (status >= 500 && !(error instanceof HttpError && status === 503)) {
       console.error("Request failed", {
         method: req.method,
         path: req.url?.split("?")[0],
