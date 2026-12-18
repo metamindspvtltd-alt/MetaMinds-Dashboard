@@ -651,43 +651,58 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                 </tr>
               </thead>
               <tbody>
-                {filteredRows.map((row) => (
+                {filteredRows.map((row) => {
+                  const isApproved = row.status === "approved";
+                  return (
                   <tr
                     key={row.id}
-                    className="table-row-interactive"
-                    onClick={() => setSelected(row)}
+                    className={isApproved ? undefined : "table-row-interactive"}
+                    onClick={isApproved ? undefined : () => setSelected(row)}
                   >
                     <td>
                       <div className="table-person applicant-table-person">
                         {row.photoUrl ? (
-                          <button
-                            type="button"
-                            className="applicant-list-photo-button"
-                            aria-label={`View ${row.name}'s profile photo`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setSelected(row);
-                              setApplicantPhotoOpen(true);
-                            }}
-                          >
+                          isApproved ? (
                             <UserAvatar user={{ name: row.name, photoUrl: row.photoUrl }} className="applicant-list-avatar" />
-                          </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="applicant-list-photo-button"
+                              aria-label={`View ${row.name}'s profile photo`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setSelected(row);
+                                setApplicantPhotoOpen(true);
+                              }}
+                            >
+                              <UserAvatar user={{ name: row.name, photoUrl: row.photoUrl }} className="applicant-list-avatar" />
+                            </button>
+                          )
                         ) : (
                           <UserAvatar user={{ name: row.name }} className="applicant-list-avatar" />
                         )}
-                        <button
-                          type="button"
-                          className="applicant-list-details-button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setSelected(row);
-                          }}
-                        >
-                          <span>
-                            <strong>{row.name}</strong>
-                            <small>{row.email}</small>
-                          </span>
-                        </button>
+                        {isApproved ? (
+                          <div className="applicant-list-details-button applicant-list-details-static">
+                            <span>
+                              <strong>{row.name}</strong>
+                              <small>{row.email}</small>
+                            </span>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="applicant-list-details-button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelected(row);
+                            }}
+                          >
+                            <span>
+                              <strong>{row.name}</strong>
+                              <small>{row.email}</small>
+                            </span>
+                          </button>
+                        )}
                       </div>
                     </td>
                     <td>
@@ -763,21 +778,24 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                             </button>
                           )
                         )}
-                        <button
-                          type="button"
-                          className="icon-button table-open"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setSelected(row);
-                          }}
-                          aria-label={`Open application for ${row.name}`}
-                        >
-                          <ArrowUpRight size={16} />
-                        </button>
+                        {!isApproved && (
+                          <button
+                            type="button"
+                            className="icon-button table-open"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelected(row);
+                            }}
+                            aria-label={`Open application for ${row.name}`}
+                          >
+                            <ArrowUpRight size={16} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
