@@ -755,7 +755,9 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                       {proj.description && <p className="tw-project-desc">{proj.description}</p>}
                       <div className="tw-project-progress-row">
                         <span>
-                          {proj.completedTasks}/{proj.totalTasks} tasks completed
+                          {proj.totalTasks > 0
+                            ? `${proj.completedTasks}/${proj.totalTasks} tasks completed`
+                            : "No linked tasks · mark completed when delivered"}
                           {proj.dueDate ? ` · Due ${formatDate(proj.dueDate)}` : ""}
                         </span>
                         <strong>{proj.progressPercent}%</strong>
@@ -1693,7 +1695,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
             <div className="modal-header">
               <div>
                 <h2 id="new-project-title">Create New Project</h2>
-                <p>Group assignments under a deliverable milestone and track real-time completion.</p>
+                <p>Track delivery with linked tasks, or update the project status manually when it is delivered.</p>
               </div>
               <button
                 type="button"
@@ -1785,6 +1787,10 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   </div>
                 </div>
               )}
+
+              <p className="tw-project-completion-note">
+                Projects with linked tasks complete automatically when every task is marked completed. Projects without linked tasks can be marked completed from the project card when delivery is done.
+              </p>
 
               <div className="checkout-modal-footer">
                 <button
