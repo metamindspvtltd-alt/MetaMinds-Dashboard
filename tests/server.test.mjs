@@ -329,7 +329,7 @@ assert.deepEqual(
   [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
   ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
@@ -996,6 +996,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
       body: {
         authorizedSignatory: "Synthetic Admin",
         designation: "Director",
+        approvalDate: "2026-10-15",
         signatureDataUrl: SAMPLE_PNG_DATA_URL,
       },
     },
@@ -1007,7 +1008,11 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
       jar: adminJar,
       csrf: adminCsrf,
       method: "POST",
-      body: { authorizedSignatory: "Synthetic Admin", designation: "Director" },
+      body: {
+        authorizedSignatory: "Synthetic Admin",
+        designation: "Director",
+        approvalDate: "2026-10-15",
+      },
     },
   );
   assert.equal(missingCompanySignature.status, 400);
@@ -1020,6 +1025,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
       body: {
         authorizedSignatory: "Synthetic Admin",
         designation: "Director",
+        approvalDate: "2026-10-15",
         signatureDataUrl: SAMPLE_PNG_DATA_URL,
       },
     },
@@ -1247,19 +1253,49 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(createdTeam.status, 201);
   const employeeRow = adminDb.prepare("SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = ?)").get("applicant@example.test");
   const leadRow = adminDb.prepare("SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = ?)").get("team-lead@example.test");
-  const updatedPosition = await request(`/api/employees/${employeeRow.id}/position`, {
+  const promotionCodeRequest = await request(`/api/employees/${employeeRow.id}/promotion-code`, {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
-    body: { position: "Senior Product Engineer" },
+    body: { employeeCode: "MM-PROMO-0001", position: "Senior Product Engineer" },
   });
-  assert.equal(updatedPosition.status, 200);
-  assert.equal(updatedPosition.payload.position, "Senior Product Engineer");
-  const deniedPositionUpdate = await request(`/api/employees/${employeeRow.id}/position`, {
+  assert.equal(promotionCodeRequest.status, 200);
+  const promotionMessage = [...smtpMessages].reverse()
+    .map((message) => message.match(/promotion confirmation code is (\d{6})/i))
+    .find(Boolean);
+  assert.ok(promotionMessage, "Expected the promotion confirmation code to be emailed to the administrator.");
+  const promotionCode = promotionMessage[1];
+  const incorrectPromotionCode = promotionCode === "000000" ? "000001" : "000000";
+  const invalidPromotion = await request(`/api/employees/${employeeRow.id}/promote`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { challengeId: promotionCodeRequest.payload.challengeId, code: incorrectPromotionCode },
+  });
+  assert.equal(invalidPromotion.status, 400);
+  assert.equal(
+    adminDb.prepare("SELECT position FROM employees WHERE id = ?").get(employeeRow.id).position,
+    "QA analyst",
+    "An incorrect email code must not change the employee's position.",
+  );
+  const confirmedPromotion = await request(`/api/employees/${employeeRow.id}/promote`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { challengeId: promotionCodeRequest.payload.challengeId, code: promotionCode },
+  });
+  assert.equal(confirmedPromotion.status, 200);
+  assert.equal(confirmedPromotion.payload.position, "Senior Product Engineer");
+  assert.equal(confirmedPromotion.payload.employeeCode, "MM-PROMO-0001");
+  assert.ok(
+    adminDb.prepare("SELECT COUNT(*) AS count FROM notifications WHERE category = 'promotion'").get().count >= 2,
+    "A confirmed promotion must notify every active employee and team lead.",
+  );
+  const deniedPositionUpdate = await request(`/api/employees/${employeeRow.id}/promotion-code`, {
     jar: employeeJar,
     csrf: employeeCsrf,
     method: "POST",
-    body: { position: "Unauthorized title change" },
+    body: { employeeCode: "MM-PROMO-0002", position: "Unauthorized title change" },
   });
   assert.equal(deniedPositionUpdate.status, 403);
   assert.equal(
@@ -1272,7 +1308,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     method: "POST",
     body: { position: " " },
   });
-  assert.equal(invalidPositionUpdate.status, 400);
+  assert.equal(invalidPositionUpdate.status, 409);
   const employeeAssignment = await request("/api/teams/assign", {
     jar: adminJar,
     csrf: adminCsrf,
@@ -1317,7 +1353,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   const assignedTasks = await request("/api/tasks", { jar: teamLeadJar });
   assert.ok(assignedTasks.payload.some((task) => task.id === taskCreate.payload.id && task.assigneeName === "Synthetic Employee"));
   const employeeTaskSession = await request("/api/auth/me", { jar: employeeJar });
-  const employeeTaskLogin = await loginWithAuthenticator({ jar: employeeJar, csrf: employeeTaskSession.payload.csrfToken, method: "POST", body: { identifier: approved.payload.employeeId, password: "Test-only replacement password 2468!" } });
+  const employeeTaskLogin = await loginWithAuthenticator({ jar: employeeJar, csrf: employeeTaskSession.payload.csrfToken, method: "POST", body: { identifier: "MM-PROMO-0001", password: "Test-only replacement password 2468!" } });
   assert.equal(employeeTaskLogin.status, 200);
   employeeCsrf = employeeTaskLogin.payload.csrfToken;
   const employeeTasks = await request("/api/tasks", { jar: employeeJar });

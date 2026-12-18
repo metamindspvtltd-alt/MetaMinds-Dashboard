@@ -132,6 +132,7 @@ export function companyAgreementService({
   notifyUser,
   fail,
   timestamp,
+  validDate,
 }) {
   const employeeAgreementDetailMatch = path.match(/^\/api\/me\/agreements\/(\d+)$/);
   const employeeAgreementSubmitMatch = path.match(/^\/api\/me\/agreements\/(\d+)\/submit$/);
@@ -428,6 +429,7 @@ export function companyAgreementService({
     if (!designation || designation.length > 120) {
       fail(400, "Enter the signatory designation (up to 120 characters).");
     }
+    const approvalDate = validDate(body.approvalDate, "Approval date");
     let signature;
     try {
       signature = validateUploadedDataUrl(body.signatureDataUrl, {
@@ -443,7 +445,13 @@ export function companyAgreementService({
     }
 
     const now = timestamp();
-    const approval = { authorizedSignatory, designation, signatureDataUrl: signature.dataUrl, approvedAt: now };
+    const approval = {
+      authorizedSignatory,
+      designation,
+      approvalDate,
+      signatureDataUrl: signature.dataUrl,
+      approvedAt: now,
+    };
     withTransaction(() => {
       const result = db.prepare(`
         UPDATE employee_agreements

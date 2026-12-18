@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
@@ -7,7 +7,6 @@ import {
   FileCheck2,
   FileUp,
   Hourglass,
-  Eye,
   Search,
   Send,
   ShieldCheck,
@@ -21,7 +20,6 @@ import { LoadingState } from "../../components/ui/LoadingState";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 import { CompanyAgreementDialog } from "./CompanyAgreementDialog";
-import { toViewOnlyPdfUrl } from "../../components/ui/DocumentPreview";
 
 type EmploymentType = "employee" | "intern";
 type AgreementStatus = "pending" | "sent" | "submitted" | "done" | "expired";
@@ -122,107 +120,6 @@ const statusLabels: Record<AgreementStatus, string> = {
   expired: "Expired",
 };
 
-type AgreementPreviewDetail = {
-  template: { originalName: string; dataUrl: string };
-  response: { signatureDataUrl: string; fullName: string } | null;
-  approval: { authorizedSignatory: string; designation: string; signatureDataUrl: string } | null;
-};
-
-function AgreementPreviewPanel({
-  agreement,
-  onOpen,
-}: {
-  agreement: AgreementRow | null;
-  onOpen: (agreement: AgreementRow) => void;
-}) {
-  const [detail, setDetail] = useState<AgreementPreviewDetail | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const pdfPreview = useMemo(
-    () => detail ? toViewOnlyPdfUrl(detail.template.dataUrl) : null,
-    [detail?.template.dataUrl],
-  );
-
-  useEffect(() => {
-    if (!agreement) {
-      setDetail(null);
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    setError("");
-    setDetail(null);
-    api<AgreementPreviewDetail>(`/api/employees/${agreement.employeeId}/agreements/${agreement.id}`)
-      .then((result) => {
-        if (active) setDetail(result);
-      })
-      .catch((cause) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Could not load the agreement preview.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [agreement?.employeeId, agreement?.id]);
-
-  useEffect(() => {
-    if (!pdfPreview?.isBlob) return;
-    return () => URL.revokeObjectURL(pdfPreview.previewUrl.split("#", 1)[0]);
-  }, [pdfPreview]);
-
-  if (!agreement) {
-    return (
-      <aside className="agreement-preview-side panel">
-        <EmptyState title="Select an agreement" detail="Choose a team member to preview their agreement." icon={<Eye size={22} />} />
-      </aside>
-    );
-  }
-
-  return (
-    <aside className="agreement-preview-side panel" aria-label={`${agreement.employeeName} agreement preview`}>
-      <div className="agreement-preview-side-heading">
-        <div>
-          <span className="agreement-section-kicker">AGREEMENT PREVIEW</span>
-          <h3>{agreement.employeeName}</h3>
-          <p>{agreement.position} · {agreement.department || "Department not set"}</p>
-        </div>
-        <span className={`agreement-status-pill agreement-status-${agreement.status}`}>
-          {statusLabels[agreement.status]}
-        </span>
-      </div>
-      <div className="agreement-preview-file-chip">
-        <FileCheck2 size={14} aria-hidden="true" />
-        <span>{agreement.templateName} · v{agreement.templateVersion}</span>
-      </div>
-      {loading ? (
-        <div className="agreement-preview-side-loading">Loading secure preview…</div>
-      ) : error ? (
-        <p className="agreement-preview-side-error" role="alert">{error}</p>
-      ) : detail && pdfPreview ? (
-        <iframe src={pdfPreview.previewUrl} title={`${agreement.employeeName} agreement preview`} />
-      ) : null}
-      {detail?.response?.signatureDataUrl && (
-        <div className="agreement-preview-signature">
-          <strong>Employee signature</strong>
-          <img src={detail.response.signatureDataUrl} alt={`${agreement.employeeName}'s signature`} />
-        </div>
-      )}
-      {detail?.approval && (
-        <div className="agreement-preview-approval">
-          <strong>{detail.approval.authorizedSignatory}</strong>
-          <span>{detail.approval.designation}</span>
-        </div>
-      )}
-      <Button type="button" className="agreement-preview-side-action" onClick={() => onOpen(agreement)}>
-        <Eye size={16} aria-hidden="true" />
-        {agreement.reviewStatus === "submitted" ? "Review and approve" : "Open agreement"}
-      </Button>
-    </aside>
-  );
-}
-
 export function AgreementsPage({ notify }: { notify: NotifyFn }) {
   const [data, setData] = useState<AgreementsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -232,7 +129,6 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
   const [assignBusy, setAssignBusy] = useState(false);
   const [agreementQuery, setAgreementQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | AgreementStatus>("all");
-  const [selectedAgreementId, setSelectedAgreementId] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const assignmentSectionRef = useRef<HTMLDetailsElement>(null);
   const [previewAgreement, setPreviewAgreement] = useState<AgreementRow | null>(null);
@@ -261,10 +157,6 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
       .toLowerCase()
       .includes(agreementQuery.trim().toLowerCase()),
   );
-  const selectedAgreement = filteredAgreements.find((agreement) => agreement.id === selectedAgreementId)
-    ?? filteredAgreements[0]
-    ?? null;
-
   function chooseFiles(files: FileList | null) {
     const selected = Array.from(files ?? []);
     if (selected.length !== 2) {
@@ -354,7 +246,6 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
           agreements: current.agreements.filter((agreement) => agreement.id !== confirmDeleteAgreement.id),
         }
         : current);
-      setSelectedAgreementId((current) => current === confirmDeleteAgreement.id ? null : current);
       setPreviewAgreement((current) => current?.id === confirmDeleteAgreement.id ? null : current);
       notify(`${confirmDeleteAgreement.employeeName}'s agreement was deleted.`);
       setConfirmDeleteAgreement(null);
@@ -553,7 +444,6 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
                   <th>Agreement</th>
                   <th>Status</th>
                   <th>Updated</th>
-                  <th><span className="sr-only">Select</span></th>
                   <th><span className="sr-only">Delete</span></th>
                 </tr>
               </thead>
@@ -561,11 +451,14 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
                 {filteredAgreements.map((agreement) => (
                   <tr
                     key={agreement.id}
-                    className={selectedAgreement?.id === agreement.id ? "agreement-row-selected" : undefined}
-                    onClick={() => setSelectedAgreementId(agreement.id)}
                   >
                     <td>
-                      <div className="agreement-employee-cell">
+                      <button
+                        type="button"
+                        className="agreement-employee-cell agreement-profile-open"
+                        aria-label={`Open ${agreement.employeeName}'s agreement`}
+                        onClick={() => setPreviewAgreement(agreement)}
+                      >
                         <UserAvatar
                           user={{ name: agreement.employeeName, photoUrl: agreement.photoUrl }}
                           className="agreement-employee-avatar"
@@ -574,7 +467,7 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
                           <strong>{agreement.employeeName}</strong>
                           <small>{agreement.position} · {agreement.employeeCode}</small>
                         </div>
-                      </div>
+                      </button>
                     </td>
                     <td>
                       <strong>{typeLabel(agreement.employmentType)}</strong>
@@ -595,20 +488,6 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
                           : agreement.status === "pending"
                             ? `Due ${dateLabel(agreement.dueAt)}`
                             : dateLabel(agreement.dueAt)}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="agreement-preview-button"
-                        aria-label={`Select ${agreement.employeeName}'s agreement for preview`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setSelectedAgreementId(agreement.id);
-                        }}
-                      >
-                        <Eye size={16} aria-hidden="true" />
-                        <span className="sr-only">Select</span>
-                      </button>
                     </td>
                     <td>
                       <button
@@ -639,10 +518,6 @@ export function AgreementsPage({ notify }: { notify: NotifyFn }) {
           />
         )}
       </section>
-      <AgreementPreviewPanel
-        agreement={selectedAgreement}
-        onOpen={(agreement) => setPreviewAgreement(agreement)}
-      />
       </div>
       {previewAgreement && (
         <CompanyAgreementDialog

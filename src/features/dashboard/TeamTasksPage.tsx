@@ -26,6 +26,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { UserAvatar } from "../../components/ui/UserAvatar";
+import { DailyWorkReportsView } from "../attendance/DailyWorkReportsView";
 
 type TeamTask = {
   id: number;
@@ -841,6 +842,16 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
         )}
         </section>
       </div>
+      <section className="team-work-reports-section">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">DAILY WORK REPORTS</p>
+            <h2>Daily work reports</h2>
+            <p>Review submitted employee work summaries and automatic checkout reports.</p>
+          </div>
+        </div>
+        <DailyWorkReportsView user={user} notify={notify} />
+      </section>
     </div>
   );
 }

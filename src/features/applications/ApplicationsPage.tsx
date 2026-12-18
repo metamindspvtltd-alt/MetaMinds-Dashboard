@@ -431,6 +431,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   }
 
   const activeInviteCount = invitations.filter((row) => row.status === "active").length;
+  const pendingInvitations = invitations.filter((row) => row.status === "active");
 
   return (
     <div className="page-content apps-modern-page">
@@ -513,11 +514,11 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
         <div className="panel-heading">
           <div>
             <h2>Candidate invitations</h2>
-            <p>Active links can be revoked before they are used.</p>
+            <p>Only invitations awaiting candidate registration are shown.</p>
           </div>
           <span className="count-chip">{activeInviteCount} active</span>
         </div>
-        {invitations.length ? (
+        {pendingInvitations.length ? (
           <div className="table-scroll">
             <table>
               <thead>
@@ -531,7 +532,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                 </tr>
               </thead>
               <tbody>
-                {invitations.map((row) => (
+                {pendingInvitations.map((row) => (
                   <tr key={row.id}>
                     <td>
                       <div className="employee-cell-with-avatar">
@@ -594,7 +595,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
             </table>
           </div>
         ) : (
-          <EmptyState title="No candidate invitations yet" detail="After an interview, use Invite candidate to send a private registration link." icon={<UserPlus size={22} />} />
+          <EmptyState title="No pending candidate invitations" detail="Registered, expired, and revoked invitations are not shown here." icon={<UserPlus size={22} />} />
         )}
       </section>
 

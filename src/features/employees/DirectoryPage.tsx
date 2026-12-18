@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from "react";
-import { Check, Pencil, Search, ShieldAlert, ShieldCheck, Trash2, UserPlus, Users, X } from "lucide-react";
+import { ArrowUpRight, Search, ShieldAlert, ShieldCheck, Trash2, UserPlus, Users, X } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
 import { api, shortEmployeeId } from "../../services/api";
 import { sendEmailJsFromBrowser, type EmailJsBrowserRelay } from "../../services/emailjsRelay";
@@ -44,12 +44,16 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const [creatingTeam, setCreatingTeam] = useState(false);
   const [assigningAccess, setAssigningAccess] = useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
-  const [editingPositionEmployeeId, setEditingPositionEmployeeId] = useState<number | null>(null);
-  const [positionDraft, setPositionDraft] = useState("");
-  const [savingPositionEmployeeId, setSavingPositionEmployeeId] = useState<number | null>(null);
   const [confirmRestrictEmployeeId, setConfirmRestrictEmployeeId] = useState<number | null>(null);
   const [restrictBusyEmployeeId, setRestrictBusyEmployeeId] = useState<number | null>(null);
   const [pendingEmployeeDeleteId, setPendingEmployeeDeleteId] = useState<number | null>(null);
+  const [promotingEmployeeId, setPromotingEmployeeId] = useState<number | null>(null);
+  const [promotionPosition, setPromotionPosition] = useState("");
+  const [promotionEmployeeCode, setPromotionEmployeeCode] = useState("");
+  const [promotionChallengeId, setPromotionChallengeId] = useState<number | null>(null);
+  const [promotionCode, setPromotionCode] = useState("");
+  const [promotionBusy, setPromotionBusy] = useState(false);
+  const [promotionError, setPromotionError] = useState("");
   const [directorySection, setDirectorySection] = useState<"current" | "restricted" | "archived">("current");
 
   const load = useCallback(async () => {
@@ -91,6 +95,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     (user.role === "team_lead" && restrictedCount > 0);
   const employeeToRestrict = rows.find((row) => row.id === confirmRestrictEmployeeId);
   const employeeToDelete = rows.find((row) => row.id === pendingEmployeeDeleteId);
+  const employeeToPromote = rows.find((row) => row.id === promotingEmployeeId);
 
   const assignablePeople = useMemo(
     () => rows.filter((person) => person.role !== "ceo" && !person.restrictedAt && !person.archivedAt),
@@ -152,43 +157,84 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     }
   }
 
-  function editPosition(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
+  function openPromotion(event: MouseEvent<HTMLButtonElement>, person: (typeof rows)[number]) {
     event.stopPropagation();
-    setEditingPositionEmployeeId(person.id);
-    setPositionDraft(person.position);
+    setPromotingEmployeeId(person.id);
+    setPromotionPosition("");
+    setPromotionEmployeeCode("");
+    setPromotionChallengeId(null);
+    setPromotionCode("");
+    setPromotionError("");
   }
 
-  function cancelPositionEdit(event: MouseEvent<HTMLButtonElement>) {
-    event.stopPropagation();
-    setEditingPositionEmployeeId(null);
-    setPositionDraft("");
+  function closePromotion() {
+    if (promotionBusy) return;
+    setPromotingEmployeeId(null);
+    setPromotionChallengeId(null);
+    setPromotionCode("");
+    setPromotionError("");
   }
 
-  async function savePosition(event: FormEvent, person: (typeof rows)[number]) {
+  async function sendPromotionCode(event: FormEvent) {
     event.preventDefault();
-    event.stopPropagation();
-    const position = positionDraft.trim().replace(/\s+/g, " ");
-    if (position.length < 2 || position.length > 120) {
-      notify("Position must be 2–120 characters.", "error");
-      return;
-    }
-
-    setSavingPositionEmployeeId(person.id);
+    if (!employeeToPromote || promotionBusy) return;
+    setPromotionBusy(true);
+    setPromotionError("");
     try {
-      await api<{ ok: boolean; position: string }>(`/api/employees/${person.id}/position`, {
+      const result = await api<{
+        ok: boolean;
+        challengeId: number;
+        emailSent: boolean;
+        browserRelay?: EmailJsBrowserRelay | null;
+      }>(`/api/employees/${employeeToPromote.id}/promotion-code`, {
         method: "POST",
-        body: JSON.stringify({ position }),
+        body: JSON.stringify({
+          employeeCode: promotionEmployeeCode.trim(),
+          position: promotionPosition.trim(),
+        }),
       });
-      setRows((current) =>
-        current.map((row) => row.id === person.id ? { ...row, position } : row),
-      );
-      setEditingPositionEmployeeId(null);
-      setPositionDraft("");
-      notify(`${person.name}'s position was updated.`);
+      if (!result.emailSent && result.browserRelay) {
+        await sendEmailJsFromBrowser(result.browserRelay);
+      } else if (!result.emailSent) {
+        throw new Error("The confirmation email could not be delivered.");
+      }
+      setPromotionChallengeId(result.challengeId);
+      notify("Promotion confirmation code sent to the administrator's registered email.");
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Unable to update position.", "error");
+      const message = error instanceof Error ? error.message : "Could not send the promotion confirmation code.";
+      setPromotionError(message);
+      notify(message, "error");
     } finally {
-      setSavingPositionEmployeeId(null);
+      setPromotionBusy(false);
+    }
+  }
+
+  async function confirmPromotion(event: FormEvent) {
+    event.preventDefault();
+    if (!employeeToPromote || !promotionChallengeId || promotionBusy) return;
+    setPromotionBusy(true);
+    setPromotionError("");
+    try {
+      const result = await api<{ ok: boolean; employeeCode: string; position: string }>(
+        `/api/employees/${employeeToPromote.id}/promote`,
+        {
+          method: "POST",
+          body: JSON.stringify({ challengeId: promotionChallengeId, code: promotionCode }),
+        },
+      );
+      setRows((current) => current.map((row) => row.id === employeeToPromote.id
+        ? { ...row, employeeId: result.employeeCode, position: result.position }
+        : row));
+      window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
+      setPromotingEmployeeId(null);
+      setPromotionChallengeId(null);
+      notify(`${employeeToPromote.name} was promoted to ${result.position}. Employees have been notified.`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not confirm the promotion.";
+      setPromotionError(message);
+      notify(message, "error");
+    } finally {
+      setPromotionBusy(false);
     }
   }
 
@@ -237,46 +283,25 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     }
   }
 
-  async function removeRestrictedEmployeeData(scope: "documents" | "profile") {
+  async function archiveRestrictedEmployee() {
     const person = rows.find((row) => row.id === pendingEmployeeDeleteId);
     if (!person) return;
     setRestrictBusyEmployeeId(person.id);
     try {
-      if (scope === "documents") {
-        const result = await api<{ ok: boolean; documentsRemoved: number }>(
-          `/api/employees/${person.id}/documents`,
-          { method: "DELETE" },
-        );
-        setPendingEmployeeDeleteId(null);
-        window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
-        notify(
-          result.documentsRemoved
-            ? `Removed ${result.documentsRemoved} uploaded document(s). The restricted employee profile and operational history remain.`
-            : "No uploaded documents were found. The employee profile and restricted access remain unchanged.",
-        );
-        return;
-      }
-
-      const result = await api<{ ok: boolean; archivedAt: string }>(
+      const result = await api<{ ok: boolean; archivedAt: string; kycDocumentsRemoved: number }>(
         `/api/employees/${person.id}/archive`,
         { method: "POST", body: JSON.stringify({}) },
       );
       setRows((current) => current.map((row) => row.id === person.id
-        ? {
-          ...row,
-          name: "Former Employee",
-          position: "Archived",
-          department: null,
-          team: null,
-          photoUrl: null,
-          archivedAt: result.archivedAt,
-        }
+        ? { ...row, archivedAt: result.archivedAt }
         : row));
       setPendingEmployeeDeleteId(null);
       setSelectedEmployeeId(null);
       setDirectorySection("archived");
       window.dispatchEvent(new CustomEvent("metaminds:dashboard-updated"));
-      notify("The active profile, login credentials, and uploaded documents were removed. Anonymized operational history was retained.");
+      notify(
+        `Portal access remains blocked. Archived profile, operational history, and agreements were retained; ${result.kycDocumentsRemoved} KYC document(s) were removed.`,
+      );
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to remove the selected employee data.", "error");
     } finally {
@@ -510,7 +535,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
         {loading ? (
           <LoadingState />
         ) : sectionRows.length ? (
-          <div className="table-scroll">
+          <div className="table-scroll directory-table-scroll">
             <table className="directory-table">
               <thead>
                 <tr>
@@ -553,65 +578,26 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                     <td className="muted-cell">{person.employeeId}</td>
                     <td className="capitalize">{person.employmentType}</td>
                     <td className="directory-position-cell">
-                      {editingPositionEmployeeId === person.id ? (
-                        <form
-                          className="directory-position-form"
-                          aria-label={`Update position for ${person.name}`}
-                          onClick={(event) => event.stopPropagation()}
-                          onSubmit={(event) => { void savePosition(event, person); }}
+                      <span className="directory-position-display">
+                        <span
+                          className="directory-position-name"
+                          data-tooltip={person.position || "Position not set"}
+                          title={person.position || "Position not set"}
                         >
-                          <input
-                            autoFocus
-                            required
-                            minLength={2}
-                            maxLength={120}
-                            aria-label={`Position for ${person.name}`}
-                            value={positionDraft}
-                            onChange={(event) => setPositionDraft(event.target.value)}
-                          />
-                          <span className="directory-position-actions">
-                            <button
-                              type="submit"
-                              className="directory-position-action is-save"
-                              aria-label={`Save position for ${person.name}`}
-                              disabled={savingPositionEmployeeId === person.id}
-                            >
-                              <Check size={15} />
-                            </button>
-                            <button
-                              type="button"
-                              className="directory-position-action"
-                              aria-label={`Cancel position edit for ${person.name}`}
-                              onClick={cancelPositionEdit}
-                              disabled={savingPositionEmployeeId === person.id}
-                            >
-                              <X size={15} />
-                            </button>
-                          </span>
-                        </form>
-                      ) : (
-                        <span className="directory-position-display">
-                          <span
-                            className="directory-position-name"
-                            data-tooltip={person.position || "Position not set"}
-                            title={person.position || "Position not set"}
-                          >
-                            {person.position || "—"}
-                          </span>
-                          {user.role === "ceo" && person.role !== "ceo" && (
-                            <button
-                              type="button"
-                              className="directory-position-action"
-                              aria-label={`Edit position for ${person.name}`}
-                              title="Edit position"
-                              onClick={(event) => editPosition(event, person)}
-                              disabled={savingPositionEmployeeId !== null}
-                            >
-                              <Pencil size={14} />
-                            </button>
-                          )}
+                          {person.position || "—"}
                         </span>
-                      )}
+                        {user.role === "ceo" && person.role !== "ceo" && !person.archivedAt && !person.restrictedAt && (
+                          <button
+                            type="button"
+                            className="directory-promote-button"
+                            aria-label={`Promote ${person.name}`}
+                            title="Promote employee"
+                            onClick={(event) => openPromotion(event, person)}
+                          >
+                            <ArrowUpRight size={14} /> Promote
+                          </button>
+                        )}
+                      </span>
                     </td>
                     <td
                       className="directory-department-cell"
@@ -640,8 +626,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                               type="button"
                               className="inline-link is-danger-link directory-delete-button"
                               disabled={restrictBusyEmployeeId !== null}
-                              aria-label={`Delete employee data for ${person.name}`}
-                              title="Choose whether to delete uploaded documents or remove the profile and documents"
+                              aria-label={`Archive employee ${person.name}`}
+                              title="Archive employee and remove KYC documents"
                               onClick={(event) => {
                                 event.stopPropagation();
                                 setPendingEmployeeDeleteId(person.id);
@@ -685,8 +671,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
               directorySection === "current"
                 ? "Applications create employee records only after authorized approval."
                 : directorySection === "restricted"
-                ? "Restricted employees appear here until you remove their uploaded documents or anonymize their profile."
-                : "Archived employees remain as anonymized references for operational history."
+                ? "Restricted employees appear here until you archive their profile."
+                : "Archived employees remain available to administrators with their operational and agreement history."
             }
             icon={<Users size={22} />}
           />
@@ -762,18 +748,18 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
             className="modal-card employee-action-modal employee-delete-modal"
             role="dialog"
             aria-modal="true"
-            aria-labelledby="employee-delete-title"
+            aria-labelledby="employee-archive-title"
             aria-describedby="employee-delete-description"
           >
             <div className="modal-heading">
               <div>
                 <p className="eyebrow">RESTRICTED EMPLOYEE</p>
-                <h2 id="employee-delete-title">Remove data for {employeeToDelete.name}?</h2>
+                <h2 id="employee-archive-title">Archive {employeeToDelete.name}?</h2>
               </div>
               <button
                 type="button"
                 className="icon-button"
-                aria-label="Cancel employee data removal"
+                aria-label="Cancel employee archive"
                 disabled={restrictBusyEmployeeId === employeeToDelete.id}
                 onClick={() => setPendingEmployeeDeleteId(null)}
               >
@@ -781,32 +767,9 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
               </button>
             </div>
             <p id="employee-delete-description" className="employee-action-description">
-              Choose what to remove. Portal access remains restricted.
+              The restricted account will be hidden from regular company interfaces. The employee profile,
+              operational history, and accepted agreements will be retained; only KYC documents will be removed.
             </p>
-            <button
-              type="button"
-              className="employee-delete-choice"
-              disabled={restrictBusyEmployeeId === employeeToDelete.id}
-              onClick={() => void removeRestrictedEmployeeData("documents")}
-            >
-              <span className="employee-delete-choice-icon"><Trash2 size={17} aria-hidden="true" /></span>
-              <span>
-                <strong>{restrictBusyEmployeeId === employeeToDelete.id ? "Removing…" : "Remove documents only"}</strong>
-                <small>Delete uploaded academic and KYC documents. Keep the employee profile and restricted account.</small>
-              </span>
-            </button>
-            <button
-              type="button"
-              className="employee-delete-choice is-destructive"
-              disabled={restrictBusyEmployeeId === employeeToDelete.id}
-              onClick={() => void removeRestrictedEmployeeData("profile")}
-            >
-              <span className="employee-delete-choice-icon"><Trash2 size={17} aria-hidden="true" /></span>
-              <span>
-                <strong>{restrictBusyEmployeeId === employeeToDelete.id ? "Removing…" : "Remove profile and documents"}</strong>
-                <small>Remove identity, contact details, photo, credentials, application data, and documents from the active database. Anonymized attendance, leave, payroll, tasks, and audit history remain; an encrypted profile copy stays in the archive database.</small>
-              </span>
-            </button>
             <div className="employee-action-footer">
               <Button
                 type="button"
@@ -816,7 +779,121 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
               >
                 Cancel
               </Button>
+              <Button
+                type="button"
+                disabled={restrictBusyEmployeeId === employeeToDelete.id}
+                onClick={() => void archiveRestrictedEmployee()}
+              >
+                <Trash2 size={15} />
+                {restrictBusyEmployeeId === employeeToDelete.id ? "Archiving…" : "Archive employee"}
+              </Button>
             </div>
+          </section>
+        </div>
+      )}
+      {employeeToPromote && (
+        <div
+          className="modal-backdrop employee-action-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !promotionBusy) closePromotion();
+          }}
+        >
+          <section
+            className="modal-card employee-action-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="employee-promotion-title"
+          >
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">EMPLOYEE PROMOTION</p>
+                <h2 id="employee-promotion-title">Promote {employeeToPromote.name}</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close promotion"
+                disabled={promotionBusy}
+                onClick={closePromotion}
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <p className="employee-action-description">
+              Enter the new position and employee ID. A confirmation code will be sent to the administrator’s registered email.
+            </p>
+            {!promotionChallengeId ? (
+              <form className="employee-promotion-form" onSubmit={(event) => void sendPromotionCode(event)}>
+                <label>
+                  <span>New position</span>
+                  <input
+                    value={promotionPosition}
+                    maxLength={120}
+                    minLength={2}
+                    required
+                    onChange={(event) => setPromotionPosition(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>New employee ID</span>
+                  <input
+                    value={promotionEmployeeCode}
+                    maxLength={40}
+                    minLength={2}
+                    pattern="[A-Za-z0-9][A-Za-z0-9._-]{1,39}"
+                    required
+                    onChange={(event) => setPromotionEmployeeCode(event.target.value)}
+                  />
+                </label>
+                {promotionError && <p className="form-error-banner" role="alert">{promotionError}</p>}
+                <div className="employee-action-footer">
+                  <Button type="button" variant="secondary" disabled={promotionBusy} onClick={closePromotion}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={promotionBusy}>
+                    {promotionBusy ? "Sending code…" : "Send confirmation code"}
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <form className="employee-promotion-form" onSubmit={(event) => void confirmPromotion(event)}>
+                <p className="employee-action-description">
+                  Enter the 6-digit code sent to the administrator’s registered email. The code expires in 10 minutes.
+                </p>
+                <label>
+                  <span>Confirmation code</span>
+                  <input
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    minLength={6}
+                    value={promotionCode}
+                    required
+                    onChange={(event) => setPromotionCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  />
+                </label>
+                {promotionError && <p className="form-error-banner" role="alert">{promotionError}</p>}
+                <div className="employee-action-footer">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={promotionBusy}
+                    onClick={() => {
+                      setPromotionChallengeId(null);
+                      setPromotionCode("");
+                      setPromotionError("");
+                    }}
+                  >
+                    Request new code
+                  </Button>
+                  <Button type="submit" disabled={promotionBusy || promotionCode.length !== 6}>
+                    {promotionBusy ? "Confirming…" : "Confirm promotion"}
+                  </Button>
+                </div>
+              </form>
+            )}
           </section>
         </div>
       )}
@@ -826,6 +903,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
           notify={notify}
           onClose={() => setSelectedEmployeeId(null)}
           onEmployeeChange={setSelectedEmployeeId}
+          allowDocumentViewing
         />
       )}
     </div>

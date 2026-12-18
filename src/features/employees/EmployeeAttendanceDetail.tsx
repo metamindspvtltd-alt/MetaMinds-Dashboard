@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CalendarPlus,
   ChevronLeft,
@@ -6,14 +6,12 @@ import {
   FileText,
   FileCheck2,
   MoreHorizontal,
-  Search,
   ShieldCheck,
   X,
 } from "lucide-react";
 import type { ApplicationDocumentMeta, ApplicationDocumentType } from "../../types";
-import { api, durationLabel, formatDate, formatTime } from "../../services/api";
+import { api, durationLabel } from "../../services/api";
 import { CustomMonthPicker } from "../../components/ui/CustomMonthPicker";
-import { CustomSelect } from "../../components/ui/CustomSelect";
 import {
   APPLICATION_DOC_LABELS,
   applicationDocumentTitle,
@@ -64,22 +62,6 @@ type DetailStats = {
   absent: number;
 };
 
-type DetailDay = {
-  date: string;
-  status: "upcoming" | "day_off" | "absent" | "no_clock_out" | "overtime" | "present";
-  policyReason: string;
-  holidayName: string | null;
-  clockIn: string | null;
-  clockOut: string | null;
-  durationMinutes: number | null;
-  timeline: {
-    workingMinutes: number;
-    breakMinutes: number;
-    overtimeMinutes: number;
-    dayOffMinutes: number;
-  };
-};
-
 type DetailResponse = {
   employee: DetailEmployee;
   canViewDocuments?: boolean;
@@ -91,7 +73,6 @@ type DetailResponse = {
   employeeIndex: number;
   visibleEmployeeCount: number;
   stats: { current: DetailStats; previous: DetailStats };
-  days: DetailDay[];
 };
 
 function roleLabel(employee: DetailEmployee) {
@@ -116,230 +97,21 @@ function comparisonParts(current: number, previous: number, minutes = false) {
   return { prefix: minutes ? "0m" : "0", suffix: "vs last month", tone: "zero" as const };
 }
 
-function formatDayLabel(date: string, today: string) {
-  if (date === today) return "Today";
-  return new Intl.DateTimeFormat("en-IN", {
-    weekday: "long",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(`${date}T00:00:00Z`));
-}
-
-function localMinutesOfDay(iso: string | null | undefined, timezone: string): number | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: timezone || "Asia/Kolkata",
-  }).formatToParts(date);
-  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
-  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
-  return hour * 60 + minute;
-}
-
-function formatMinClock(totalMin: number): string {
-  const clamped = ((Math.round(totalMin) % 1440) + 1440) % 1440;
-  const h = Math.floor(clamped / 60);
-  const m = clamped % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-}
-
-function Timeline({ day, timezone }: { day: DetailDay; timezone: string }) {
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const axisLabels = ["00:00", "06:00", "12:00", "18:00", "24:00"];
-  const axisStart = 0;
-  const axisSpan = 24 * 60;
-
-  const toPct = (mins: number) => Math.max(0, Math.min(100, ((mins - axisStart) / axisSpan) * 100));
-
-  type PositionedSegment = {
-    key: string;
-    label: string;
-    className: string;
-    leftPct: number;
-    widthPct: number;
-    durationMins: number;
-    timeRange: string;
-    capStart?: boolean;
-    capEnd?: boolean;
-  };
-
-  const bars: PositionedSegment[] = [];
-
-  if (day.status === "day_off") {
-    const label = day.holidayName
-      ? `Holiday · ${day.holidayName}`
-      : day.policyReason === "sunday"
-      ? "Sunday weekly off"
-      : "Second Saturday off";
-    bars.push({
-      key: "day-off",
-      label,
-      className: day.holidayName ? "img4-seg-holiday" : "img4-seg-dayoff",
-      leftPct: 0,
-      widthPct: 100,
-      durationMins: day.timeline.dayOffMinutes || 480,
-      timeRange: "Full day off",
-    });
-  } else if (day.clockIn) {
-    const inMinRaw = localMinutesOfDay(day.clockIn, timezone) ?? axisStart;
-    const workStartMin = inMinRaw;
-
-    const totalWork = Math.max(0, day.timeline.workingMinutes);
-    const breakMins = Math.max(0, day.timeline.breakMinutes);
-    const overtimeMins = Math.max(0, day.timeline.overtimeMinutes);
-    const regularWork = Math.max(0, totalWork - overtimeMins);
-
-    if (regularWork > 0 || !day.clockOut) {
-      const regSpan = Math.max(0, regularWork);
-      if (breakMins > 0 && regSpan > 40) {
-        const firstHalf = Math.round(regSpan * 0.52);
-        const secondHalf = Math.max(0, regSpan - firstHalf);
-        const w1Start = workStartMin;
-        const w1End = w1Start + firstHalf;
-        const bEnd = w1End + breakMins;
-        const w2End = bEnd + secondHalf;
-
-        const l1 = toPct(w1Start);
-        const r1 = toPct(w1End);
-        bars.push({
-          key: "work-1",
-          label: "Working time",
-          className: "img4-seg-working",
-          leftPct: l1,
-          widthPct: Math.max(4, r1 - l1),
-          durationMins: firstHalf,
-          timeRange: `${formatMinClock(w1Start)} – ${formatMinClock(w1End)}`,
-          capStart: true,
-        });
-
-        const lb = r1;
-        const rb = toPct(bEnd);
-        bars.push({
-          key: "break",
-          label: "Break",
-          className: "img4-seg-break",
-          leftPct: lb,
-          widthPct: Math.max(2.5, rb - lb),
-          durationMins: breakMins,
-          timeRange: `${formatMinClock(w1End)} – ${formatMinClock(bEnd)}`,
-        });
-
-        const l2 = rb;
-        const r2 = toPct(w2End);
-        bars.push({
-          key: "work-2",
-          label: "Working time",
-          className: "img4-seg-working",
-          leftPct: l2,
-          widthPct: Math.max(4, r2 - l2),
-          durationMins: secondHalf,
-          timeRange: `${formatMinClock(bEnd)} – ${formatMinClock(w2End)}`,
-          capEnd: overtimeMins === 0,
-        });
-
-        if (overtimeMins > 0) {
-          const otEnd = w2End + overtimeMins;
-          const lot = r2;
-          const rot = toPct(otEnd);
-          bars.push({
-            key: "overtime",
-            label: "Over time",
-            className: "img4-seg-overtime",
-            leftPct: lot,
-            widthPct: Math.max(3, rot - lot),
-            durationMins: overtimeMins,
-            timeRange: `${formatMinClock(w2End)} – ${formatMinClock(otEnd)}`,
-            capEnd: true,
-          });
-        }
-      } else {
-        const wEnd = workStartMin + regSpan;
-        const l = toPct(workStartMin);
-        const r = toPct(wEnd);
-        bars.push({
-          key: "work",
-          label: day.clockOut ? "Working time" : "Working (Live)",
-          className: "img4-seg-working",
-          leftPct: l,
-          widthPct: Math.max(4, r - l),
-          durationMins: regSpan,
-          timeRange: `${formatMinClock(workStartMin)} – ${day.clockOut ? formatMinClock(wEnd) : "Now"}`,
-          capStart: true,
-          capEnd: overtimeMins === 0,
-        });
-        if (overtimeMins > 0) {
-          const otEnd = wEnd + overtimeMins;
-          bars.push({
-            key: "overtime",
-            label: "Over time",
-            className: "img4-seg-overtime",
-            leftPct: r,
-            widthPct: Math.max(3, toPct(otEnd) - r),
-            durationMins: overtimeMins,
-            timeRange: `${formatMinClock(wEnd)} – ${formatMinClock(otEnd)}`,
-            capEnd: true,
-          });
-        }
-      }
-    }
-  }
-
-  return (
-    <div className="img4-timeline-wrap">
-      <div className="img4-axis-row" aria-hidden="true">
-        {axisLabels.map((lbl) => (
-          <span key={lbl}>{lbl}</span>
-        ))}
-      </div>
-      <div
-        className="img4-timeline-track img4-timeline-positioned"
-        role="img"
-        aria-label={bars.map((b) => `${b.label}: ${durationLabel(b.durationMins)}`).join(", ") || "No attendance logged"}
-      >
-        {bars.map((bar) => (
-          <div
-            key={bar.key}
-            className={`img4-segment img4-seg-abs ${bar.className} ${bar.capStart ? "has-cap-start" : ""} ${bar.capEnd ? "has-cap-end" : ""}`}
-            style={{ left: `${bar.leftPct}%`, width: `${bar.widthPct}%` }}
-            onMouseEnter={() => setHoveredKey(bar.key)}
-            onMouseLeave={() => setHoveredKey(null)}
-            title={`${bar.label}: ${bar.timeRange} (${durationLabel(bar.durationMins)})`}
-          >
-            {bar.widthPct >= 6.5 && <span className="img4-segment-text">{bar.label}</span>}
-            {hoveredKey === bar.key && (
-              <div className="img4-tooltip" role="tooltip">
-                <strong>{bar.label}</strong>
-                <span>
-                  {bar.timeRange} ({durationLabel(bar.durationMins)})
-                </span>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export function EmployeeAttendanceDetail({
   employeeId,
   notify,
   onClose,
   onEmployeeChange,
+  allowDocumentViewing = false,
 }: {
   employeeId: number;
   notify: NotifyFn;
   onClose: () => void;
   onEmployeeChange: (employeeId: number) => void;
+  allowDocumentViewing?: boolean;
 }) {
   const [detail, setDetail] = useState<DetailResponse | null>(null);
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("all");
   const [showDetails, setShowDetails] = useState(false);
   const [showDocuments, setShowDocuments] = useState(false);
   const [docsLoading, setDocsLoading] = useState(false);
@@ -449,23 +221,6 @@ export function EmployeeAttendanceDetail({
     void load();
   }, [load]);
 
-  const filteredDays = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    const list = (detail?.days ?? []).filter((day) => {
-      const matchesStatus = status === "all" || day.status === status;
-      const matchesSearch = !query || `${formatDate(day.date)} ${day.status} ${day.policyReason} ${day.holidayName ?? ""}`.toLowerCase().includes(query);
-      return matchesStatus && matchesSearch;
-    });
-    const today = detail?.today ?? "";
-    // Show Today & past days in descending order first (like Image 4), followed by upcoming days ascending
-    return [...list].sort((a, b) => {
-      const aFuture = today ? a.date > today : false;
-      const bFuture = today ? b.date > today : false;
-      if (aFuture !== bFuture) return aFuture ? 1 : -1;
-      return aFuture ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date);
-    });
-  }, [detail?.days, detail?.today, search, status]);
-
   function shiftMonth(offset: number) {
     const [year, monthNumber] = month.split("-").map(Number);
     const shifted = new Date(Date.UTC(year, monthNumber - 1 + offset, 1));
@@ -547,7 +302,7 @@ export function EmployeeAttendanceDetail({
             </div>
           </div>
           <div className="img4-header-actions">
-            {detail?.canViewDocuments && (
+            {allowDocumentViewing && detail?.canViewDocuments && (
               <button
                 type="button"
                 className={`img4-btn-outline ${showDocuments ? "is-active" : ""}`}
@@ -591,7 +346,7 @@ export function EmployeeAttendanceDetail({
                   >
                     {showDetails ? "Hide employee details" : "Show employee details"}
                   </button>
-                  {detail?.canViewDocuments && (
+                  {allowDocumentViewing && detail?.canViewDocuments && (
                     <button
                       type="button"
                       onClick={() => {
@@ -635,7 +390,7 @@ export function EmployeeAttendanceDetail({
           </div>
         )}
 
-        {showDocuments && detail?.canViewDocuments && (
+        {allowDocumentViewing && showDocuments && detail?.canViewDocuments && (
           <section className="emp-docs-drawer" aria-label="Encrypted employee documents">
             <div className="emp-docs-drawer-head">
               <div>
@@ -778,65 +533,6 @@ export function EmployeeAttendanceDetail({
                   </button>
                 </div>
               </div>
-              <div className="img4-filter-controls">
-                <label className="att-search-pill">
-                  <Search size={14} />
-                  <input
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search"
-                  />
-                </label>
-                <CustomSelect
-                  className="att-status-select"
-                  searchable={false}
-                  ariaLabel="Filter status"
-                  value={status}
-                  onChange={setStatus}
-                  options={[
-                    { value: "all", label: "All Status" },
-                    { value: "present", label: "Present" },
-                    { value: "overtime", label: "Overtime" },
-                    { value: "no_clock_out", label: "No clock-out" },
-                    { value: "day_off", label: "Day off" },
-                    { value: "absent", label: "Absent" },
-                    { value: "upcoming", label: "Upcoming" },
-                  ]}
-                />
-              </div>
-            </div>
-
-            <div className="img4-day-list">
-              {filteredDays.length ? filteredDays.map((day) => (
-                <article className="img4-day-card" key={day.date}>
-                  <div className="img4-day-card-head">
-                    <div className="img4-day-title">
-                      <strong>{formatDayLabel(day.date, detail.today)}</strong>
-                      <span>
-                        {formatDate(day.date)} · {day.holidayName || (day.policyReason === "sunday" ? "Sunday weekly off" : day.policyReason === "second_saturday" ? "Second Saturday" : "Scheduled workday")}
-                      </span>
-                    </div>
-                    <StatusPill status={day.status} />
-                  </div>
-                  <div className="img4-day-card-body">
-                    <div className="img4-clock-col">
-                      <small>Clock-in</small>
-                      <strong>{day.clockIn ? formatTime(day.clockIn, detail.timezone) : "—"}</strong>
-                    </div>
-                    <Timeline day={day} timezone={detail.timezone} />
-                    <div className="img4-clock-col">
-                      <small>Clock-out</small>
-                      <strong>{day.clockOut ? formatTime(day.clockOut, detail.timezone) : "—"}</strong>
-                    </div>
-                    <div className="img4-clock-col">
-                      <small>Duration</small>
-                      <strong>{day.durationMinutes !== null ? durationLabel(day.durationMinutes) : "—"}</strong>
-                    </div>
-                  </div>
-                </article>
-              )) : (
-                <div className="attendance-day-empty">No days match this month, search, and status filter.</div>
-              )}
             </div>
           </>
         ) : null}

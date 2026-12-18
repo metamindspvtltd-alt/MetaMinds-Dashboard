@@ -21,15 +21,16 @@ export interface DailyWorkReportsViewProps {
   user: User;
   notify: NotifyFn;
   timezone?: string;
+  initialDate?: string;
 }
 
-export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }: DailyWorkReportsViewProps) {
+export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata", initialDate = "" }: DailyWorkReportsViewProps) {
   const [reports, setReports] = useState<DailyWorkReport[]>([]);
   const [automaticReports, setAutomaticReports] = useState<AutoWorkReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [dateFrom, setDateFrom] = useState(initialDate);
+  const [dateTo, setDateTo] = useState(initialDate);
   const [selectedReport, setSelectedReport] = useState<DailyWorkReport | null>(null);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
   const [editingReportId, setEditingReportId] = useState<number | null>(null);
