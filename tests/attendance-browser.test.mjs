@@ -846,8 +846,9 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.getByLabel(/Confirm Portal Password/i).fill("StrongBrowserPass!99");
   await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
-  await page.getByLabel("Highest Educational Qualification").selectOption("Undergraduate (UG)");
+  await page.getByLabel(/Highest Educational Qualification/i).selectOption("Undergraduate (UG)");
   await page.getByRole("heading", { name: "Educational Certificates" }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "PAN & Aadhaar Verification" }).waitFor({ state: "visible" });
   assert.equal(await page.locator(".doc-box").count(), 6);
 
   // Check privacy acknowledgement first without uploading docs -> must reject with missing doc error
@@ -856,11 +857,11 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.locator(".form-error[role='alert']").waitFor({ state: "visible" });
   assert.match(await page.locator(".form-error[role='alert']").innerText(), /10th \/ SSC Certificate/i);
 
-  const pngBytes = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  const pdfBytes = Buffer.from("%PDF-1.4\n%%EOF\n", "utf8");
+  const profilePhotoBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgWJ9awAAAABJRU5ErkJggg==",
     "base64",
   );
-  const pdfBytes = Buffer.from("%PDF-1.4\n%%EOF\n", "utf8");
   await page.locator("#doc-education10thDoc").setInputFiles({ name: "10th.pdf", mimeType: "application/pdf", buffer: pdfBytes });
   await page.locator("#doc-educationInterDoc").setInputFiles({ name: "inter.pdf", mimeType: "application/pdf", buffer: pdfBytes });
   await page.locator("#doc-educationHigherDoc").setInputFiles({ name: "ug.pdf", mimeType: "application/pdf", buffer: pdfBytes });
@@ -876,7 +877,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.getByRole("button", { name: /Return to Sign In/i }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: /Return to Sign In/i }).click();
   db.prepare("UPDATE employee_applications SET photo_url = ? WHERE email = ? COLLATE NOCASE")
-    .run(`data:image/png;base64,${pngBytes.toString("base64")}`, "priya.nair@example.test");
+    .run(`data:image/png;base64,${profilePhotoBytes.toString("base64")}`, "priya.nair@example.test");
 
   // Sign in as CEO and verify encrypted documents can be decrypted and viewed
   await page.click("#login-identifier");
@@ -907,6 +908,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await panCard.getByRole("button", { name: "View" }).click();
   const inspectorFrame = page.locator(".doc-inspector-frame");
   await inspectorFrame.waitFor({ state: "visible" });
+  assert.equal(await inspectorFrame.getAttribute("title"), "PAN Card (Front)");
   assert.match((await inspectorFrame.getAttribute("src")) || "", /^blob:/);
   assert.match((await inspectorFrame.getAttribute("src")) || "", /toolbar=0/);
   assert.equal(await page.locator(".doc-inspector-card a[download], .doc-inspector-card button:has-text('Download')").count(), 0);
@@ -928,6 +930,8 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   const approvedEmployeeRow = page.locator("table tbody tr.table-row-interactive", { hasText: "Priya Nair" });
   await approvedEmployeeRow.waitFor({ state: "visible" });
   await approvedEmployeeRow.locator("td").nth(1).click();
+  await page.locator(".img4-topbar").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".img4-day-list, .att-status-select").count(), 0);
   const documentsButton = page.getByRole("button", { name: "Documents", exact: true });
   await documentsButton.waitFor({ state: "visible" });
   await documentsButton.click();
@@ -993,51 +997,6 @@ test("Scenario 15 — CEO dashboard, work assigning, directory UI, and zero-gap 
     await page.locator(".side-nav button:has-text('People directory')").click();
   }
 
-  // Open an employee attendance detail panel by clicking ANY cell in the directory row (not only Name)
-  await page.locator("tbody tr.table-row-interactive td").nth(1).click();
-  try {
-    const topbar = page.locator(".img4-topbar");
-    await topbar.waitFor({ state: "visible" });
-    const statusSelectBtn = page.locator(".att-status-select .mm-select-trigger");
-    await statusSelectBtn.waitFor({ state: "visible" });
-    const statusBox = await statusSelectBtn.boundingBox();
-    assert.ok(statusBox && statusBox.height <= 40, `Expected single-pill compact All Status select height <= 40, got ${statusBox?.height}`);
-    assert.equal(await page.locator(".att-filter-pill select").count(), 0);
-    const scrollBody = page.locator(".img4-scroll-body");
-    await scrollBody.evaluate((el) => { el.scrollTop = 450; });
-    const topbarBox = await topbar.boundingBox();
-    assert.ok(topbarBox && Math.abs(topbarBox.y) <= 1, `Expected img4-topbar to sit flush at y=0, got y=${topbarBox?.y}`);
-  } finally {
-    const closeBtn = page.getByRole("button", { name: "Close attendance detail" });
-    if (await closeBtn.isVisible().catch(() => false)) {
-      await closeBtn.click();
-      await page.locator(".employee-attendance-backdrop").waitFor({ state: "hidden" });
-    }
-  }
-
-  // Admin can view every approved employee's encrypted documents from People Directory without download or giant image lightbox
-  await page.locator("tbody tr.table-row-interactive", { hasText: "Priya Nair" }).click();
-  try {
-    await page.locator(".img4-topbar").waitFor({ state: "visible" });
-    await page.getByRole("button", { name: "Documents", exact: true }).click();
-    await page.locator(".emp-docs-drawer").waitFor({ state: "visible" });
-    await page.locator(".emp-doc-item").first().waitFor({ state: "visible", timeout: 10000 });
-    assert.equal(await page.locator(".emp-doc-item").count(), 6);
-    await page.locator(".emp-doc-item", { hasText: "PAN Card (Front)" }).getByRole("button", { name: "View" }).click();
-    const inlineFrame = page.locator(".emp-doc-inline-preview .doc-inspector-frame");
-    await inlineFrame.waitFor({ state: "visible" });
-    assert.match((await inlineFrame.getAttribute("src")) || "", /^blob:/);
-    assert.match((await inlineFrame.getAttribute("src")) || "", /toolbar=0/);
-    assert.equal(await page.locator(".emp-docs-drawer a[download], .emp-docs-drawer button:has-text('Download')").count(), 0);
-    const inlineBox = await inlineFrame.boundingBox();
-    assert.ok(inlineBox && inlineBox.width <= 960 && inlineBox.height <= 350, `Expected bounded inline PDF preview, got ${JSON.stringify(inlineBox)}`);
-  } finally {
-    const closeBtn = page.getByRole("button", { name: "Close attendance detail" });
-    if (await closeBtn.isVisible().catch(() => false)) {
-      await closeBtn.click();
-      await page.locator(".employee-attendance-backdrop").waitFor({ state: "hidden" });
-    }
-  }
 });
 test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance, leave hub, date lookup, and manual Employee ID", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -1362,7 +1321,11 @@ test("Scenario 18 — Classic Login with moving background icons and Team Lead w
 
 test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events form, Applications gap, CustomSelect dropdowns, and redesigned CEO/Team Lead Settings", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.locator(".sidebar-logout").click();
+  await page.goto(`${baseUrl}/employee/`);
+  await page.waitForLoadState("networkidle");
+  if (await page.locator(".sidebar-logout").count()) {
+    await page.locator(".sidebar-logout").click();
+  }
 
   // 1. Login form has no Register link, taller card height >= 520px, Sign-in button icon, and unified Poppins typography
   const loginCard = page.locator(".simple-auth-card");
@@ -1382,6 +1345,16 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await completeAuthenticatorChallenge();
   await page.locator(".overview-hero").waitFor({ state: "visible" });
   assert.equal(await page.locator(".overview-hero button").count(), 0, "Expected OverviewHero without action buttons");
+  await page.getByRole("heading", { name: "Active and inactive people" }).waitFor({ state: "visible" });
+  assert.equal(await page.getByRole("heading", { name: "Active people" }).count(), 1);
+  assert.equal(await page.getByRole("heading", { name: "Inactive people" }).count(), 1);
+  assert.equal(await page.getByText("ATTENDANCE ANALYTICS", { exact: true }).count(), 0);
+  const reportOrder = await page.evaluate(() => {
+    const people = document.querySelector(".admin-attendance-status");
+    const reports = document.querySelector(".admin-dashboard-reports");
+    return Boolean(people && reports && (people.compareDocumentPosition(reports) & Node.DOCUMENT_POSITION_FOLLOWING));
+  });
+  assert.equal(reportOrder, true, "Daily work reports should follow People Status on the dashboard.");
 
   const ceoFePanel = page.locator(".fe-panel");
   const feHeaderCheck = await ceoFePanel.evaluate((el) => {
@@ -1437,6 +1410,23 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await page.waitForTimeout(160);
   await capture("26_directory_custom_select.png");
   await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".directory-table-scroll").evaluate((el) => getComputedStyle(el).maxHeight), "430px");
+  await page.getByRole("button", { name: "Promote Arjun Sharma" }).click();
+  await page.getByRole("heading", { name: "Promote Arjun Sharma" }).waitFor({ state: "visible" });
+  await page.getByLabel("New position").waitFor({ state: "visible" });
+  await page.getByLabel("New employee ID").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Close promotion" }).click();
+  assert.equal(await page.locator(".img4-day-list").count(), 0);
+
+  await page.locator(".side-nav button:has-text('Team Work')").click();
+  await page.locator(".team-work-reports-section").waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Daily work reports" }).waitFor({ state: "visible" });
+  await page.locator(".side-nav button:has-text('Attendance')").click();
+  await page.getByRole("heading", { name: "Attendance & Reporting" }).waitFor({ state: "visible" });
+  assert.equal(await page.getByText("Recorded days", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Recorded hours", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("Expected hours", { exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Daily Work Reports" }).count(), 0);
 
   // 5. Redesigned CEO Settings Studio (Attendance, Holidays, EmailJS, Security) + Sticky Left Rail & Centered Card Icon Check
   await page.locator(".sidebar-footer button:has-text('Settings')").click();
@@ -1462,6 +1452,23 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await capture("27_ceo_settings_studio.png");
 
   // 6. Switch to Team Lead and verify redesigned Team Lead Settings Studio + zero-overflow FE add form
+  let leadUser = db.prepare("SELECT id FROM users WHERE email = ?").get("lead@metaminds.local");
+  if (!leadUser) {
+    leadUser = {
+      id: Number(db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'team_lead', 1)")
+        .run("lead@metaminds.local", hashPassword("Lead@SecurePassword123!")).lastInsertRowid),
+    };
+  }
+  let leadEmployee = db.prepare("SELECT id FROM employees WHERE user_id = ?").get(leadUser.id);
+  if (!leadEmployee) {
+    leadEmployee = {
+      id: Number(db.prepare(`
+        INSERT INTO employees (user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date)
+        VALUES (?, ?, ?, 'employee', ?, 1, 1, '2026-10-01')
+      `).run(leadUser.id, "MM-2026-0099", "Vikram Desai", "Engineering Lead").lastInsertRowid),
+    };
+  }
+  db.prepare("INSERT OR IGNORE INTO team_members(team_id, employee_id) VALUES (1, ?)").run(leadEmployee.id);
   await page.locator(".sidebar-logout").click();
   await page.fill("#login-identifier", "lead@metaminds.local");
   await page.fill("#login-password", "Lead@SecurePassword123!");
@@ -1490,7 +1497,7 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await capture("28_team_lead_settings_studio.png");
 });
 
-test("Scenario 20 — Camera-only registration layout, edge notification popup, and per-login Authenticator", async () => {
+test("Scenario 20 — Camera-only registration UI, edge notification popup, and per-login Authenticator", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   if (page.url() === "about:blank") await page.goto(`${baseUrl}/employee/`);
   if (await page.locator(".sidebar-logout").count()) {
@@ -1539,7 +1546,7 @@ test("Scenario 20 — Camera-only registration layout, edge notification popup, 
   assert.equal(await page.getByRole("button", { name: /Upload photograph/i }).count(), 0);
   await page.locator(".photo-upload-btn", { hasText: "Open camera" }).waitFor({ state: "visible" });
 
-  // Test Office-Hours Authenticator for worker@metaminds.local + Edge Notification popup.
+  // Return to Login and test Office-Hours Authenticator for worker@metaminds.local + Edge Notification popup.
   await page.getByRole("button", { name: "Back to sign in" }).click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
@@ -1576,12 +1583,12 @@ test("Scenario 20 — Camera-only registration layout, edge notification popup, 
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 });
 
-test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, CEO chart+events layout, vertical shift timeline, capsule shadow, and compact Leave", async () => {
+test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, CEO status+events layout, capsule shadow, and compact Leave", async () => {
   await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "19:00" });
   await page.goto(`${baseUrl}/employee/`);
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
-  // 1. Verify CEO Overview places Future Events next to Attendance Analytics Chart with chart priority and edge scrollbar
+  // 1. Verify CEO Overview replaces attendance analytics with employee work statuses and keeps Future Events
   await page.fill("#login-identifier", "ceo@metaminds.local");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
@@ -1589,32 +1596,25 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   await page.locator(".ceo-analytics-events-grid").waitFor({ state: "visible" });
 
   const ceoGridMetrics = await page.locator(".ceo-analytics-events-grid").evaluate((grid) => {
-    const chart = grid.querySelector(".attendance-analytics-panel")?.getBoundingClientRect();
+    const status = grid.querySelector(".admin-attendance-status")?.getBoundingClientRect();
     const fe = grid.querySelector(".fe-panel")?.getBoundingClientRect();
     const scrollRegion = grid.querySelector(".fe-scroll-region")?.getBoundingClientRect();
     return {
-      sameRow: Boolean(chart && fe && Math.abs(chart.top - fe.top) <= 4),
-      chartWidth: chart?.width ?? 0,
+      sameRow: Boolean(status && fe && Math.abs(status.top - fe.top) <= 4),
+      statusWidth: status?.width ?? 0,
       feWidth: fe?.width ?? 0,
       scrollRightGap: fe && scrollRegion ? Math.abs(fe.right - scrollRegion.right) : 999,
     };
   });
-  assert.ok(ceoGridMetrics.sameRow, `Expected AttendanceAnalyticsChart & FutureEvents on same row: ${JSON.stringify(ceoGridMetrics)}`);
-  assert.ok(ceoGridMetrics.chartWidth > ceoGridMetrics.feWidth * 1.5, `Expected chart prioritized wider than Future Events: ${JSON.stringify(ceoGridMetrics)}`);
+  assert.ok(ceoGridMetrics.sameRow, `Expected work statuses & Future Events on same row: ${JSON.stringify(ceoGridMetrics)}`);
+  assert.ok(ceoGridMetrics.statusWidth > ceoGridMetrics.feWidth * 1.5, `Expected work statuses prioritized wider than Future Events: ${JSON.stringify(ceoGridMetrics)}`);
   assert.ok(ceoGridMetrics.scrollRightGap <= 6, `Expected Future Events scrollbar flush at section right edge: ${JSON.stringify(ceoGridMetrics)}`);
 
-  // Verify vertical Shift Rhythm SVG chart in AttendanceTable uses height (>= 40px) and shows interactive bar hover tooltip
-  const shiftRhythmBox = await page.locator(".shift-rhythm-svg").first().boundingBox();
-  assert.ok(shiftRhythmBox && shiftRhythmBox.height >= 40, `Expected vertical ShiftRhythm SVG height >= 40px, got ${JSON.stringify(shiftRhythmBox)}`);
-  assert.equal(await page.locator(".shift-rhythm-svg").first().locator("rect.shift-rhythm-bar").count(), 20);
-  await page.locator(".shift-rhythm-svg .shift-rhythm-slot[data-slot-kind='work']").first().hover();
-  const barTooltip = page.locator(".shift-bar-tooltip");
-  await barTooltip.waitFor({ state: "visible" });
-  assert.match(await barTooltip.innerText(), /Working|Active work/i);
-  await capture("35_shift_bar_hover_tooltip.png");
-  await page.mouse.move(10, 10);
-  await barTooltip.waitFor({ state: "hidden" });
-  await capture("33_ceo_chart_and_future_events.png");
+  assert.equal(await page.locator(".attendance-analytics-panel").count(), 0);
+  assert.equal(await page.locator(".admin-leave-card").count(), 2);
+  assert.equal(await page.locator(".admin-dashboard-reports").count(), 1);
+  assert.equal(await page.locator(".attendance-board-panel").count(), 0);
+  await capture("33_ceo_work_status_and_future_events.png");
 
   await page.locator(".sidebar-logout").click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });
@@ -1944,7 +1944,7 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
     await closePanelBtn.click();
   }
 
-  // Seed enough future events & attendance rows so Future Events and Today's attendance scroll internally
+  // Seed enough future events to verify the Future Events section scrolls internally
   await page.evaluate(async () => {
     const meRes = await fetch("/api/auth/me", { credentials: "include" });
     const meData = await meRes.json();
@@ -1975,10 +1975,9 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
   const styles = await page.evaluate(() => {
     const selectors = [
       ".fe-scroll-region",
-      ".attendance-board-scroll",
-      ".overview-two-grid .department-list",
-      ".overview-two-grid .recent-list",
-      ".people-status-profiles-compact",
+      ".admin-attendance-status-grid",
+      ".admin-leave-cards",
+      ".people-status-profiles-active",
     ];
     return selectors.map((sel) => {
       const el = document.querySelector(sel);
@@ -2058,42 +2057,11 @@ test("Scenario 24 — Self-scrolling sections chain wheel scroll to main window 
   assert.ok(afterUp.feScrollTop <= 2, `Expected Future Events to reach top (${JSON.stringify(afterUp)})`);
   assert.ok(afterUp.windowY < afterDown.windowY - 20, `Expected wheel up past Future Events top to scroll window back up (${JSON.stringify(afterUp)}, down=${JSON.stringify(afterDown)})`);
 
-  // Verify redesigned People by department card on CEO Overview
-  const deptCheck = await page.evaluate(() => {
-    const rows = Array.from(document.querySelectorAll(".overview-departments .department-row"));
-    const firstBar = document.querySelector(".overview-departments .department-bar-track");
-    const gaps = [];
-    for (let i = 1; i < rows.length; i += 1) {
-      gaps.push(rows[i].getBoundingClientRect().top - rows[i - 1].getBoundingClientRect().bottom);
-    }
-    return {
-      rowCount: rows.length,
-      hasBarTrack: Boolean(firstBar),
-      maxRowGap: gaps.length ? Math.max(...gaps) : 0,
-    };
-  });
-  assert.ok(deptCheck.rowCount >= 1 && deptCheck.hasBarTrack, `Expected redesigned department rows with proportion bar: ${JSON.stringify(deptCheck)}`);
-  assert.ok(deptCheck.maxRowGap <= 24, `Expected compact spacing between department rows (<= 24px), got ${deptCheck.maxRowGap}`);
-
-  // Also test wheel chaining over Today's attendance (.attendance-board-scroll)
-  const attBox = await page.locator(".attendance-board-scroll").boundingBox();
-  if (attBox && attBox.height > 20) {
-    await page.evaluate(() => {
-      const el = document.querySelector(".attendance-board-scroll");
-      el?.scrollIntoView({ block: "center" });
-    });
-    await page.waitForTimeout(100);
-    const startAttWinY = await page.evaluate(() => window.scrollY);
-    const centeredAttBox = await page.locator(".attendance-board-scroll").boundingBox();
-    assert.ok(centeredAttBox);
-    await page.mouse.move(centeredAttBox.x + centeredAttBox.width / 2, centeredAttBox.y + centeredAttBox.height / 2);
-    for (let step = 0; step < 8; step += 1) {
-      await page.mouse.wheel(0, 220);
-      await page.waitForTimeout(45);
-    }
-    const endAttWinY = await page.evaluate(() => window.scrollY);
-    assert.ok(endAttWinY > startAttWinY + 20, `Expected wheel over Today's attendance to chain to window (${startAttWinY} -> ${endAttWinY})`);
-  }
+  assert.equal(await page.locator(".attendance-analytics-panel").count(), 0);
+  assert.equal(await page.locator(".attendance-board-panel").count(), 0);
+  assert.equal(await page.locator(".pa-board-panel, .overview-departments, .compact-apps-panel").count(), 0);
+  assert.equal(await page.locator(".admin-leave-card").count(), 2);
+  assert.equal(await page.locator(".admin-dashboard-reports").count(), 1);
 });
 
 test("Scenario 25 — Active-only topbar stack with green animation, Team Lead allotted scoping, larger hero fonts, and uniform edge notifications", async () => {
@@ -2680,7 +2648,7 @@ test("Scenario 29 — Whole-project E2E sweep across Website routes, Contact API
   }
 });
 
-test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and session revocation work in browser", async () => {
+test("Scenario 30 — Invitation revoke, employee restriction, KYC-only archival, and session revocation work in browser", async () => {
   const adminContext = await browser.newContext({ viewport: { width: 1366, height: 860 } });
   const candidateContext = await browser.newContext({ viewport: { width: 1280, height: 780 } });
   try {
@@ -2706,13 +2674,11 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
     assert.equal(await revokeInviteButton.innerText(), "");
     assert.equal(await revokeInviteButton.locator("svg").getAttribute("width"), "18");
     await revokeInviteButton.click();
-    await inviteRow.locator(".status-revoked").waitFor({ state: "visible" });
-    const deleteInviteButton = inviteRow.locator(".invite-delete-button");
-    await deleteInviteButton.waitFor({ state: "visible" });
-    assert.equal(await deleteInviteButton.innerText(), "");
-    assert.equal(await deleteInviteButton.getAttribute("title"), "Delete invitation for Revoke Delete Flow");
-    assert.equal(await deleteInviteButton.locator("svg").getAttribute("width"), "18");
-    assert.equal(await deleteInviteButton.evaluate((button) => getComputedStyle(button).borderTopWidth), "0px");
+    await inviteRow.waitFor({ state: "hidden" });
+    const revokedInvitationId = db.prepare(
+      "SELECT id FROM application_invitations WHERE email = ?",
+    ).get("revoke.delete.ui@example.test").id;
+    assert.ok(db.prepare("SELECT revoked_at FROM application_invitations WHERE id = ?").get(revokedInvitationId).revoked_at);
 
     // Opening revoked invitation link in candidate browser must fail clearly
     const candPage = await candidateContext.newPage();
@@ -2722,9 +2688,17 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
     assert.equal(await candPage.locator("form").count(), 0);
     assert.equal(await candPage.locator(".step-indicator").count(), 0);
 
-    // Clicking Delete removes the row from UI and SQLite permanently
-    await deleteInviteButton.click();
-    await inviteRow.waitFor({ state: "hidden" });
+    // Registered, revoked, expired, and otherwise non-pending invitations are not shown.
+    const deleteInvitationResponse = await adminPage.evaluate(async (id) => {
+      const session = await (await fetch("/api/auth/me")).json();
+      const response = await fetch(`/api/application-invitations/${id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken },
+        body: "{}",
+      });
+      return { status: response.status, payload: await response.json() };
+    }, revokedInvitationId);
+    assert.equal(deleteInvitationResponse.status, 200);
     assert.equal(
       db.prepare("SELECT COUNT(*) AS count FROM application_invitations WHERE email = ?").get("revoke.delete.ui@example.test").count,
       0,
@@ -2818,7 +2792,7 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
       0,
     );
 
-    // 3. People Directory: confirm restriction and expose cleanup choices without restore controls
+    // 3. People Directory: restrict portal access, then archive while preserving non-KYC records
     await adminPage.locator(".side-nav button:has-text('People directory')").click();
     const empRow = adminPage.locator("table tbody tr", { hasText: "Arjun Sharma" });
     await empRow.waitFor({ state: "visible" });
@@ -2840,7 +2814,7 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
     await candPage.getByRole("button", { name: "Sign in" }).waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(await candPage.getByRole("button", { name: "Log Out" }).count(), 0);
     assert.equal(await empRow.getByRole("button", { name: /Restore login access/ }).count(), 0);
-    await empRow.getByRole("button", { name: "Delete employee data for Arjun Sharma" }).waitFor({ state: "visible" });
+    await empRow.getByRole("button", { name: "Archive employee Arjun Sharma" }).waitFor({ state: "visible" });
     await adminPage.getByRole("button", { name: /Current employees/ }).click();
     await empRow.waitFor({ state: "hidden" });
     await adminPage.getByRole("button", { name: /Restricted \/ former/ }).click();
@@ -2864,6 +2838,12 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
       WHERE full_name = ?
     `).get("Arjun Sharma");
     assert.ok(employeeRecord, "Expected Arjun Sharma's employee record to remain in the database.");
+    const employeeProfileBeforeArchive = db.prepare(`
+      SELECT full_name, first_name, last_name, position, department_id, team_id,
+             photo_url, phone, discussed_salary, education, work_mode
+      FROM employees
+      WHERE id = ?
+    `).get(employeeRecord.id);
     const attendanceCountBeforeArchive = db.prepare("SELECT COUNT(*) AS count FROM attendance_records").get().count;
     db.prepare(`
       INSERT INTO employee_self_profiles (
@@ -2894,8 +2874,8 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
       "2026-10-01",
       new Date().toISOString(),
     ).id;
-    db.prepare("UPDATE employee_applications SET aadhar_front = ? WHERE id = ?")
-      .run("legacy-encrypted-kyc-document", applicationId);
+    db.prepare("UPDATE employee_applications SET aadhar_front = ?, education_10th_doc = ? WHERE id = ?")
+      .run("legacy-encrypted-kyc-document", "legacy-encrypted-education-document", applicationId);
     db.prepare(`
       INSERT INTO application_documents (
         application_id, private_storage_key, original_name, mime_type,
@@ -2910,34 +2890,6 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
       "aadhar_front",
       "synthetic-encrypted-document",
     );
-    await empRow.getByRole("button", { name: "Delete employee data for Arjun Sharma" }).click();
-    const cleanupDialog = adminPage.getByRole("dialog", { name: "Remove data for Arjun Sharma?" });
-    await cleanupDialog.waitFor({ state: "visible" });
-    await cleanupDialog.getByRole("button", { name: /Remove documents only/ }).click();
-    await cleanupDialog.waitFor({ state: "hidden" });
-    assert.equal(
-      db.prepare("SELECT COUNT(*) AS count FROM employee_applications WHERE id = ?").get(applicationId).count,
-      1,
-      "Removing documents only must retain the employee application/profile.",
-    );
-    assert.equal(
-      db.prepare("SELECT COUNT(*) AS count FROM application_documents WHERE application_id = ?").get(applicationId).count,
-      0,
-      "Removing documents only must clear uploaded encrypted documents.",
-    );
-    assert.equal(
-      db.prepare("SELECT aadhar_front FROM employee_applications WHERE id = ?").get(applicationId).aadhar_front,
-      null,
-      "Removing documents only must clear legacy document fields.",
-    );
-    assert.equal(
-      db.prepare("SELECT email FROM users WHERE id = ?").get(employeeRecord.userId).email,
-      "worker@metaminds.local",
-      "Removing documents only must keep the restricted employee identity.",
-    );
-
-    db.prepare("UPDATE employee_applications SET aadhar_front = ? WHERE id = ?")
-      .run("legacy-encrypted-kyc-document-again", applicationId);
     db.prepare(`
       INSERT INTO application_documents (
         application_id, private_storage_key, original_name, mime_type,
@@ -2945,17 +2897,20 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       applicationId,
-      "test-archive-kyc-document-again",
-      "aadhaar-front.jpg",
-      "image/jpeg",
-      32,
-      "aadhar_front",
-      "synthetic-encrypted-document",
+      "test-archive-education-document",
+      "education-certificate.pdf",
+      "application/pdf",
+      64,
+      "education10thDoc",
+      "synthetic-encrypted-education-document",
     );
-    await empRow.getByRole("button", { name: "Delete employee data for Arjun Sharma" }).click();
-    const wholeDataDialog = adminPage.getByRole("dialog", { name: "Remove data for Arjun Sharma?" });
-    await wholeDataDialog.waitFor({ state: "visible" });
-    await wholeDataDialog.getByRole("button", { name: /Remove profile and documents/ }).click();
+    const agreementsBeforeArchive = db.prepare(
+      "SELECT COUNT(*) AS count FROM employee_agreements WHERE employee_id = ?",
+    ).get(employeeRecord.id).count;
+    await empRow.getByRole("button", { name: "Archive employee Arjun Sharma" }).click();
+    const archiveDialog = adminPage.getByRole("dialog", { name: "Archive Arjun Sharma?" });
+    await archiveDialog.waitFor({ state: "visible" });
+    await archiveDialog.getByRole("button", { name: "Archive employee" }).click();
     const archivedEmpRow = adminPage.locator("table tbody tr", { hasText: "MM-2026-0001" });
     await archivedEmpRow.locator(".status-archived").waitFor({ state: "visible" });
     assert.equal(await archivedEmpRow.getByRole("button", { name: /Return .* restricted/ }).count(), 0);
@@ -2965,101 +2920,74 @@ test("Scenario 30 — Invitation revoke, restricted-user cleanup choices, and se
       FROM employees
       WHERE id = ?
     `).get(employeeRecord.id);
-    assert.equal(archivedEmployee.archived_at ? true : false, true, "Expected the anonymized employee reference to be archived.");
-    assert.equal(archivedEmployee.full_name, "Former Employee");
-    assert.equal(archivedEmployee.first_name, "");
-    assert.equal(archivedEmployee.last_name, "");
-    assert.equal(archivedEmployee.position, "Archived");
-    assert.equal(archivedEmployee.department_id, null);
-    assert.equal(archivedEmployee.team_id, null);
-    assert.equal(archivedEmployee.photo_url, null);
-    assert.equal(archivedEmployee.phone, "");
-    assert.equal(archivedEmployee.discussed_salary, "");
-    assert.equal(archivedEmployee.education, "");
-    assert.equal(archivedEmployee.work_mode, "");
-    const anonymizedEmail = `former-employee-${employeeRecord.userId}@redacted.invalid`;
+    assert.equal(archivedEmployee.archived_at ? true : false, true, "Expected the employee profile to be archived.");
+    assert.equal(archivedEmployee.full_name, "Arjun Sharma");
+    for (const field of [
+      "first_name",
+      "last_name",
+      "position",
+      "department_id",
+      "team_id",
+      "photo_url",
+      "phone",
+      "discussed_salary",
+      "education",
+      "work_mode",
+    ]) {
+      assert.equal(archivedEmployee[field], employeeProfileBeforeArchive[field], `Archiving must retain ${field}.`);
+    }
     assert.equal(
-      db.prepare("SELECT COUNT(*) AS count FROM users WHERE email = ?").get("worker@metaminds.local").count,
-      0,
-      "Archiving must remove the employee's original email from the active database.",
-    );
-    assert.equal(
-      db.prepare("SELECT COUNT(*) AS count FROM users WHERE id = ? AND email = ? AND password_hash IS NULL")
-        .get(employeeRecord.userId, anonymizedEmail).count,
+      db.prepare("SELECT COUNT(*) AS count FROM users WHERE id = ? AND email = ? AND active = 0 AND restricted_at IS NOT NULL")
+        .get(employeeRecord.userId, "worker@metaminds.local").count,
       1,
-      "Archiving must retain a non-login tombstone user without the original identity or credentials.",
+      "Archiving must retain the account identity while blocking portal access.",
     );
     assert.equal(
-      db.prepare("SELECT COUNT(*) AS count FROM application_documents WHERE application_id = ?").get(applicationId).count,
+      db.prepare("SELECT COUNT(*) AS count FROM application_documents WHERE application_id = ? AND doc_type = 'aadhar_front'")
+        .get(applicationId).count,
       0,
       "Archiving must remove encrypted KYC document records.",
     );
     assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM application_documents WHERE application_id = ? AND doc_type = 'education10thDoc'")
+        .get(applicationId).count,
+      1,
+      "Archiving must retain non-KYC uploaded documents.",
+    );
+    assert.equal(
       db.prepare("SELECT COUNT(*) AS count FROM employee_applications WHERE id = ?").get(applicationId).count,
-      0,
-      "Archiving must remove the identity-bearing application record, including legacy KYC fields.",
+      1,
+      "Archiving must retain the employee application record.",
     );
     assert.equal(
-      db.prepare("SELECT COUNT(*) AS count FROM employee_self_profiles WHERE employee_id = ?").get(employeeRecord.id).count,
-      0,
-      "Archiving must remove personal contact details from the active database.",
+      db.prepare("SELECT aadhar_front, education_10th_doc FROM employee_applications WHERE id = ?").get(applicationId).aadhar_front,
+      null,
+      "Archiving must clear legacy KYC fields.",
     );
     assert.equal(
-      db.prepare("SELECT COUNT(*) AS count FROM employee_skills WHERE employee_id = ?").get(employeeRecord.id).count,
-      0,
-      "Archiving must remove profile skills from the active database.",
+      db.prepare("SELECT education_10th_doc FROM employee_applications WHERE id = ?").get(applicationId).education_10th_doc,
+      "legacy-encrypted-education-document",
+      "Archiving must retain legacy non-KYC documents.",
+    );
+    assert.equal(
+      db.prepare("SELECT address FROM employee_self_profiles WHERE employee_id = ?").get(employeeRecord.id).address,
+      "Private test address",
+      "Archiving must retain the employee's operational profile details.",
+    );
+    assert.equal(
+      db.prepare("SELECT skill FROM employee_skills WHERE employee_id = ?").get(employeeRecord.id).skill,
+      "Archive test skill",
+      "Archiving must retain employee skills.",
     );
     assert.equal(
       db.prepare("SELECT COUNT(*) AS count FROM attendance_records").get().count,
       attendanceCountBeforeArchive,
       "Archiving must preserve the employee's operational attendance history.",
     );
-    const archiveDb = new DatabaseSync(join(dataDir, "employee-profile-archive.sqlite"));
-    try {
-      const snapshot = archiveDb.prepare(`
-        SELECT encrypted_profile FROM employee_profile_snapshots WHERE employee_row_id = ?
-      `).get(employeeRecord.id);
-      assert.ok(snapshot, "Archiving must write an employee profile snapshot to the separate archive database.");
-      assert.equal(
-        snapshot.encrypted_profile.includes("Arjun Sharma"),
-        false,
-        "The separate employee profile snapshot must not store profile details as plaintext.",
-      );
-    } finally {
-      archiveDb.close();
-    }
-
-    const restoredProfile = await adminPage.evaluate(async (id) => {
-      const sessionResponse = await fetch("/api/auth/me");
-      const session = await sessionResponse.json();
-      const response = await fetch(`/api/employees/${id}/unarchive`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken },
-        body: "{}",
-      });
-      return { status: response.status, payload: await response.json() };
-    }, employeeRecord.id);
-    assert.equal(restoredProfile.status, 200);
-    assert.equal(restoredProfile.payload.name, "Arjun Sharma");
     assert.equal(
-      db.prepare("SELECT email FROM users WHERE id = ?").get(employeeRecord.userId).email,
-      "worker@metaminds.local",
-      "The retained encrypted archive must still permit controlled restoration.",
-    );
-    assert.equal(
-      db.prepare("SELECT address FROM employee_self_profiles WHERE employee_id = ?").get(employeeRecord.id).address,
-      "Private test address",
-      "Restoration must recover the encrypted contact profile.",
-    );
-    assert.equal(
-      db.prepare("SELECT skill FROM employee_skills WHERE employee_id = ?").get(employeeRecord.id).skill,
-      "Archive test skill",
-      "Restoration must recover profile skills.",
-    );
-    assert.equal(
-      db.prepare("SELECT COUNT(*) AS count FROM employee_applications WHERE id = ?").get(applicationId).count,
-      0,
-      "Restoration must not recover deleted application or KYC records.",
+      db.prepare("SELECT COUNT(*) AS count FROM employee_agreements WHERE employee_id = ?").get(employeeRecord.id).count,
+      agreementsBeforeArchive,
+      "Archiving must retain any accepted company agreements.",
     );
   } finally {
     await adminContext.close();
@@ -3137,9 +3065,10 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
     await page.locator(".agreement-workspace-grid").evaluate((element) =>
       getComputedStyle(element).gridTemplateColumns.split(" ").length,
     ),
-    2,
-    "Agreement list and preview should use the available desktop window.",
+    1,
+    "Agreement history should use the full available desktop width.",
   );
+  assert.equal(await page.locator(".agreement-preview-side").count(), 0);
 
   await context.clearCookies();
   await page.goto(`${baseUrl}/employee/`);
@@ -3172,11 +3101,12 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   await page.getByRole("button", { name: "Sign in" }).click();
   await completeAuthenticatorChallenge();
   await page.locator(".side-nav button:has-text('Agreements')").click();
-  await page.getByRole("button", { name: "Review and approve" }).click();
+  await page.getByRole("button", { name: `Open ${agreementEmployeeName}'s agreement` }).click();
   await page.screenshot({ path: join(SCREENSHOTS_DIR, "agreement-admin-signoff-viewport.png") });
   await capture("agreement-admin-signoff.png");
   await page.getByLabel("Authorized Signatory", { exact: true }).fill("Vijay Meta");
   await page.getByLabel("Designation", { exact: true }).last().fill("Director");
+  await page.getByLabel("Date", { exact: true }).fill("2026-10-15");
   await page.getByLabel("Upload authorized signatory signature").setInputFiles({
     name: "company-signature.png",
     mimeType: "image/png",
@@ -3196,5 +3126,5 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   await page.getByRole("button", { name: "View approved agreement" }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "View approved agreement" }).click();
   await page.getByRole("heading", { name: "Approved employment agreement" }).waitFor({ state: "visible" });
-  await page.getByText("Vijay Meta · Director").waitFor({ state: "visible" });
+  await page.getByText("Vijay Meta · Director · 15 Oct 2026").waitFor({ state: "visible" });
 });

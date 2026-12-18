@@ -39,9 +39,10 @@ import { AttendanceTable } from "../attendance/AttendanceTable";
 import { OverviewHero } from "./OverviewHero";
 import { StatCard } from "./StatCard";
 import { AttendanceAnalyticsChart } from "./AttendanceAnalyticsChart";
-import { PlannedAbsencesBoard } from "./PlannedAbsencesBoard";
 import { FutureEventsCard } from "./FutureEventsCard";
 import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
+import { DailyWorkReportsView } from "../attendance/DailyWorkReportsView";
+import { AdminAttendanceStatus, AdminLeaveCards } from "./AdminDashboardPanels";
 
 type AssignedWorkItem = {
   id: number;
@@ -240,7 +241,7 @@ function PeopleStatusSection({
   const inactive = people.filter((person) => person.status === "inactive");
   const secondaryGroups = [
     { key: "leave", title: "On leave", detail: "Requested or approved for today", people: onLeave, dot: "status-leave" },
-    { key: "inactive", title: "Inactive", detail: "No attendance today", people: inactive, dot: "status-inactive" },
+    { key: "inactive", title: "Inactive", detail: "Not on leave and no check-in today", people: inactive, dot: "status-inactive" },
   ].filter((group) => group.people.length > 0);
   const secondaryLayoutClass = secondaryGroups.length === 1
     ? "people-status-secondary-grid is-single"
@@ -303,7 +304,7 @@ function PeopleStatusSection({
       <div className="people-status-grid">
         <div className="people-status-group people-status-active-group">
           <div className="people-status-group-title">
-            <span><i className="status-dot-pulse status-active" />Active now</span>
+            <span><i className="status-dot-pulse status-active" />Present today</span>
             <strong>{active.length}</strong>
           </div>
           <p>Checked in today · full attendance timeline</p>
@@ -846,15 +847,15 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         )}
         <div className="stats-grid">
           <StatCard
-            label="Active people"
-            value={data?.employees ?? 0}
+            label="Total people"
+            value={data?.totalPeople ?? data?.employees ?? 0}
             detail={`${data?.interns ?? 0} active interns`}
             icon={<Users size={20} />}
             tone="tone-blue"
             onClick={() => onNavigate("employees")}
           />
           <StatCard
-            label="Present today"
+            label="Number of people present today"
             value={data?.present ?? 0}
             detail="Recorded check-ins"
             icon={<Activity size={20} />}
@@ -862,7 +863,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             onClick={() => onNavigate("attendance")}
           />
           <StatCard
-            label="Pending applications"
+            label="Pending approvals"
             value={data?.pendingApplications ?? 0}
             detail="Awaiting HR review"
             icon={<FileCheck2 size={20} />}
@@ -879,7 +880,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           />
         </div>
         <div className="ceo-analytics-events-grid">
-          <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
+          <AdminAttendanceStatus
+            people={data?.activePeople ?? []}
+            onEmployeeClick={(employeeId) => {
+              setSelectedEmployeeId(employeeId);
+              setEmployeeDetailOpen(true);
+            }}
+          />
           {data?.today && (
             <FutureEventsCard
               user={user}
@@ -889,135 +896,9 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             />
           )}
         </div>
-        <section className="panel attendance-board-panel" style={{ marginBottom: "20px" }}>
-          <div className="panel-heading">
-            <div>
-              <h2>Today’s attendance</h2>
-              <p>Most recent check-ins · employees check out manually after their workday</p>
-            </div>
-            <button className="text-button" onClick={() => onNavigate("attendance")}>
-              View attendance <ArrowUpRight size={15} />
-            </button>
-          </div>
-          <AttendanceTable
-            rows={Array.isArray(data?.attendance) ? data.attendance : []}
-            timezone={data?.settings?.timezone}
-            expectedMinutes={480}
-            onEmployeeClick={(employeeId) => {
-              setSelectedEmployeeId(employeeId);
-              setEmployeeDetailOpen(true);
-            }}
-          />
-        </section>
-        {data?.today && (data?.activePeople?.length ?? 0) > 0 && (
-          <PlannedAbsencesBoard
-            people={data.activePeople ?? []}
-            today={data.today}
-            onNavigate={onNavigate}
-            onEmployeeClick={(employeeId) => {
-              setSelectedEmployeeId(employeeId);
-              setEmployeeDetailOpen(true);
-            }}
-          />
+        {data?.today && (
+          <AdminLeaveCards today={data.today} notify={notify} onNavigate={onNavigate} />
         )}
-        <div className="overview-two-grid">
-          <section className="panel overview-departments">
-            <div className="panel-heading">
-              <div>
-                <h2>People by department</h2>
-                <p>Active employee records</p>
-              </div>
-              <span className="panel-icon">
-                <Users size={18} />
-              </span>
-            </div>
-            {data?.departmentDistribution?.length ? (() => {
-              const totalDeptStaff = data.departmentDistribution.reduce(
-                (sum, d) => sum + Number(d.count || 0),
-                0
-              );
-              const maxDeptCount = Math.max(
-                1,
-                ...data.departmentDistribution.map((d) => Number(d.count || 0))
-              );
-              return (
-                <div className="department-list">
-                  {data.departmentDistribution.map((item) => {
-                    const sharePct = totalDeptStaff
-                      ? Math.round((Number(item.count || 0) / totalDeptStaff) * 100)
-                      : 0;
-                    const barPct = Math.max(
-                      8,
-                      Math.round((Number(item.count || 0) / maxDeptCount) * 100)
-                    );
-                    return (
-                      <div className="department-row" key={item.name}>
-                        <div className="department-row-head">
-                          <span className="department-label-group">
-                            <span className="department-dot" />
-                            <span className="department-name">{item.name}</span>
-                          </span>
-                          <span className="department-stats">
-                            <small>{sharePct}%</small>
-                            <strong>{item.count}</strong>
-                          </span>
-                        </div>
-                        <div className="department-bar-track" aria-hidden="true">
-                          <div
-                            className="department-bar-fill"
-                            style={{ width: `${barPct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })() : (
-              <EmptyState
-                title="No department data"
-                detail="Department counts will appear after approved onboarding."
-              />
-            )}
-          </section>
-          <section className="panel compact-apps-panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Recent applications</h2>
-                <p>Onboarding activity</p>
-              </div>
-              <button className="text-button" onClick={() => onNavigate("applications")}>
-                View all <ArrowUpRight size={15} />
-              </button>
-            </div>
-            {data?.recentApplications?.length ? (
-              <div className="recent-list">
-                {data.recentApplications.map((item) => (
-                  <div className="recent-row" key={item.reference}>
-                    <span className="recent-avatar">{item.name.slice(0, 1).toUpperCase()}</span>
-                    <span className="recent-meta">
-                      <strong>{item.name}</strong>
-                      <small>
-                        {item.employmentType} · {item.reference}
-                      </small>
-                    </span>
-                    <StatusPill status={item.status} />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="compact-empty-apps">
-                <span className="compact-empty-icon">
-                  <FileCheck2 size={18} />
-                </span>
-                <div>
-                  <strong>No applications yet</strong>
-                  <p>New candidate submissions appear here for HR review.</p>
-                </div>
-              </div>
-            )}
-          </section>
-        </div>
         <PeopleStatusSection
           people={data?.activePeople ?? []}
           onProfileClick={(employeeId) => {
@@ -1025,6 +906,20 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             setEmployeeDetailOpen(true);
           }}
         />
+        <section className="admin-dashboard-reports">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">DAILY WORK REPORTS</p>
+              <h2>Employee work completed day to day</h2>
+            </div>
+          </div>
+          <DailyWorkReportsView
+            user={user}
+            notify={notify}
+            timezone={data?.settings?.timezone}
+            initialDate={data?.today}
+          />
+        </section>
         {Boolean(data?.attendanceExceptions) && (
           <div className="notice notice-warning">
             <Clock3 size={18} />

@@ -4,9 +4,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  CircleHelp,
   Clock3,
-  FileText,
   HeartPulse,
   LayoutGrid,
   LogOut,
@@ -25,9 +23,7 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 import { classifyIndianCalendarDay } from "../../utils/indianCalendar";
-import { StatCard } from "../dashboard/StatCard";
 import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
-import { DailyWorkReportsView } from "./DailyWorkReportsView";
 
 export interface AttendancePageProps {
   user: User;
@@ -105,7 +101,6 @@ function formatShortWindowDate(iso?: string): string {
 }
 
 export function AttendancePage({ user, notify }: AttendancePageProps) {
-  const [activeTab, setActiveTab] = useState<"attendance" | "reports">("attendance");
   const [viewMode, setViewMode] = useState<"board" | "table">("board");
   const [rows, setRows] = useState<Attendance[]>([]);
   const [employees, setEmployees] = useState<DirectoryEmployee[]>([]);
@@ -163,8 +158,6 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
     return map;
   }, [holidays]);
 
-  const totalMinutes = rows.reduce((sum, row) => sum + (row.workedMinutes ?? 0), 0);
-  const expectedLabel = expectedMinutes ? `${(expectedMinutes / 60).toLocaleString("en-IN")}h` : "Not configured";
   const monthDays = useMemo(() => getMonthDays(month, holidayMap), [holidayMap, month]);
 
   const maxStartOffset = Math.max(0, monthDays.length - VISIBLE_DAYS);
@@ -307,62 +300,11 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
     <div className="page-content">
       <PageHeader
         title="Attendance & Reporting"
-        subtitle="Server-recorded work hours, daily work reports, and attendance exceptions."
-        action={
-          activeTab === "attendance" ? (
-            <CustomMonthPicker value={month} onChange={handleMonthChange} />
-          ) : undefined
-        }
+        subtitle="Server-recorded work hours and attendance exceptions."
+        action={<CustomMonthPicker value={month} onChange={handleMonthChange} />}
       />
 
-      <div className="tab-pill-group" role="tablist" aria-label="Attendance sections" style={{ marginBottom: "20px" }}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "attendance"}
-          className={`tab-pill-btn ${activeTab === "attendance" ? "tab-pill-active" : ""}`}
-          onClick={() => setActiveTab("attendance")}
-        >
-          <Clock3 size={16} /> Attendance Board
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "reports"}
-          className={`tab-pill-btn ${activeTab === "reports" ? "tab-pill-active" : ""}`}
-          onClick={() => setActiveTab("reports")}
-        >
-          <FileText size={16} /> Daily Work Reports
-        </button>
-      </div>
-
-      {activeTab === "reports" ? (
-        <DailyWorkReportsView user={user} notify={notify} timezone={timezone} />
-      ) : (
-        <>
-          <div className="stats-grid stats-three">
-            <StatCard
-              label="Recorded days"
-              value={rows.length}
-              detail="For selected month"
-              icon={<CalendarDays size={20} />}
-              tone="tone-blue"
-            />
-            <StatCard
-              label="Recorded hours"
-              value={`${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`}
-              detail="Checked-out days only"
-              icon={<Clock3 size={20} />}
-              tone="tone-green"
-            />
-            <StatCard
-              label="Expected hours"
-              value={expectedLabel}
-              detail={expectedMinutes ? "Flexible check-in · 8 active work hours" : "Confirm attendance policy"}
-              icon={<CircleHelp size={20} />}
-              tone="tone-amber"
-            />
-          </div>
+      <>
 
           <section className="panel pa-board-panel">
             <div className="pa-board-header">
@@ -734,8 +676,7 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
               />
             )}
           </section>
-        </>
-      )}
+      </>
       <div className="notice notice-info">
         <ShieldCheck size={17} />
         <span>

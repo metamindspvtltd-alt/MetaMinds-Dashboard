@@ -216,9 +216,11 @@ export type Dashboard = {
     leaveStatus?: string | null;
     todayCheckIn?: string | null;
     todayCheckOut?: string | null;
+    todayCheckoutReason?: CheckoutReason | null;
     todayWorkedMinutes?: number | null;
     todayBreakMinutes?: number | null;
   }>;
+  totalPeople?: number;
   present?: number;
   pendingApplications?: number;
   attendanceExceptions?: number;

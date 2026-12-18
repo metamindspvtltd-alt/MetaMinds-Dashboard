@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertCircle, CheckCircle2, Clock3, FileCheck2, ShieldCheck, Upload, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { toViewOnlyPdfUrl } from "../../components/ui/DocumentPreview";
-import { api } from "../../services/api";
+import { api, formatDate } from "../../services/api";
 import type { NotifyFn } from "../../types";
 
 type AgreementDetail = {
@@ -40,6 +40,7 @@ type AgreementDetail = {
   approval: {
     authorizedSignatory: string;
     designation: string;
+    approvalDate?: string;
     signatureDataUrl: string;
     approvedAt: string;
   } | null;
@@ -100,6 +101,7 @@ export function CompanyAgreementDialog({
   const [signatureName, setSignatureName] = useState("");
   const [authorizedSignatory, setAuthorizedSignatory] = useState("");
   const [designation, setDesignation] = useState("");
+  const [approvalDate, setApprovalDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -136,6 +138,9 @@ export function CompanyAgreementDialog({
         setSignatureName(completion ? result.employee.fullName : "");
         setAuthorizedSignatory(result.approval?.authorizedSignatory ?? "");
         setDesignation(result.approval?.designation ?? "");
+        setApprovalDate(
+          result.approval?.approvalDate ?? result.approvedAt?.slice(0, 10) ?? new Date().toISOString().slice(0, 10),
+        );
         setApprovalSignatureDataUrl(result.approval?.signatureDataUrl ?? "");
       })
       .catch((cause) => {
@@ -164,7 +169,12 @@ export function CompanyAgreementDialog({
       const result = isAdminReview
         ? await api<{ ok: boolean }>(`/api/employees/${employeeId}/agreements/${agreementId}/approve`, {
           method: "POST",
-          body: JSON.stringify({ authorizedSignatory, designation, signatureDataUrl: approvalSignatureDataUrl }),
+          body: JSON.stringify({
+            authorizedSignatory,
+            designation,
+            approvalDate,
+            signatureDataUrl: approvalSignatureDataUrl,
+          }),
         })
         : await api<{ ok: boolean }>(`/api/me/agreements/${agreementId}/submit`, {
           method: "POST",
@@ -442,6 +452,15 @@ export function CompanyAgreementDialog({
                           onChange={(event) => setDesignation(event.target.value)}
                         />
                       </label>
+                      <label>
+                        <span>Date</span>
+                        <input
+                          type="date"
+                          value={approvalDate}
+                          required
+                          onChange={(event) => setApprovalDate(event.target.value)}
+                        />
+                      </label>
                     </div>
                     <div className="agreement-signature-label agreement-authorized-signature-label">
                       <div>
@@ -478,7 +497,10 @@ export function CompanyAgreementDialog({
                     <div>
                       <span className="agreement-section-kicker">COMPANY APPROVAL</span>
                       <h3>Authorized signatory</h3>
-                      <p>{detail.approval.authorizedSignatory} · {detail.approval.designation}</p>
+                      <p>
+                        {detail.approval.authorizedSignatory} · {detail.approval.designation}
+                        {" · "}{formatDate(detail.approval.approvalDate ?? detail.approvedAt?.slice(0, 10))}
+                      </p>
                     </div>
                     <div className="agreement-signature-preview">
                       <img src={detail.approval.signatureDataUrl} alt="Authorized signatory signature" />
@@ -491,7 +513,7 @@ export function CompanyAgreementDialog({
 
                 <footer className="agreement-submit-row">
                   {isAdminReview ? (
-                    <Button type="submit" disabled={submitting || !approvalSignatureDataUrl || !authorizedSignatory.trim() || !designation.trim()}>
+                    <Button type="submit" disabled={submitting || !approvalSignatureDataUrl || !authorizedSignatory.trim() || !designation.trim() || !approvalDate}>
                       <CheckCircle2 size={16} aria-hidden="true" />
                       {submitting ? "Approving and sending…" : "Approve & send to employee"}
                     </Button>
