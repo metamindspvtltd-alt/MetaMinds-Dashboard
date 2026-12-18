@@ -577,9 +577,6 @@ function safeUser(user) {
   try {
     branch = getSetting("company_branch")?.trim() || "Head Office";
   } catch {}
-  const resolvedPhotoUrl = user.role === "ceo"
-    ? (user.registration_photo_url ?? user.photo_url ?? user.profile_photo_url ?? null)
-    : (user.profile_photo_url ?? user.photo_url ?? user.registration_photo_url ?? null);
   return {
     id: user.user_id,
     email: user.email,
@@ -592,7 +589,7 @@ function safeUser(user) {
     teamId: user.team_id ?? null,
     team: user.team ?? null,
     branch,
-    photoUrl: resolvedPhotoUrl,
+    photoUrl: user.photo_url ?? null,
     mustChangePassword:
       user.role === "ceo" &&
       (() => {
@@ -2498,9 +2495,7 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
           position = ?,
           department_id = ?,
           proposed_joining_date = ?,
-          photo_url = ?,
-          profile_photo_url = ?,
-          registration_photo_url = COALESCE(registration_photo_url, ?)
+          photo_url = ?
         WHERE id = ?
       `).run(
         employeeId,
@@ -2515,8 +2510,6 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
         application.position,
         departmentId,
         application.proposed_joining_date,
-        registrationPhoto,
-        registrationPhoto,
         registrationPhoto,
         existingEmp.id
       );
@@ -2537,11 +2530,9 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
           position,
           department_id,
           proposed_joining_date,
-          photo_url,
-          profile_photo_url,
-          registration_photo_url
+          photo_url
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         userRowId,
         employeeId,
@@ -2556,8 +2547,6 @@ function approveApplication(user, applicationId, requestedEmployeeId) {
         application.position,
         departmentId,
         application.proposed_joining_date,
-        registrationPhoto,
-        registrationPhoto,
         registrationPhoto
       );
       employeeRowId = Number(employeeResult.lastInsertRowid);

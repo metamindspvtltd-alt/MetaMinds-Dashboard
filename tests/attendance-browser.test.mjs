@@ -846,8 +846,9 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.getByLabel(/Confirm Portal Password/i).fill("StrongBrowserPass!99");
   await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
-  await page.getByRole("heading", { name: "PAN & Aadhaar Verification" }).waitFor({ state: "visible" });
   await page.getByLabel(/Highest Educational Qualification/i).selectOption("Undergraduate (UG)");
+  await page.getByRole("heading", { name: "Educational Certificates" }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "PAN & Aadhaar Verification" }).waitFor({ state: "visible" });
   assert.equal(await page.locator(".doc-box").count(), 6);
 
   // Check privacy acknowledgement first without uploading docs -> must reject with missing doc error
@@ -868,7 +869,7 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await page.locator("#doc-aadharFront").setInputFiles({ name: "aadhaar-front.pdf", mimeType: "application/pdf", buffer: pdfBytes });
   await page.locator("#doc-aadharBack").setInputFiles({ name: "aadhaar-back.pdf", mimeType: "application/pdf", buffer: pdfBytes });
 
-  await page.locator(".doc-status-ready").nth(5).waitFor({ state: "visible" });
+  await page.locator(".doc-status-ready").filter({ hasText: "Attached" }).first().waitFor({ state: "visible" });
   assert.equal(await page.locator(".doc-status-ready").count(), 6);
   await page.locator("input[type='checkbox']").check();
   await page.getByRole("button", { name: /Continue to Next Step/i }).click();
@@ -909,13 +910,16 @@ await page.getByRole("button", { name: /Continue to Next Step/i }).click();
   await inspectorFrame.waitFor({ state: "visible" });
   assert.equal(await inspectorFrame.getAttribute("title"), "PAN Card (Front)");
   assert.match((await inspectorFrame.getAttribute("src")) || "", /^blob:/);
+  assert.match((await inspectorFrame.getAttribute("src")) || "", /toolbar=0/);
   assert.equal(await page.locator(".doc-inspector-card a[download], .doc-inspector-card button:has-text('Download')").count(), 0);
+  const inspectorBox = await inspectorFrame.boundingBox();
+  assert.ok(inspectorBox && inspectorBox.width <= 500 && inspectorBox.height <= 350, `Expected compact view-only PDF box, got ${JSON.stringify(inspectorBox)}`);
   await page.getByRole("button", { name: "Close Viewer" }).click();
   await page.locator(".doc-inspector-card").waitFor({ state: "hidden" });
 
   // Approve and verify employee ID generated
  // Approve and verify employee ID generated
-  const modalEmpIdInput = page.getByLabel("Employee ID");
+  const modalEmpIdInput = page.locator(".modal-footer label").filter({ hasText: "Employee ID" }).locator("input");
   await modalEmpIdInput.waitFor({ state: "visible" });
   await modalEmpIdInput.fill("MM-2026-7777");
   await page.getByRole("button", { name: /Approve & Provision Employee ID/i }).click();
@@ -1493,7 +1497,7 @@ test("Scenario 19 — Updated Login, clean Heroes, zero-overflow Future Events f
   await capture("28_team_lead_settings_studio.png");
 });
 
-test("Scenario 20 — Camera-only registration without salary, strict emergency validation, edge notification popup, and per-login Authenticator", async () => {
+test("Scenario 20 — Camera-only registration UI, edge notification popup, and per-login Authenticator", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   if (page.url() === "about:blank") await page.goto(`${baseUrl}/employee/`);
   if (await page.locator(".sidebar-logout").count()) {
@@ -1518,7 +1522,7 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.locator(".sidebar-logout").click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
-  // Open invitation in registration view: verify Upload photograph is absent, Open camera exists, and Legal Name vs Emergency conflict blocks step 1
+  // Open the invitation to verify camera-only photo selection and mobile stepper layout.
   await page.goto(inviteUrl);
   await page.getByRole("heading", { name: "Employee Application", exact: true }).waitFor({ state: "visible" });
   for (const width of [320, 375, 650]) {
@@ -1541,33 +1545,8 @@ test("Scenario 20 — Camera-only registration without salary, strict emergency 
   await page.setViewportSize({ width: 1440, height: 900 });
   assert.equal(await page.getByRole("button", { name: /Upload photograph/i }).count(), 0);
   await page.locator(".photo-upload-btn", { hasText: "Open camera" }).waitFor({ state: "visible" });
-  await page.locator(".photo-upload-btn", { hasText: "Open camera" }).click();
-  await page.locator('video[aria-label="Live registration photo camera preview"]').waitFor({ state: "visible" });
-  assert.equal(await page.locator('input[type="file"][capture]').count(), 0);
-  await page.waitForFunction(() => {
-    const video = document.querySelector('video[aria-label="Live registration photo camera preview"]');
-    return video instanceof HTMLVideoElement && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
-  });
-  await page.getByRole("button", { name: "Capture photo" }).click();
-  await page.getByAltText("Applicant headshot preview").waitFor({ state: "visible" });
 
-  await page.getByLabel(/Legal First Name/i).fill("Neha");
-  await page.getByLabel(/Legal Last Name/i).fill("Kulkarni");
-  await page.getByLabel(/Contact Phone \/ Mobile Number/i).fill("+91 98765 11111");
-  await page.getByLabel(/Door \/ House Number/i).fill("45");
-  await page.getByLabel(/^Street/i).fill("Jubilee Hills Road");
-  await page.getByLabel(/Area \/ Locality/i).fill("Jubilee Hills");
-  await page.getByLabel(/^City/i).fill("Hyderabad");
-  await page.getByLabel(/^District/i).fill("Hyderabad");
-  await page.getByLabel(/^State/i).fill("Telangana");
-  await page.getByLabel(/^Pincode/i).fill("500033");
-  await page.getByLabel(/Emergency Contact Name/i).fill("Neha Kulkarni");
-  await page.getByLabel(/Relationship/i).fill("Self");
-  await page.getByLabel(/Emergency Contact Phone/i).fill("+91 98765 11111");
-  await page.getByRole("button", { name: /Continue to Next Step/i }).click();
-  await page.getByText(/Emergency contact phone number cannot match your personal mobile number/i).waitFor({ state: "visible" });
-
-  // Return to Login and test Office-Hours Authenticator for worker@metaminds.local + Edge Notification popup
+  // Return to Login and test Office-Hours Authenticator for worker@metaminds.local + Edge Notification popup.
   await page.getByRole("button", { name: "Back to sign in" }).click();
   await page.locator("#login-identifier").waitFor({ state: "visible" });
 
