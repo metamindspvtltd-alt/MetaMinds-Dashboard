@@ -69,6 +69,7 @@ type TeamTask = {
   updatedAt: string;
   employeeSubmittedAt?: string | null;
   tlReviewedAt?: string | null;
+  tlReviewNote?: string | null;
   adminReviewedAt?: string | null;
 };
 
@@ -760,11 +761,12 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
       .sort((a, b) => b.avgCompletionPercent - a.avgCompletionPercent || a.name.localeCompare(b.name));
   }, [dailyLog, tasks]);
 
-  const taskNeedsReview = (task: TeamTask) =>
-    task.status === "completed" &&
-    Boolean(task.employeeSubmittedAt) &&
-    !task.tlReviewedAt &&
-    !task.adminReviewedAt;
+  const taskNeedsReview = (task: TeamTask) => {
+    if (task.status !== "completed" || !task.employeeSubmittedAt) return false;
+    if (user.role === "employee") return !task.tlReviewedAt;
+    if (user.role === "team_lead" && task.assigneeCode === user.employeeId) return false;
+    return !task.tlReviewedAt && !task.adminReviewedAt;
+  };
   const activeTasksList = tasks.filter((task) => task.status === "in_progress");
   const completedTasksList = tasks.filter((task) =>
     task.status === "completed" && !taskNeedsReview(task)
@@ -1250,8 +1252,10 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                         <small>{task.teamName}</small>
                       </td>
                       <td>
-                        <span className={`tw-week-status is-${task.employeeSubmittedAt ? "submitted" : task.status}`}>
-                          {task.employeeSubmittedAt ? "Submitted" : task.status.replace("_", " ")}
+                        <span className={`tw-week-status is-${taskNeedsReview(task) ? "submitted" : task.status}`}>
+                          {taskNeedsReview(task)
+                            ? "Awaiting Team Lead feedback"
+                            : task.employeeSubmittedAt ? "Completed" : task.status.replace("_", " ")}
                         </span>
                       </td>
                       <td>
@@ -1982,7 +1986,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                         {isOverdue ? " · Overdue" : ""}
                       </span>
                       <span className={`task-status status-${task.status}`}>
-                        {taskNeedsReview(task) ? "Awaiting review" : task.status.replace("_", " ")}
+                        {taskNeedsReview(task) ? "Awaiting Team Lead feedback" : task.status.replace("_", " ")}
                       </span>
                     </div>
                   </div>
@@ -1991,6 +1995,12 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                     <h3>{task.title}</h3>
                     <p>{task.description}</p>
                   </div>
+                  {user.role === "employee" && task.tlReviewNote && (
+                    <div className="team-task-feedback">
+                      <strong>Team Lead feedback</strong>
+                      <p>{task.tlReviewNote}</p>
+                    </div>
+                  )}
 
                   <div className="team-task-footer">
                     <div className="team-task-owner">
@@ -2328,6 +2338,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   <th>Work Assigned</th>
                   <th>Completed by Employee</th>
                   <th>Employee Work Summary</th>
+                  {user.role === "employee" && <th>Team Lead feedback</th>}
                   {canAssign && <th>Team Lead review</th>}
                   {isManagement && <th>Admin review</th>}
                   {canAssign && <th>Verified score</th>}
@@ -2379,6 +2390,13 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                           )}
                         </div>
                       </td>
+                      {user.role === "employee" && <td>
+                        {entry.tlReviewNote ? (
+                          <p className="tw-review-note tw-employee-review-feedback">{entry.tlReviewNote}</p>
+                        ) : (
+                          <span className="muted-cell">Awaiting Team Lead feedback</span>
+                        )}
+                      </td>}
                       {canAssign && <td>
                         <div className="tw-daily-reaction-cell">
                           {entry.tlReaction ? (
@@ -2687,10 +2705,11 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
               </div>
 
               <label>
-                <span>Feedback remark (optional)</span>
+                <span>Feedback remark (required)</span>
                 <textarea
                   rows={3}
                   maxLength={500}
+                  required
                   value={reviewNoteInput}
                   onChange={(e) => setReviewNoteInput(e.target.value)}
                   placeholder="Share verification remarks or follow-up guidance..."

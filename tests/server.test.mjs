@@ -3527,6 +3527,9 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
   const employeeDailyLog = await request("/api/tasks/daily-log", { jar: employeeJar });
   assert.equal(employeeDailyLog.status, 200);
   assert.ok(employeeDailyLog.payload.every((entry) => !("tlPoints" in entry) && !("adminPoints" in entry)));
+  assert.ok(employeeDailyLog.payload.every((entry) =>
+    !("tlReaction" in entry) && !("adminReaction" in entry) && !("verifiedScore" in entry),
+  ));
   const employeeDashboard = await request("/api/dashboard", { jar: employeeJar });
   assert.equal(employeeDashboard.payload.workScoreSummary, undefined);
 
@@ -3534,9 +3537,16 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
-    body: { reaction: "outstanding", points: 10, verifiedScore: 100 },
+    body: { reaction: "outstanding", points: 10, reviewNote: "Admin feedback required.", verifiedScore: 100 },
   });
   assert.equal(customScoreReview.status, 400);
+  const missingFeedbackReview = await request(`/api/tasks/${unsubmittedTaskId}/review`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { reaction: "outstanding", points: 10 },
+  });
+  assert.equal(missingFeedbackReview.status, 400, "Review feedback is required.");
   const reviewRes = await request(`/api/tasks/${unsubmittedTaskId}/review`, {
     jar: adminJar,
     csrf: adminCsrf,
@@ -3761,6 +3771,21 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
   });
   assert.equal(memberLeadReview.status, 200);
   assert.equal(memberLeadReview.payload.verifiedScore, null, "A Team Lead score alone must not produce a verified score.");
+  const memberTasksAfterLeadReview = await request("/api/tasks", { jar: memberJar });
+  const memberReviewedTask = memberTasksAfterLeadReview.payload.find((task) => task.id === memberDailyAssignment.payload.taskId);
+  assert.ok(memberReviewedTask);
+  assert.equal(memberReviewedTask.status, "completed");
+  assert.equal(memberReviewedTask.tlReviewNote, "Completed as requested.");
+  assert.ok(memberReviewedTask.tlReviewedAt);
+  for (const hiddenField of ["tlPoints", "tlReaction", "adminPoints", "adminReaction", "adminReviewNote", "verifiedScore"]) {
+    assert.ok(!(hiddenField in memberReviewedTask), `Employees must not receive ${hiddenField}.`);
+  }
+  const memberReviewedDailyLog = await request(`/api/tasks/daily-log?date=${workDate}`, { jar: memberJar });
+  assert.equal(memberReviewedDailyLog.status, 200);
+  const memberReviewedDailyEntry = memberReviewedDailyLog.payload.find((entry) => entry.taskId === memberDailyAssignment.payload.taskId);
+  assert.ok(memberReviewedDailyEntry);
+  assert.equal(memberReviewedDailyEntry.tlReviewNote, "Completed as requested.");
+  assert.ok(!("tlPoints" in memberReviewedDailyEntry) && !("verifiedScore" in memberReviewedDailyEntry));
   const adminMemberReview = await request(`/api/tasks/${memberDailyAssignment.payload.taskId}/review`, {
     jar: adminJar,
     csrf: adminCsrf,
@@ -3817,7 +3842,8 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
   });
   assert.equal(selfReviewByLead.status, 403, "A Team Lead cannot score their own submitted work.");
   const selfAdminReview = await request(`/api/tasks/${selfDailyAssignment.payload.taskId}/review`, {
-    jar: adminJar, csrf: adminCsrf, method: "POST", body: { reaction: "great", points: 9 },
+    jar: adminJar, csrf: adminCsrf, method: "POST",
+    body: { reaction: "great", points: 9, reviewNote: "Admin review complete." },
   });
   assert.equal(selfAdminReview.status, 200);
   const leadTasksAfterReview = await request("/api/tasks", { jar: dailyLeadJar });
