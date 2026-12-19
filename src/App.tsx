@@ -648,6 +648,7 @@ function normalizeUrlToken(raw: string | null): string {
       <main className="main-area">
         <Topbar
           user={user}
+          section={section}
           title={section === "settings" && user.role === "team_lead" ? "Team Lead settings" : sectionTitles[section]}
           unreadCount={unreadCount}
           emailConfigured={emailConfigured}

@@ -331,7 +331,7 @@ assert.deepEqual(
   [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
   ],
 );
 assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
@@ -2571,6 +2571,10 @@ test("Task/event notifications, strict application validation, approved Authenti
     const colEmpId = Number(isoDb.prepare("INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date) VALUES (?, 'MM-2026-8802', 'Colleague One', 'employee', 'Engineer', ?, ?, '2026-10-01')")
       .run(colUserId, deptId, teamId).lastInsertRowid);
     isoDb.prepare("INSERT INTO team_members(team_id, employee_id) VALUES (?, ?), (?, ?)").run(teamId, leadEmpId, teamId, colEmpId);
+    isoDb.prepare(`
+      INSERT INTO team_assignments(team_id, employee_id, assignment_role, start_date, end_date)
+      VALUES (?, ?, 'lead', '2026-10-01', '9999-12-31'), (?, ?, 'member', '2026-10-01', '9999-12-31')
+    `).run(teamId, leadEmpId, teamId, colEmpId);
     assert.ok(ceoId);
 
     const ceoJar = {};
@@ -2697,6 +2701,10 @@ test("Task/event notifications, strict application validation, approved Authenti
     // 3. Notifications for Admin Future Events & Team Lead tasks/events to fellow team members
     const deepakEmpRow = isoDb.prepare("SELECT id, user_id FROM employees WHERE employee_id = ?").get(approvedEmp.payload.employeeId);
     isoDb.prepare("INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)").run(teamId, deepakEmpRow.id);
+    isoDb.prepare(`
+      INSERT INTO team_assignments(team_id, employee_id, assignment_role, start_date, end_date)
+      VALUES (?, ?, 'member', '2026-10-01', '9999-12-31')
+    `).run(teamId, deepakEmpRow.id);
 
     const ceoEv = await request("/api/events", {
       jar: ceoJar, csrf: ceoCsrf, url: isoUrl, method: "POST",
@@ -2721,9 +2729,10 @@ test("Task/event notifications, strict application validation, approved Authenti
     });
     assert.equal(teamEv.status, 201);
 
+    const taskPolicy = await request("/api/policy", { jar: lJar, url: isoUrl });
     const teamTask = await request("/api/tasks", {
       jar: lJar, csrf: lCsrf, url: isoUrl, method: "POST",
-      body: { title: "API Smoke Check", description: "Run checks", priority: "high", dueDate: "2026-11-25", assigneeId: colEmpId },
+      body: { title: "API Smoke Check", description: "Run checks", priority: "high", dueDate: taskPolicy.payload.today, assigneeId: colEmpId },
     });
     assert.equal(teamTask.status, 201, JSON.stringify(teamTask.payload));
 
@@ -3384,13 +3393,20 @@ test("team projects auto-sync with linked tasks, checkout records work completio
   project = projectsList.payload.find((p) => p.id === projectId);
   assert.equal(project.activeTasks, 1);
 
-  // Complete task -> project auto-syncs to completed (100%)
-  await request(`/api/tasks/${taskId}/status`, {
+  // Simulate the employee submitting this task before Admin review.
+  const submittedAt = new Date().toISOString();
+  adminDb.prepare(`
+    UPDATE team_tasks
+    SET status = 'completed', completed_at = ?, employee_submitted_at = ?, updated_at = ?
+    WHERE id = ?
+  `).run(submittedAt, submittedAt, submittedAt, taskId);
+  const projectReview = await request(`/api/tasks/${taskId}/review`, {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
-    body: { status: "completed" },
+    body: { reaction: "great", points: 8, reviewNote: "Approved." },
   });
+  assert.equal(projectReview.status, 200);
   projectsList = await request("/api/projects", { jar: adminJar });
   project = projectsList.payload.find((p) => p.id === projectId);
   assert.equal(project.status, "completed");
@@ -3475,7 +3491,41 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
   const dailyLogRes = await request("/api/tasks/daily-log", { jar: adminJar });
   assert.equal(dailyLogRes.status, 200);
   assert.ok(dailyLogRes.payload.length >= 1);
+  const reviewTeamId = adminDb.prepare("SELECT id FROM teams ORDER BY id LIMIT 1").get()?.id;
+  assert.ok(reviewTeamId);
+  const unsubmittedTaskId = Number(adminDb.prepare(`
+    INSERT INTO team_tasks(team_id, title, description, priority, status, due_date, assigned_to, created_by)
+    VALUES (?, 'Unsubmitted review guard', 'Must be submitted before review.', 'normal', 'assigned', ?, ?, ?)
+  `).run(
+    reviewTeamId,
+    "2026-12-31",
+    targetEmployee.id,
+    adminDb.prepare("SELECT id FROM users WHERE role = 'ceo' ORDER BY id LIMIT 1").get().id,
+  ).lastInsertRowid);
+  const prematureReview = await request(`/api/tasks/${unsubmittedTaskId}/review`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { reaction: "great", points: 8, reviewNote: "Not yet submitted" },
+  });
+  assert.equal(prematureReview.status, 409);
   const logItem = dailyLogRes.payload[0];
+  const employeeAuth = await request("/api/auth/me", { jar: employeeJar });
+  const employeeLogin = await loginWithAuthenticator({
+    jar: employeeJar,
+    csrf: employeeAuth.payload.csrfToken,
+    method: "POST",
+    body: { identifier: "applicant@example.test", password: "Test-only replacement password 2468!" },
+  });
+  assert.equal(employeeLogin.status, 200);
+  const employeeTasks = await request("/api/tasks", { jar: employeeJar });
+  assert.equal(employeeTasks.status, 200);
+  assert.ok(employeeTasks.payload.every((task) => !("tlPoints" in task) && !("adminPoints" in task)));
+  const employeeDailyLog = await request("/api/tasks/daily-log", { jar: employeeJar });
+  assert.equal(employeeDailyLog.status, 200);
+  assert.ok(employeeDailyLog.payload.every((entry) => !("tlPoints" in entry) && !("adminPoints" in entry)));
+  const employeeDashboard = await request("/api/dashboard", { jar: employeeJar });
+  assert.equal(employeeDashboard.payload.workScoreSummary, undefined);
 
   const reviewRes = await request(`/api/tasks/${logItem.taskId}/review`, {
     jar: adminJar,
@@ -3484,12 +3534,157 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
     body: { reaction: "outstanding", points: 10, reviewNote: "Delivered thoroughly ahead of schedule" },
   });
   assert.equal(reviewRes.status, 200);
-  assert.equal(reviewRes.payload.tlPoints, 10);
+  assert.equal(reviewRes.payload.adminPoints, 10);
   assert.ok(reviewRes.payload.verifiedScore >= 50);
+  const returnToPending = await request(`/api/tasks/${logItem.taskId}/review`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { reaction: "needs_work", points: 2, reviewNote: "Please complete the remaining details." },
+  });
+  assert.equal(returnToPending.status, 200);
+  const taskAfterReturn = await request("/api/tasks", { jar: adminJar });
+  assert.equal(taskAfterReturn.payload.find((task) => task.id === logItem.taskId).status, "assigned");
 
   const dashAfterReview = await request("/api/dashboard", { jar: adminJar });
   assert.equal(dashAfterReview.status, 200);
   assert.ok(dashAfterReview.payload.workScoreSummary.verifiedCount >= 1);
+
+  const formationEmployees = employeesRes.payload.filter((emp) => emp.role === "employee" && emp.active);
+  assert.ok(formationEmployees.length >= 2);
+  const secondEmployee = formationEmployees.find((emp) => emp.id !== targetEmployee.id);
+  const formationPolicy = await request("/api/policy", { jar: adminJar });
+  const addDays = (date, days) => new Date(new Date(`${date}T00:00:00Z`).getTime() + days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const fromDate = formationPolicy.payload.today;
+  const toDate = addDays(fromDate, 7);
+  const firstTeam = await request("/api/teams", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { name: `Formation Alpha ${Date.now()}` },
+  });
+  assert.equal(firstTeam.status, 201);
+  const leadFormation = await request("/api/team-formations", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { teamId: firstTeam.payload.id, employeeId: targetEmployee.id, role: "lead", startDate: fromDate, endDate: toDate },
+  });
+  assert.equal(leadFormation.status, 201);
+  const memberFormation = await request("/api/team-formations", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { teamId: firstTeam.payload.id, employeeId: secondEmployee.id, role: "member", startDate: fromDate, endDate: toDate },
+  });
+  assert.equal(memberFormation.status, 201);
+  const secondTeam = await request("/api/teams", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { name: `Formation Beta ${Date.now()}` },
+  });
+  assert.equal(secondTeam.status, 201);
+  const multipleTeamAssignment = await request("/api/team-formations/bulk", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      teamId: secondTeam.payload.id,
+      leadEmployeeId: targetEmployee.id,
+      memberEmployeeIds: [secondEmployee.id],
+      startDate: fromDate,
+      endDate: toDate,
+    },
+  });
+  assert.equal(multipleTeamAssignment.status, 201);
+  assert.equal(multipleTeamAssignment.payload.assigned, 2);
+  const updatedFormation = await request("/api/team-formations/bulk", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      teamId: firstTeam.payload.id,
+      leadEmployeeId: targetEmployee.id,
+      memberEmployeeIds: [secondEmployee.id],
+      startDate: fromDate,
+      endDate: toDate,
+      replacePeriod: { teamId: firstTeam.payload.id, startDate: fromDate, endDate: toDate },
+    },
+  });
+  assert.equal(updatedFormation.status, 201);
+  const leadSelectedAsMember = await request("/api/team-formations/bulk", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      teamId: secondTeam.payload.id,
+      leadEmployeeId: targetEmployee.id,
+      memberEmployeeIds: [targetEmployee.id],
+      startDate: fromDate,
+      endDate: toDate,
+    },
+  });
+  assert.equal(leadSelectedAsMember.status, 400);
+  const planTeam = await request("/api/teams", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { name: `Weekly plan ${Date.now()}` },
+  });
+  assert.equal(planTeam.status, 201);
+  const planFormation = await request("/api/team-formations/bulk", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      teamId: planTeam.payload.id,
+      leadEmployeeId: secondEmployee.id,
+      memberEmployeeIds: [targetEmployee.id],
+      startDate: fromDate,
+      endDate: toDate,
+    },
+  });
+  assert.equal(planFormation.status, 201);
+  const planEndDate = addDays(fromDate, 6);
+  const eligiblePlanMembers = await request(
+    `/api/teams/${planTeam.payload.id}/members?fromDate=${fromDate}&toDate=${planEndDate}`,
+    { jar: adminJar },
+  );
+  assert.equal(eligiblePlanMembers.status, 200);
+  assert.ok(eligiblePlanMembers.payload.some((employee) => employee.id === targetEmployee.id));
+  const adminWeeklyPlan = await request("/api/team-work-plans", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {
+      teamId: planTeam.payload.id,
+      memberEmployeeIds: [targetEmployee.id],
+      fromDate,
+      toDate: planEndDate,
+      workDetails: "Prepare daily summary",
+    },
+  });
+  assert.equal(adminWeeklyPlan.status, 403, "Only Team Leads can create weekly team work plans.");
+  const leadCannotCoverSelf = await request("/api/teams/coverage", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { teamId: firstTeam.payload.id, employeeId: targetEmployee.id, date: addDays(fromDate, 1) },
+  });
+  assert.equal(leadCannotCoverSelf.status, 404);
+  const leadCoverage = await request("/api/teams/coverage", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { teamId: firstTeam.payload.id, employeeId: secondEmployee.id, date: addDays(fromDate, 1) },
+  });
+  assert.equal(leadCoverage.status, 200);
+  const formationSnapshot = await request("/api/team-formations", { jar: adminJar });
+  assert.ok(formationSnapshot.payload.assignments.filter((entry) => entry.employeeId === targetEmployee.id).length >= 2);
+  assert.ok(formationSnapshot.payload.coverage.some((entry) => entry.teamId === firstTeam.payload.id && entry.employeeId === secondEmployee.id));
 });
 
 

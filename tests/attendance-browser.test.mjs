@@ -979,8 +979,9 @@ test("Scenario 15 — CEO dashboard, payroll navigation, work assigning, and emp
   // CEO Work Assigning
   await page.locator(".side-nav button:has-text('Team Work')").click();
   await page.getByRole("heading", { name: "Company Work", exact: true }).waitFor({ state: "visible" });
-  await page.getByRole("heading", { name: "Assign work to staff", exact: true }).waitFor({ state: "visible" });
-  await page.getByRole("heading", { name: "All team tasks", exact: true }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Assign work to an individual", exact: true }).waitFor({ state: "visible" });
+  assert.equal(await page.locator(".tw-weekly-plan-form").count(), 0, "Admins do not assign weekly team work.");
+  assert.equal(await page.getByRole("heading", { name: "All team tasks", exact: true }).count(), 0);
 
   // Employee database shows only the requested employee record columns.
   const seededEmployee = db.prepare("SELECT id, full_name AS fullName FROM employees WHERE employee_id = ?").get("MM-2026-0001");
@@ -1157,7 +1158,7 @@ test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance,
   await lookupBar.waitFor({ state: "hidden" });
 });
 
-test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, Company Work & Settings without mail controls", async () => {
+test("Scenario 17 — Modern Topbar, Applications-only Add Employee action, KPI card hovers, Company Work & Settings", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator(".sidebar-logout").click();
   await page.click("#login-identifier");
@@ -1170,6 +1171,8 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, C
 
   // Verify minimal Image-4-style Topbar: no search bar or noisy context capsules; quick actions + circular bell/avatar
   assert.equal(await page.locator(".topbar-search-wrap, .topbar-context-pills, .topbar-mail-chip").count(), 0);
+  assert.equal(await page.locator(".topbar-pill-action:has-text('Add Employee')").count(), 0);
+  await page.locator(".side-nav button:has-text('Applications')").click();
   await page.locator(".topbar-pill-action:has-text('Add Employee')").waitFor({ state: "visible" });
   await page.locator(".topbar-avatar-btn").waitFor({ state: "visible" });
 
@@ -1192,7 +1195,7 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, C
   // Click anywhere outside the modal card on the overlay backdrop to close
   await page.mouse.click(20, 400);
   await page.locator(".topbar-invite-modal").waitFor({ state: "hidden" });
-  await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
+  assert.equal(await page.locator(".topbar-pill-action:has-text('Add Employee')").count(), 1);
 
   // Seed an unread CEO notification and verify bell counter renders & Mark All Read clears it
   db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (1, 'application', 'Review pending item', 'New update waiting in Applications.')").run();
@@ -1211,6 +1214,7 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, C
   // Verify modern Company Work workspace layout
   await page.locator(".side-nav button:has-text('Team Work')").click();
   await page.locator(".team-work-workspace").waitFor({ state: "visible" });
+  await page.locator(".tw-individual-task-compose").waitFor({ state: "visible" });
   await page.locator(".tw-priority-pills .tw-priority-pill.is-high").click();
   assert.equal(await page.locator(".tw-priority-pills .tw-priority-pill.is-high").getAttribute("aria-checked"), "true");
   await capture("19_company_work_redesigned.png");
@@ -1241,6 +1245,7 @@ test("Scenario 17 — Modern Topbar, live Bell Notifications, KPI card hovers, C
 
 test("Scenario 18 — Classic Login with moving background icons and Team Lead weighted side-by-side layout with real data", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setExtraHTTPHeaders({ "x-test-date": "2026-11-04", "x-test-time": "10:10" });
   await page.locator(".sidebar-logout").click();
 
   // 1. Verify simple centered Login UI with 12 continuously animated drifting background icons
@@ -1269,6 +1274,23 @@ test("Scenario 18 — Classic Login with moving background icons and Team Lead w
   );
   db.prepare("INSERT OR IGNORE INTO team_members(team_id, employee_id) VALUES (1, ?)").run(leadEmpId);
   db.prepare("INSERT OR IGNORE INTO team_members(team_id, employee_id) VALUES (1, 1)").run();
+  db.prepare(`
+    INSERT OR IGNORE INTO team_assignments(team_id, employee_id, assignment_role, start_date, end_date)
+    VALUES (1, ?, 'lead', '2026-11-04', '9999-12-31')
+  `).run(leadEmpId);
+  db.prepare(`
+    INSERT OR IGNORE INTO team_assignments(team_id, employee_id, assignment_role, start_date, end_date)
+    VALUES (1, 1, 'member', '2026-11-04', '9999-12-31')
+  `).run();
+  for (const task of [
+    { title: "Low priority cleanup", priority: "low", description: "Clean minor CSS spacing notes." },
+    { title: "Urgent production hotfix", priority: "urgent", description: "Patch auth session edge case immediately." },
+  ]) {
+    db.prepare(`
+      INSERT INTO team_tasks(team_id, title, description, priority, due_date, assigned_to, created_by)
+      VALUES (1, ?, ?, ?, '2026-11-05', 1, ?)
+    `).run(task.title, task.description, task.priority, leadUserId);
+  }
 
   await page.click("#login-identifier");
   await page.fill("#login-identifier", "lead@metaminds.local");
@@ -1748,17 +1770,18 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   await page.locator(".side-nav button:has-text('Team Work')").click();
   await page.locator("#tw-priority-filter").waitFor({ state: "visible" });
 
-  // Assign a Low priority task first, then an Urgent task, and verify Urgent renders at top
-  await page.getByPlaceholder("e.g. Finalize Q4 API documentation").fill("Low priority cleanup");
-  await page.getByPlaceholder(/Outline requirements/i).fill("Clean minor CSS spacing notes.");
-  await page.locator(".tw-priority-pill.is-low").click();
-  await page.getByRole("button", { name: "Assign work" }).click();
-  await page.locator(".team-task-cards").getByText("Low priority cleanup").waitFor({ state: "visible" });
+  const teamPlanForm = page.locator(".tw-weekly-plan-form");
+  await teamPlanForm.waitFor({ state: "visible" });
+  await teamPlanForm.locator("select").selectOption("1");
+  const planMember = teamPlanForm.locator(".tw-member-check-option input").first();
+  await planMember.waitFor({ state: "visible" });
+  await planMember.check();
+  await teamPlanForm.locator("textarea").fill("Weekly status report");
+  await teamPlanForm.getByRole("button", { name: "Assign weekly work" }).click();
+  await page.locator(".team-task-cards").getByRole("heading", { name: "Weekly status report", exact: true }).waitFor({ state: "visible" });
 
-  await page.getByPlaceholder("e.g. Finalize Q4 API documentation").fill("Urgent production hotfix");
-  await page.getByPlaceholder(/Outline requirements/i).fill("Patch auth session edge case immediately.");
-  await page.locator(".tw-priority-pill.is-urgent").click();
-  await page.getByRole("button", { name: "Assign work" }).click();
+  // Seeded weekly-plan tasks exercise the priority board while the Team Lead uses the weekly assignment flow.
+  await page.locator(".team-task-cards").getByText("Low priority cleanup").waitFor({ state: "visible" });
   await page.locator(".team-task-cards").getByText("Urgent production hotfix").waitFor({ state: "visible" });
 
   const firstTaskTitle = await page.locator(".team-task-card .team-task-body h3").first().innerText();
@@ -2164,6 +2187,10 @@ test("Scenario 25 — Active-only topbar stack with green animation, Team Lead a
       VALUES (?, ?, ?, 'employee', 'Engineer', 1, ?, '2026-10-01')
     `).run(uid, empCode, fullName, teamId).lastInsertRowid);
     db.prepare("INSERT OR IGNORE INTO team_members(team_id, employee_id) VALUES (?, ?)").run(teamId, eid);
+    db.prepare(`
+      INSERT INTO team_assignments(team_id, employee_id, assignment_role, start_date, end_date)
+      VALUES (?, ?, 'member', ?, '9999-12-31')
+    `).run(teamId, eid, todayStr);
     db.prepare("INSERT OR REPLACE INTO attendance_records(employee_id, attendance_date, check_in, status) VALUES (?, ?, '2026-11-04T04:10:00.000Z', 'working')")
       .run(eid, todayStr);
     return { uid, eid };
@@ -2262,6 +2289,10 @@ test("Scenario 26 — Browser restart requires sign-in while attendance and brea
     `).run(empUid).lastInsertRowid
   );
   db.prepare("INSERT OR IGNORE INTO team_members(team_id, employee_id) VALUES (1, ?)").run(empRowId);
+  db.prepare(`
+    INSERT INTO team_assignments(team_id, employee_id, assignment_role, start_date, end_date)
+    VALUES (1, ?, 'member', '2026-11-04', '9999-12-31')
+  `).run(empRowId);
 
   let empCtx1;
   let empCtx2;
@@ -3244,11 +3275,51 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   await page.getByText("Vijay Meta · Director · 15 Oct 2026").waitFor({ state: "visible" });
 });
 
-test("Scenario 34 — Admin project cards above interactive task hover cards, checkout completion level, and realtime Overview cards", async () => {
+test("Scenario 34 — Team formation, Team Lead weekly work, individual assignments, checkout, and realtime cards", async () => {
   const sharedHeaders = { "x-test-date": "2026-12-18", "x-test-time": "10:10" };
   const adminContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: sharedHeaders });
+  const leadContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: sharedHeaders });
   const empContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: sharedHeaders });
   try {
+    let teamLeadEmployee = db.prepare(`
+      SELECT employee.id, employee.user_id AS userId
+      FROM employees employee
+      JOIN users account ON account.id = employee.user_id
+      WHERE account.email = 'lead@metaminds.local'
+    `).get();
+    if (!teamLeadEmployee) {
+      const leadUserId = Number(db.prepare(
+        "INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'team_lead', 1)",
+      ).run("lead@metaminds.local", hashPassword("Lead@SecurePassword123!")).lastInsertRowid);
+      const leadEmployeeId = Number(db.prepare(`
+        INSERT INTO employees (
+          user_id, employee_id, full_name, employment_type, position,
+          department_id, team_id, proposed_joining_date
+        ) VALUES (?, ?, 'Browser Team Lead', 'employee', 'Team Lead', 1, 1, '2026-10-01')
+      `).run(leadUserId, `MM-LEAD-${leadUserId}`).lastInsertRowid);
+      teamLeadEmployee = { id: leadEmployeeId, userId: leadUserId };
+    }
+
+    let activeFormationEmployees = db.prepare(`
+      SELECT COUNT(*) AS count FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE u.role IN ('employee', 'team_lead') AND u.active = 1
+        AND u.restricted_at IS NULL AND e.archived_at IS NULL
+    `).get().count;
+    while (activeFormationEmployees < 2) {
+      const email = `team-formation.${Date.now()}.${activeFormationEmployees}@metaminds.local`;
+      const userId = Number(db.prepare(
+        "INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'employee', 1)",
+      ).run(email, hashPassword("FormationWorker@123!")).lastInsertRowid);
+      db.prepare(`
+        INSERT INTO employees (
+          user_id, employee_id, full_name, employment_type, position,
+          department_id, team_id, proposed_joining_date
+        ) VALUES (?, ?, ?, 'employee', 'Engineer', 1, 1, '2026-10-01')
+      `).run(userId, `MM-FORM-${userId}`, `Formation Worker ${activeFormationEmployees + 1}`);
+      activeFormationEmployees += 1;
+    }
+
     const adminPage = await adminContext.newPage();
     await adminPage.goto(`${baseUrl}/employee/`);
     await adminPage.fill("#login-identifier", "ceo@metaminds.local");
@@ -3267,31 +3338,175 @@ test("Scenario 34 — Admin project cards above interactive task hover cards, ch
     const projBox = await adminPage.locator(".team-projects-stats").boundingBox();
     const taskStatsBox = await adminPage.locator(".team-work-stats").boundingBox();
     assert.ok(projBox && taskStatsBox && projBox.y < taskStatsBox.y, "Project cards must render above .team-work-stats");
+    assert.equal(await adminPage.locator(".team-projects-stats button, .team-work-stats button").count(), 6);
+    assert.equal(await adminPage.locator(".tw-header-actions .count-chip").count(), 0, "The assignments count badge is removed.");
 
     // Verify all 3 project cards exist
     await adminPage.locator(".team-projects-stats button:has-text('Total projects')").waitFor({ state: "visible" });
     await adminPage.locator(".team-projects-stats button:has-text('Completed projects')").waitFor({ state: "visible" });
     await adminPage.locator(".team-projects-stats button:has-text('On going projects')").waitFor({ state: "visible" });
 
-    // Create a project via New project modal and assign an in-progress / pending task
-    await adminPage.locator("button:has-text('New project')").click();
-    await adminPage.locator(".tw-project-modal").waitFor({ state: "visible" });
-    await adminPage.locator(".tw-project-modal input[placeholder*='Client Portal']").fill("Q4 Mobile Onboarding");
-    await adminPage.locator(".tw-project-modal button[type='submit']").click();
-    await adminPage.locator(".tw-project-modal").waitFor({ state: "hidden" });
+    // Project totals and detail previews remain visible without a create-project action.
+    assert.equal(await adminPage.locator("button:has-text('New project')").count(), 0);
+    const totalProjectsCard = adminPage.locator(".team-projects-stats button:has-text('Total projects')");
+    await totalProjectsCard.hover();
+    const totalProjectsPreview = totalProjectsCard.locator(".tw-project-hover-data");
+    await totalProjectsPreview.waitFor({ state: "visible" });
+    const totalProjectsCardBox = await totalProjectsCard.boundingBox();
+    const totalProjectsPreviewBox = await totalProjectsPreview.boundingBox();
+    assert.ok(
+      totalProjectsCardBox && totalProjectsPreviewBox &&
+      totalProjectsPreviewBox.y + totalProjectsPreviewBox.height <= totalProjectsCardBox.y,
+      `Project hover details should appear above the card: card=${JSON.stringify(totalProjectsCardBox)} preview=${JSON.stringify(totalProjectsPreviewBox)}`,
+    );
 
-    // Open On going projects card drawer to verify the created project appears
+    // Open On going projects card drawer to verify its project data.
     await adminPage.locator(".team-projects-stats button:has-text('On going projects')").click();
-    await adminPage.locator(".tw-projects-drawer").getByText("Q4 Mobile Onboarding").waitFor({ state: "visible" });
+    await adminPage.locator(".tw-projects-drawer").waitFor({ state: "visible" });
     await adminPage.locator(".tw-projects-drawer button[aria-label='Close projects panel']").click();
 
+    const workflowBox = await adminPage.locator(".tw-admin-team-workflow").boundingBox();
+    const formationBox = await adminPage.locator(".tw-team-formation").boundingBox();
+    const individualBox = await adminPage.locator(".tw-individual-task-compose").boundingBox();
+    const adminWeeklyPlanCount = await adminPage.locator(".tw-weekly-plan-form").count();
+    const adminTaskBoardCount = await adminPage.locator(".team-task-list-modern").count();
+    assert.ok(
+      workflowBox && formationBox && individualBox &&
+      individualBox.y > workflowBox.y + workflowBox.height &&
+      adminWeeklyPlanCount === 0 &&
+      adminTaskBoardCount === 0,
+      "Admin team formation appears above individual assignment without weekly assignment or the All Team Tasks board.",
+    );
+
+    const teamName = `Browser Team ${Date.now()}`;
+    await adminPage.locator(".tw-create-team-form input").fill(teamName);
+    await adminPage.locator(".tw-create-team-form button[type='submit']").click();
+    const formationForm = adminPage.locator(".tw-formation-assignment-form");
+    const teamSelect = formationForm.locator(".tw-formation-primary-fields select").first();
+    await teamSelect.locator("option").filter({ hasText: teamName }).waitFor({ state: "attached" });
+    const newTeamId = Number(db.prepare("SELECT id FROM teams WHERE name = ?").get(teamName).id);
+    await teamSelect.selectOption(String(newTeamId));
+    const leadSelect = formationForm.locator(".tw-formation-primary-fields select").nth(1);
+    await leadSelect.selectOption(String(teamLeadEmployee.id));
+    const leadId = await leadSelect.inputValue();
+    const employeeResponse = await adminPage.evaluate(async () => (await (await fetch("/api/team-formations")).json()));
+    const memberChecks = formationForm.locator(".tw-member-check-option input");
+    assert.equal(await memberChecks.count(), employeeResponse.employees.length - 1);
+    const memberId = await memberChecks.first().getAttribute("value");
+    assert.ok(memberId);
+    assert.notEqual(memberId, leadId, "The selected Team Lead is excluded from selectable members.");
+    await memberChecks.first().check();
+    await formationForm.locator(".tw-formation-date-fields input").nth(0).fill("2026-12-18");
+    await formationForm.locator(".tw-formation-date-fields input").nth(1).fill("2026-12-24");
+    const assignFormationButton = formationForm.locator("button[type='submit']");
+    assert.equal(await assignFormationButton.isEnabled(), true);
+    await assignFormationButton.click();
+    await adminPage.locator(".tw-formation-roster").getByText(teamName).first().waitFor({ state: "visible" });
+    await adminPage.locator(".tw-formation-table").getByText(teamName).waitFor({ state: "visible" });
+    const formationFormBox = await formationForm.boundingBox();
+    const coverageBox = await adminPage.locator(".tw-coverage-panel").boundingBox();
+    const rosterBox = await adminPage.locator(".tw-formation-roster").boundingBox();
+    const formedTeamsBox = await adminPage.locator(".tw-all-teams").boundingBox();
+    assert.ok(
+      formationFormBox && coverageBox && rosterBox && formedTeamsBox &&
+      formedTeamsBox.y > Math.max(formationFormBox.y + formationFormBox.height, coverageBox.y + coverageBox.height, rosterBox.y + rosterBox.height),
+      "The formed-team list should appear at the bottom of the team formation section.",
+    );
+    const teamRow = adminPage.locator(".tw-formation-table tbody tr").filter({ hasText: teamName });
+    const actionButtonBox = await teamRow.locator(".tw-formation-actions button").first().boundingBox();
+    assert.ok(actionButtonBox && actionButtonBox.width > 0 && actionButtonBox.height > 0, "All Teams actions should be visible.");
+
+    const leadPage = await leadContext.newPage();
+    await leadPage.goto(`${baseUrl}/employee/`);
+    await leadPage.fill("#login-identifier", "lead@metaminds.local");
+    await leadPage.fill("#login-password", "Lead@SecurePassword123!");
+    await leadPage.getByRole("button", { name: "Sign in" }).click();
+    await completeAuthenticatorChallenge(leadPage);
+    await leadPage.locator(".side-nav button:has-text('Team Work')").click();
+    const weeklyPlanForm = leadPage.locator(".tw-weekly-plan-form");
+    await weeklyPlanForm.waitFor({ state: "visible" });
+    assert.equal(await leadPage.locator(".tw-team-formation, .tw-individual-task-compose").count(), 0,
+      "Team Leads receive weekly assignment controls without Admin-only team formation or individual assignment.");
+    await leadPage.locator(".team-task-list-modern").waitFor({ state: "visible" });
+    await weeklyPlanForm.locator("select").selectOption(String(newTeamId));
+    const weeklyDateInputs = weeklyPlanForm.locator(".tw-formation-date-fields input");
+    const weeklyFromDate = await weeklyDateInputs.nth(0).inputValue();
+    const weeklyToDate = await weeklyDateInputs.nth(1).inputValue();
+    const planRosterResponse = await leadPage.evaluate(async ({ teamId, fromDate, toDate }) => {
+      const response = await fetch(`/api/teams/${teamId}/members?fromDate=${fromDate}&toDate=${toDate}`);
+      return { status: response.status, members: await response.json() };
+    }, { teamId: newTeamId, fromDate: weeklyFromDate, toDate: weeklyToDate });
+    assert.ok(
+      planRosterResponse.status === 200 && planRosterResponse.members.some((employee) => String(employee.id) === memberId),
+      `Weekly member options should include the formation member for ${weeklyFromDate} through ${weeklyToDate}: ${JSON.stringify(planRosterResponse)}`,
+    );
+    const weeklyMember = weeklyPlanForm.locator(`.tw-member-check-option input[value="${memberId}"]`);
+    await weeklyMember.waitFor({ state: "visible" });
+    await weeklyMember.check();
+    const dailyWorkItems = Array.from({ length: 7 }, (_, index) => `Daily work item ${index + 1}`);
+    await weeklyPlanForm.locator("textarea").fill(dailyWorkItems.join("\n"));
+    const weeklyPlanResponsePromise = leadPage.waitForResponse((response) =>
+      response.url().endsWith("/api/team-work-plans") && response.request().method() === "POST",
+    );
+    await weeklyPlanForm.getByRole("button", { name: "Assign weekly work" }).click();
+    const weeklyPlanResponse = await weeklyPlanResponsePromise;
+    assert.equal(weeklyPlanResponse.status(), 201, await weeklyPlanResponse.text());
+    const createdWeeklyTasks = db.prepare(`
+      SELECT title, due_date AS dueDate
+      FROM team_tasks
+      WHERE team_id = ? AND assigned_to = ? AND created_by = ?
+        AND title LIKE 'Daily work item %'
+      ORDER BY due_date
+    `).all(newTeamId, Number(memberId), Number(teamLeadEmployee.userId));
+    assert.equal(createdWeeklyTasks.length, 7, `Expected seven daily tasks in storage: ${JSON.stringify(createdWeeklyTasks)}`);
+    const leadTaskResponse = await leadPage.evaluate(async () => {
+      const response = await fetch("/api/tasks");
+      const tasks = await response.json();
+      const meResponse = await fetch("/api/auth/me");
+      const me = await meResponse.json();
+      const teamsResponse = await fetch("/api/teams");
+      const teams = await teamsResponse.json();
+      return { status: response.status, tasks, me, teams };
+    });
+    assert.equal(leadTaskResponse.status, 200);
+    assert.ok(
+      dailyWorkItems.every((title) => leadTaskResponse.tasks.some((task) => task.title === title)),
+      `The Team Lead task list should include all seven daily assignments: ${JSON.stringify({
+        titles: leadTaskResponse.tasks.map((task) => task.title),
+        user: leadTaskResponse.me.user,
+        teams: leadTaskResponse.teams,
+        createdWeeklyTasks,
+      })}`,
+    );
+    await leadPage.locator(".team-task-cards").getByRole("heading", { name: dailyWorkItems[0], exact: true }).waitFor({ state: "visible" });
+    assert.deepEqual(createdWeeklyTasks.map((task) => task.dueDate), [
+      "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24",
+    ]);
+
+    const coverageForm = adminPage.locator(".tw-coverage-form");
+    await coverageForm.locator("select").first().selectOption(String(newTeamId));
+    await coverageForm.locator("input[type='date']").fill("2026-12-20");
+    const coverageMemberSelect = coverageForm.locator("select").nth(1);
+    const coverageOptions = await coverageMemberSelect.locator("option").evaluateAll((options) =>
+      options.map((option) => option.value).filter(Boolean),
+    );
+    assert.deepEqual(coverageOptions, [memberId]);
+    await coverageMemberSelect.selectOption(memberId);
+    await coverageForm.getByRole("button", { name: "Assign coverage for this day" }).click();
+    await adminPage.getByText(/Acting lead coverage:/).waitFor({ state: "visible" });
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS count FROM team_lead_coverage WHERE team_id = ? AND employee_id = ? AND coverage_date = '2026-12-20'")
+        .get(newTeamId, Number(memberId)).count,
+      1,
+    );
+
     // Assign a task to employee and verify .team-work-stats hover dropdown + leave + click filtering
-    await adminPage.locator(".team-task-compose-modern input[placeholder*='API documentation']").fill("Verify Q4 Checkout Level");
-    await adminPage.locator(".team-task-compose-modern textarea").fill("Verify completion slider and dropdown inside checkout modal.");
-    await adminPage.locator(".team-task-compose-modern button[type='submit']").click();
+    await adminPage.locator(".tw-individual-task-compose input[placeholder*='API documentation']").fill("Verify Q4 Checkout Level");
+    await adminPage.locator(".tw-individual-task-compose textarea").fill("Verify completion slider and dropdown inside checkout modal.");
+    await adminPage.locator(".tw-individual-task-compose button[type='submit']").click();
     await adminPage.getByText("Verify Q4 Checkout Level").first().waitFor({ state: "visible" });
 
-    // Hover on Pending tasks card -> dropdown opens -> mouse away -> disappears -> click -> filters task board
+    // Hover on Pending tasks card to preview the individual assignment.
     const pendingCard = adminPage.locator(".team-work-stats button:has-text('Pending tasks')");
     await pendingCard.hover();
     const dropdown = adminPage.locator(".tw-card-hover-dropdown");
@@ -3300,9 +3515,10 @@ test("Scenario 34 — Admin project cards above interactive task hover cards, ch
 
     await adminPage.mouse.move(10, 10);
     await dropdown.waitFor({ state: "hidden" });
-
     await pendingCard.click();
-    assert.ok(await pendingCard.evaluate((el) => el.classList.contains("is-selected")));
+    await dropdown.waitFor({ state: "visible" });
+    await adminPage.mouse.move(10, 10);
+    await dropdown.waitFor({ state: "hidden" });
 
     // Navigate back to Admin Dashboard to test real-time KPI update when employee checks in
     await adminPage.locator(".side-nav button:has-text('Dashboard')").click();
@@ -3361,6 +3577,7 @@ test("Scenario 34 — Admin project cards above interactive task hover cards, ch
     assert.equal(reportRow?.work_completion_level, 75);
   } finally {
     await adminContext.close().catch(() => {});
+    await leadContext.close().catch(() => {});
     await empContext.close().catch(() => {});
   }
 });
@@ -3401,12 +3618,35 @@ test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll
     await p.getByText("₹70,000").first().waitFor({ state: "visible" });
 
     // 4. Team Work shows employee average completion bar chart & day-to-day table with Team Lead scoring
+    const reviewAssignee = db.prepare(`
+      SELECT e.id FROM employees e
+      JOIN users u ON u.id = e.user_id
+      WHERE u.role = 'employee' AND u.active = 1
+      ORDER BY e.id LIMIT 1
+    `).get();
+    const reviewTeam = db.prepare("SELECT id FROM teams ORDER BY id LIMIT 1").get();
+    const reviewer = db.prepare("SELECT id FROM users WHERE role = 'ceo' ORDER BY id LIMIT 1").get();
+    assert.ok(reviewAssignee && reviewTeam && reviewer);
+    const submittedAt = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO team_tasks(
+        team_id, title, description, priority, status, due_date, assigned_to, created_by,
+        completed_at, employee_submitted_at
+      ) VALUES (?, ?, 'Browser test submitted work.', 'normal', 'completed', '2026-11-04', ?, ?, ?, ?)
+    `).run(
+      reviewTeam.id,
+      `Browser review ready ${Date.now()}`,
+      reviewAssignee.id,
+      reviewer.id,
+      submittedAt,
+      submittedAt,
+    );
     await p.locator(".side-nav button:has-text('Team Work')").click();
     await p.locator(".tw-employee-avg-chart-section").waitFor({ state: "visible" });
     await p.locator(".tw-daily-log-section").waitFor({ state: "visible" });
-    const scoreBtn = p.locator(".tw-score-btn").first();
-    await scoreBtn.waitFor({ state: "visible" });
-    await scoreBtn.click();
+    const reviewButton = p.locator(".tw-score-btn").first();
+    await reviewButton.waitFor({ state: "visible" });
+    await reviewButton.click();
     await p.locator(".tw-review-modal").waitFor({ state: "visible" });
     await p.locator(".tw-reaction-option.is-outstanding").click();
     await p.locator(".tw-point-pill:has-text('10 pts')").click();
