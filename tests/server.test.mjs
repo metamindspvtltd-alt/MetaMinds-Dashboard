@@ -3509,7 +3509,10 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
     body: { reaction: "great", points: 8, reviewNote: "Not yet submitted" },
   });
   assert.equal(prematureReview.status, 409);
-  const logItem = dailyLogRes.payload[0];
+  const reviewSubmittedAt = new Date().toISOString();
+  adminDb.prepare(`
+    UPDATE team_tasks SET status = 'completed', completed_at = ?, employee_submitted_at = ? WHERE id = ?
+  `).run(reviewSubmittedAt, reviewSubmittedAt, unsubmittedTaskId);
   const employeeAuth = await request("/api/auth/me", { jar: employeeJar });
   const employeeLogin = await loginWithAuthenticator({
     jar: employeeJar,
@@ -3527,7 +3530,14 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
   const employeeDashboard = await request("/api/dashboard", { jar: employeeJar });
   assert.equal(employeeDashboard.payload.workScoreSummary, undefined);
 
-  const reviewRes = await request(`/api/tasks/${logItem.taskId}/review`, {
+  const customScoreReview = await request(`/api/tasks/${unsubmittedTaskId}/review`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { reaction: "outstanding", points: 10, verifiedScore: 100 },
+  });
+  assert.equal(customScoreReview.status, 400);
+  const reviewRes = await request(`/api/tasks/${unsubmittedTaskId}/review`, {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
@@ -3535,20 +3545,17 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
   });
   assert.equal(reviewRes.status, 200);
   assert.equal(reviewRes.payload.adminPoints, 10);
-  assert.ok(reviewRes.payload.verifiedScore >= 50);
-  const returnToPending = await request(`/api/tasks/${logItem.taskId}/review`, {
+  assert.equal(reviewRes.payload.verifiedScore, null, "A score stays pending until both reviewers score the submission.");
+  assert.equal(reviewRes.payload.verifiedAt, null);
+  const returnToPending = await request(`/api/tasks/${unsubmittedTaskId}/review`, {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
     body: { reaction: "needs_work", points: 2, reviewNote: "Please complete the remaining details." },
   });
-  assert.equal(returnToPending.status, 200);
+  assert.equal(returnToPending.status, 409, "An Admin cannot update a score for the same submission.");
   const taskAfterReturn = await request("/api/tasks", { jar: adminJar });
-  assert.equal(taskAfterReturn.payload.find((task) => task.id === logItem.taskId).status, "assigned");
-
-  const dashAfterReview = await request("/api/dashboard", { jar: adminJar });
-  assert.equal(dashAfterReview.status, 200);
-  assert.ok(dashAfterReview.payload.workScoreSummary.verifiedCount >= 1);
+  assert.equal(taskAfterReturn.payload.find((task) => task.id === unsubmittedTaskId).status, "completed");
 
   const formationEmployees = employeesRes.payload.filter((emp) => emp.role === "employee" && emp.active);
   assert.ok(formationEmployees.length >= 2);
@@ -3753,6 +3760,7 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
     body: { reaction: "great", points: 8, reviewNote: "Completed as requested." },
   });
   assert.equal(memberLeadReview.status, 200);
+  assert.equal(memberLeadReview.payload.verifiedScore, null, "A Team Lead score alone must not produce a verified score.");
   const adminMemberReview = await request(`/api/tasks/${memberDailyAssignment.payload.taskId}/review`, {
     jar: adminJar,
     csrf: adminCsrf,
@@ -3760,6 +3768,28 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
     body: { reaction: "outstanding", points: 10, reviewNote: "Admin verified the submission." },
   });
   assert.equal(adminMemberReview.status, 200);
+  assert.equal(adminMemberReview.payload.verifiedScore, 90, "Verified score is the average of 8/10 and 10/10.");
+  assert.ok(adminMemberReview.payload.verifiedAt);
+  const duplicateAdminReview = await request(`/api/tasks/${memberDailyAssignment.payload.taskId}/review`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { reaction: "good", points: 6, reviewNote: "Duplicate review should be rejected." },
+  });
+  assert.equal(duplicateAdminReview.status, 409, "An Admin cannot update a score for the same submission.");
+  const duplicateLeadReview = await request(`/api/tasks/${memberDailyAssignment.payload.taskId}/review`, {
+    jar: dailyLeadJar,
+    csrf: dailyLeadLogin.payload.csrfToken,
+    method: "POST",
+    body: { reaction: "good", points: 6, reviewNote: "Duplicate review should be rejected." },
+  });
+  assert.equal(duplicateLeadReview.status, 409, "A Team Lead cannot update a score for the same submission.");
+  const reviewedDailyLog = await request(`/api/tasks/daily-log?date=${workDate}`, { jar: adminJar });
+  const reviewedDailyEntry = reviewedDailyLog.payload.find((entry) => entry.taskId === memberDailyAssignment.payload.taskId);
+  assert.equal(reviewedDailyEntry.verifiedScore, 90);
+  const dashAfterReview = await request("/api/dashboard", { jar: adminJar });
+  assert.equal(dashAfterReview.status, 200);
+  assert.ok(dashAfterReview.payload.workScoreSummary.verifiedCount >= 1);
   const memberTasksAfterReview = await request("/api/tasks", { jar: memberJar });
   assert.ok(memberTasksAfterReview.payload.every((task) => !("tlPoints" in task) && !("adminPoints" in task)));
   const selfDailyAssignment = await request("/api/team-daily-assignments", {

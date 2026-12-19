@@ -2394,16 +2394,17 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                           ) : (
                             <span className="muted-cell">Awaiting Team Lead reaction</span>
                           )}
-                          {canAssign && entry.employeeSubmittedAt &&
-                            (isManagement || entry.employeeCode !== user.employeeId) ? (
+                          {user.role === "team_lead" && entry.employeeSubmittedAt &&
+                            entry.employeeCode !== user.employeeId && !entry.tlReviewedAt ? (
                             <button
                               type="button"
                               className="tw-score-btn"
                               onClick={() => openReviewModal(entry)}
                             >
-                              {entry.tlReaction ? "Update review" : "Review work"}
+                              Review work
                             </button>
-                          ) : canAssign && entry.employeeSubmittedAt ? (
+                          ) : user.role === "team_lead" && entry.employeeSubmittedAt &&
+                            entry.employeeCode === user.employeeId ? (
                             <span className="muted-cell">Awaiting Admin review</span>
                           ) : !entry.employeeSubmittedAt ? (
                             <span className="muted-cell">Awaiting employee submission</span>
@@ -2424,15 +2425,15 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                               {entry.adminReviewedByName && <small>Reviewed by {entry.adminReviewedByName}</small>}
                             </>
                           ) : <span className="muted-cell">Awaiting Admin review</span>}
-                          {entry.employeeSubmittedAt ? (
+                          {entry.employeeSubmittedAt && !entry.adminReviewedAt ? (
                             <button
                               type="button"
                               className="tw-score-btn"
                               onClick={() => openReviewModal(entry)}
                             >
-                              {entry.adminReviewedAt ? "Update Admin review" : "Review work"}
+                              Review work
                             </button>
-                          ) : <span className="muted-cell">Awaiting employee submission</span>}
+                          ) : !entry.employeeSubmittedAt ? <span className="muted-cell">Awaiting employee submission</span> : null}
                         </div>
                       </td>}
                       {canAssign && <td>
@@ -2630,8 +2631,16 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
               <div className="tw-review-context">
                 <span>Employee completion: <strong>{reviewingItem.employeeCompletionPercent}%</strong></span>
                 <span>
-                  Calculated Verified Score:{" "}
-                  <strong>{Math.round(reviewingItem.employeeCompletionPercent * 0.5 + reviewPoints * 10 * 0.5)}%</strong>
+                  Verified score:{" "}
+                  {((isManagement ? reviewingItem.tlReviewedAt : reviewingItem.adminReviewedAt) &&
+                    (isManagement ? reviewingItem.tlPoints : reviewingItem.adminPoints) !== null &&
+                    (isManagement ? reviewingItem.tlPoints : reviewingItem.adminPoints) !== undefined) ? (
+                    <strong>
+                      {Math.round((reviewPoints + Number(isManagement ? reviewingItem.tlPoints : reviewingItem.adminPoints)) * 5)}%
+                    </strong>
+                  ) : (
+                    <strong>Pending the {isManagement ? "Team Lead" : "Admin"} score</strong>
+                  )}
                 </span>
               </div>
 
