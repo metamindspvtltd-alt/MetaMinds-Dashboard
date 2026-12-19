@@ -3738,19 +3738,30 @@ test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll
     const reviewer = db.prepare("SELECT id FROM users WHERE role = 'ceo' ORDER BY id LIMIT 1").get();
     assert.ok(reviewAssignee && reviewTeam && reviewer);
     const submittedAt = new Date().toISOString();
-    db.prepare(`
+    const reviewTitle = `Browser review ready ${Date.now()}`;
+    const reviewTaskId = Number(db.prepare(`
       INSERT INTO team_tasks(
         team_id, title, description, priority, status, due_date, assigned_to, created_by,
         completed_at, employee_submitted_at
-      ) VALUES (?, ?, 'Browser test submitted work.', 'normal', 'completed', '2026-11-04', ?, ?, ?, ?)
+      ) VALUES (?, ?, 'Browser test submitted work.', 'normal', 'completed', '2099-12-31', ?, ?, ?, ?)
     `).run(
       reviewTeam.id,
-      `Browser review ready ${Date.now()}`,
+      reviewTitle,
       reviewAssignee.id,
       reviewer.id,
       submittedAt,
       submittedAt,
-    );
+    ).lastInsertRowid);
+    const longSummary = "Completed a substantial feature, reviewed the implementation with the team, documented the decisions, and validated the complete user flow. ".repeat(5);
+    const reportAttendanceId = Number(db.prepare(`
+      INSERT INTO attendance_records(employee_id, attendance_date, check_in)
+      VALUES (?, '2099-12-31', ?)
+    `).run(reviewAssignee.id, submittedAt).lastInsertRowid);
+    db.prepare(`
+      INSERT INTO daily_work_reports(
+        employee_id, attendance_record_id, work_date, work_summary, assigned_task_id, submitted_at
+      ) VALUES (?, ?, '2099-12-31', ?, ?, ?)
+    `).run(reviewAssignee.id, reportAttendanceId, longSummary, reviewTaskId, submittedAt);
     await p.locator(".side-nav button:has-text('Team Work')").click();
     await p.locator(".tw-employee-avg-chart-section").waitFor({ state: "visible" });
     await p.locator(".tw-daily-log-section").waitFor({ state: "visible" });
@@ -3770,6 +3781,20 @@ test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll
       return teamLeadReview.left - summary.right;
     });
     assert.ok(summaryReviewGap >= 0, "Employee summary and Team Lead review must occupy separate columns.");
+    const reviewRow = p.locator(".tw-daily-log-table tbody tr").filter({ hasText: reviewTitle });
+    const summaryParagraph = reviewRow.locator(".tw-daily-summary-cell p");
+    await summaryParagraph.waitFor({ state: "visible" });
+    assert.equal(await summaryParagraph.textContent(), longSummary);
+    const summaryOverflow = await summaryParagraph.evaluate((element) => ({
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+    }));
+    assert.ok(
+      summaryOverflow.scrollHeight <= summaryOverflow.clientHeight + 1,
+      "The complete Employee Work Summary should be visible without line clamping.",
+    );
+    assert.equal(await reviewRow.locator("td").nth(4).locator(".tw-score-btn").count(), 0,
+      "The Admin portal must not show a Team Lead review action.");
     await dailyLogScroller.evaluate((container) => { container.scrollLeft = container.scrollWidth; });
     const adminReviewVisible = await p.locator(".tw-daily-log-table thead th").filter({ hasText: "Admin review" }).evaluate((header) => {
       const headerBox = header.getBoundingClientRect();
@@ -3777,7 +3802,7 @@ test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll
       return headerBox.left >= containerBox.left && headerBox.right <= containerBox.right;
     });
     assert.ok(adminReviewVisible, "Admin review must be reachable by scrolling the daily work table.");
-    const reviewButton = p.locator(".tw-score-btn").first();
+    const reviewButton = reviewRow.locator("td").nth(5).locator(".tw-score-btn");
     await reviewButton.waitFor({ state: "visible" });
     await reviewButton.click();
     await p.locator(".tw-review-modal").waitFor({ state: "visible" });
@@ -3785,7 +3810,11 @@ test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll
     await p.locator(".tw-point-pill:has-text('10 pts')").click();
     await p.locator(".tw-review-modal button[type='submit']").click();
     await p.locator(".tw-review-modal").waitFor({ state: "hidden" });
-    await p.locator(".tw-verified-pill").first().waitFor({ state: "visible" });
+    assert.equal(await reviewRow.locator("td").nth(4).locator(".tw-score-btn").count(), 0);
+    assert.equal(await reviewRow.locator("td").nth(5).locator(".tw-score-btn").count(), 0,
+      "The Admin review action must disappear after scoring this submission.");
+    assert.equal(await reviewRow.locator("td").nth(6).locator(".tw-pending-verify-pill").count(), 1,
+      "The verified score remains pending until the Team Lead also scores the submission.");
   } finally {
     await ctx.close().catch(() => {});
   }

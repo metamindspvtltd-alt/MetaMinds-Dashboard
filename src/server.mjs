@@ -6435,6 +6435,8 @@ async function route(req, res, context, body, url) {
     const task = db.prepare(`
       SELECT t.id, t.team_id AS teamId, t.assigned_to AS assigneeId, t.title, t.status,
              t.employee_submitted_at AS employeeSubmittedAt, t.due_date AS dueDate,
+             t.tl_points AS tlPoints, t.tl_reviewed_at AS tlReviewedAt,
+             t.admin_points AS adminPoints, t.admin_reviewed_at AS adminReviewedAt,
              e.user_id AS assigneeUserId, t.project_id AS projectId
       FROM team_tasks t
       JOIN employees e ON e.id = t.assigned_to
@@ -6451,6 +6453,12 @@ async function route(req, res, context, body, url) {
         fail(403, "This task is outside your assigned team.");
       }
     }
+    if (user.role === "team_lead" && task.tlReviewedAt) {
+      fail(409, "The Team Lead has already reviewed this submission.");
+    }
+    if (user.role !== "team_lead" && task.adminReviewedAt) {
+      fail(409, "Admin has already reviewed this submission.");
+    }
     const reaction = typeof body.reaction === "string" ? body.reaction : "";
     if (!["outstanding", "great", "good", "needs_work"].includes(reaction)) {
       fail(400, "Select a valid reaction rating.");
@@ -6460,36 +6468,26 @@ async function route(req, res, context, body, url) {
       fail(400, "Team Lead points must be a whole number from 0 to 10.");
     }
     const reviewNote = typeof body.reviewNote === "string" ? body.reviewNote.trim().slice(0, 500) : "";
+    if (body.verifiedScore !== undefined) {
+      fail(400, "Verified score is calculated from the Team Lead and Admin scores.");
+    }
 
     const latestReport = db.prepare(`
-      SELECT id, work_completion_level AS completionLevel
+      SELECT id
       FROM daily_work_reports
       WHERE employee_id = ? AND (assigned_task_id = ? OR work_date = ?)
       ORDER BY CASE WHEN assigned_task_id = ? THEN 0 ELSE 1 END, id DESC
       LIMIT 1
     `).get(task.assigneeId, task.id, task.dueDate, task.id);
 
-    const empCompletion =
-      latestReport?.completionLevel !== null && latestReport?.completionLevel !== undefined
-        ? Number(latestReport.completionLevel)
-        : task.status === "completed"
-          ? 100
-          : task.status === "in_progress"
-            ? 50
-            : task.status === "blocked"
-              ? 25
-              : 0;
-
-    let verifiedScore = Math.round(empCompletion * 0.5 + points * 10 * 0.5);
-    if (body.verifiedScore !== undefined && body.verifiedScore !== null && body.verifiedScore !== "") {
-      const customScore = Number(body.verifiedScore);
-      if (!Number.isInteger(customScore) || customScore < 0 || customScore > 100) {
-        fail(400, "Verified score must be between 0 and 100.");
-      }
-      verifiedScore = customScore;
-    }
-
     const now = timestamp();
+    const tlPoints = user.role === "team_lead" ? points : task.tlReviewedAt ? Number(task.tlPoints) : null;
+    const adminPoints = user.role === "team_lead" ? task.adminReviewedAt ? Number(task.adminPoints) : null : points;
+    const verifiedScore = tlPoints !== null && adminPoints !== null
+      ? Math.round((tlPoints + adminPoints) * 5)
+      : null;
+    const verifiedAt = verifiedScore === null ? null : now;
+    const verifiedBy = verifiedScore === null ? null : user.user_id;
     withTransaction(() => {
       if (user.role === "team_lead") {
         db.prepare(`
@@ -6500,7 +6498,7 @@ async function route(req, res, context, body, url) {
               updated_at = ?
           WHERE id = ?
         `).run(
-          reaction, points, reviewNote || null, user.user_id, now, verifiedScore, user.user_id, now,
+          reaction, points, reviewNote || null, user.user_id, now, verifiedScore, verifiedBy, verifiedAt,
           reaction === "needs_work" ? "assigned" : "completed",
           reaction === "needs_work" ? null : now,
           reaction === "needs_work" ? "assigned" : "completed",
@@ -6515,7 +6513,7 @@ async function route(req, res, context, body, url) {
               updated_at = ?
           WHERE id = ?
         `).run(
-          points, reaction, reviewNote || null, user.user_id, now, verifiedScore, user.user_id, now,
+          points, reaction, reviewNote || null, user.user_id, now, verifiedScore, verifiedBy, verifiedAt,
           reaction === "needs_work" ? "assigned" : "completed",
           reaction === "needs_work" ? null : now,
           reaction === "needs_work" ? "assigned" : "completed",
@@ -6524,13 +6522,21 @@ async function route(req, res, context, body, url) {
       }
       if (task.projectId) syncProjectStatus(task.projectId);
 
-      if (latestReport?.id && user.role === "team_lead") {
-        db.prepare(`
-          UPDATE daily_work_reports
-          SET tl_reaction = ?, tl_points = ?, tl_review_note = ?,
-              verified_score = ?, verified_by = ?, verified_at = ?
-          WHERE id = ?
-        `).run(reaction, points, reviewNote || null, verifiedScore, user.user_id, now, latestReport.id);
+      if (latestReport?.id) {
+        if (user.role === "team_lead") {
+          db.prepare(`
+            UPDATE daily_work_reports
+            SET tl_reaction = ?, tl_points = ?, tl_review_note = ?,
+                verified_score = ?, verified_by = ?, verified_at = ?
+            WHERE id = ?
+          `).run(reaction, points, reviewNote || null, verifiedScore, verifiedBy, verifiedAt, latestReport.id);
+        } else {
+          db.prepare(`
+            UPDATE daily_work_reports
+            SET verified_score = ?, verified_by = ?, verified_at = ?
+            WHERE id = ?
+          `).run(verifiedScore, verifiedBy, verifiedAt, latestReport.id);
+        }
       }
 
       if (task.assigneeUserId && task.assigneeUserId !== user.user_id) {
@@ -6553,7 +6559,7 @@ async function route(req, res, context, body, url) {
         ok: true,
         ...(user.role === "team_lead" ? { tlReaction: reaction, tlPoints: points } : { adminPoints: points }),
         verifiedScore,
-        verifiedAt: now,
+        verifiedAt,
       },
     };
   }
