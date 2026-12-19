@@ -144,6 +144,8 @@ textarea:focus-visible {
   display:grid;
   grid-template-columns:repeat(3,minmax(0,1fr));
   gap:14px;
+  position:relative;
+  z-index:3;
 }
 .tw-project-card,
 .tw-stat-card-clickable {
@@ -152,6 +154,10 @@ textarea:focus-visible {
   cursor:pointer;
   position:relative;
   font-family:inherit;
+}
+.tw-project-card:hover,
+.tw-project-card:focus-visible {
+  z-index:4;
 }
 .tw-project-card.is-selected,
 .tw-stat-card-clickable.is-selected {
@@ -193,6 +199,180 @@ textarea:focus-visible {
   overflow:hidden;
   text-overflow:ellipsis;
 }
+.tw-project-hover-data {
+  display:none;
+  position:absolute;
+  top:auto;
+  bottom:calc(100% + 8px);
+  left:0;
+  right:0;
+  z-index:5;
+  max-height:180px;
+  overflow:auto;
+  padding:10px 12px;
+  border:1px solid #cbd5e1;
+  border-radius:12px;
+  background:#fff;
+  box-shadow:0 16px 30px -12px rgba(15,23,42,0.2);
+}
+.tw-project-card:hover .tw-project-hover-data,
+.tw-project-card:focus-visible .tw-project-hover-data {
+  display:grid;
+  gap:8px;
+}
+.tw-project-hover-data > span { display:grid; gap:2px; }
+.tw-project-hover-data strong { font-size:12px; color:#0f172a; }
+.tw-project-hover-data small { font-size:11px; font-weight:500; color:#64748b; }
+.tw-team-formation {
+  display:grid;
+  gap:14px;
+  min-width:0;
+}
+.tw-create-team-form {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:end;
+  gap:10px;
+  padding:12px;
+  border:1px solid #e2e8f0;
+  border-radius:12px;
+  background:#f8fafc;
+}
+.tw-create-team-form label,
+.tw-formation-assignment-form label,
+.tw-coverage-form label {
+  display:grid;
+  gap:6px;
+  min-width:0;
+  color:#334155;
+  font-size:12px;
+  font-weight:650;
+}
+.tw-create-team-form input,
+.tw-formation-assignment-form input,
+.tw-formation-assignment-form select,
+.tw-coverage-form input,
+.tw-coverage-form select {
+  width:100%;
+  min-height:42px;
+  padding:9px 11px;
+  border:1px solid #cbd5e1;
+  border-radius:10px;
+  background:#fff;
+  font:inherit;
+  color:#0f172a;
+}
+.tw-formation-assignment-form { display:grid; gap:12px; }
+.tw-formation-primary-fields,
+.tw-formation-date-fields {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;
+}
+.tw-member-checklist {
+  min-width:0;
+  margin:0;
+  padding:10px;
+  border:1px solid #dbe3ee;
+  border-radius:11px;
+}
+.tw-member-checklist legend {
+  padding:0 5px;
+  color:#334155;
+  font-size:12px;
+  font-weight:700;
+}
+.tw-member-checklist-options {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:7px;
+  max-height:154px;
+  overflow:auto;
+}
+.tw-member-check-option {
+  display:flex !important;
+  align-items:center;
+  gap:8px !important;
+  min-width:0;
+  padding:8px;
+  border:1px solid #e2e8f0;
+  border-radius:9px;
+  background:#fff;
+  cursor:pointer;
+}
+.tw-member-check-option input {
+  flex:none;
+  width:16px;
+  min-height:16px;
+  margin:0;
+  padding:0;
+  accent-color:#2563eb;
+}
+.tw-member-check-option span { display:grid; min-width:0; gap:2px; }
+.tw-member-check-option strong,
+.tw-member-check-option small {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.tw-member-check-option strong { color:#1e293b; font-size:11.5px; }
+.tw-member-check-option small,
+.tw-member-checklist-empty { color:#64748b; font-size:10.5px; }
+.tw-member-checklist-empty { grid-column:1/-1; margin:4px 0; }
+.tw-all-teams { display:grid; gap:9px; }
+.tw-all-teams h3 { margin:0; color:#1e293b; font-size:14px; }
+.tw-formation-table,
+.tw-week-plan-table,
+.my-team-work-table { width:100%; min-width:720px; border-collapse:collapse; }
+.tw-formation-table { min-width:920px; table-layout:fixed; }
+.tw-formation-table th:nth-child(1) { width:14%; }
+.tw-formation-table th:nth-child(2) { width:15%; }
+.tw-formation-table th:nth-child(3) { width:24%; }
+.tw-formation-table th:nth-child(4) { width:9%; }
+.tw-formation-table th:nth-child(5) { width:17%; }
+.tw-formation-table th:last-child { width:21%; }
+.tw-formation-table th,
+.tw-week-plan-table th,
+.my-team-work-table th {
+  padding:10px 12px;
+  color:#64748b;
+  background:#f8fafc;
+  font-size:11px;
+  font-weight:750;
+  text-align:left;
+  white-space:nowrap;
+}
+.tw-formation-table td,
+.tw-week-plan-table td,
+.my-team-work-table td {
+  padding:11px 12px;
+  border-bottom:1px solid #edf1f6;
+  color:#475569;
+  font-size:12px;
+  vertical-align:middle;
+}
+.tw-formation-table td strong,
+.tw-week-plan-table td strong,
+.tw-week-plan-table td small,
+.my-team-work-table td strong,
+.my-team-work-table td small { display:block; }
+.tw-week-plan-table td small,
+.my-team-work-table td small { margin-top:3px; color:#7b8799; font-size:10px; }
+.tw-formation-actions { display:flex; flex-wrap:nowrap; gap:6px; min-width:0; }
+.tw-formation-actions button { min-height:32px; padding:5px 9px; font-size:11px; }
+.tw-coverage-panel {
+  display:grid;
+  gap:10px;
+  padding:12px;
+  border:1px solid #dbeafe;
+  border-radius:12px;
+  background:#f5f9ff;
+}
+.tw-coverage-panel h3 { margin:0; color:#1e3a8a; font-size:13px; }
+.tw-coverage-panel p { margin:3px 0 0; color:#64748b; font-size:11px; line-height:1.45; }
+.tw-coverage-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.tw-coverage-form button { grid-column:1/-1; }
+.tw-formation-roster { max-height:220px; overflow:auto; }
 .tw-card-corner-icon {
   color:#94a3b8;
   flex:none;
@@ -286,6 +466,8 @@ textarea:focus-visible {
   background:#eff6ff;
   border-color:#bfdbfe;
 }
+.tw-hover-dropdown-item.is-static { cursor:default; }
+.tw-hover-dropdown-item.is-static:hover { background:#f8fafc; border-color:transparent; }
 .tw-hover-item-main {
   flex:1;
   min-width:0;
@@ -534,15 +716,90 @@ textarea:focus-visible {
 }
 .team-work-workspace {
   display:grid;
-  grid-template-columns:minmax(340px,420px) minmax(0,1fr);
-  gap:20px;
+  grid-template-columns:minmax(0,1fr);
+  gap:18px;
   align-items:start;
 }
+.team-work-workspace > * { min-width:0; }
+.tw-admin-team-workflow {
+  display:flex;
+  flex-direction:column;
+  gap:18px;
+  min-width:0;
+}
+.tw-admin-team-workflow-heading .eyebrow { margin:0 0 5px; color:#2563eb; font-size:10px; font-weight:800; letter-spacing:.08em; }
+.tw-admin-team-workflow-heading h2 { margin:0; color:#0f172a; font-size:18px; }
+.tw-admin-team-workflow-heading > p:last-child { margin:5px 0 0; color:#64748b; font-size:12px; }
+.tw-individual-task-compose { min-width:0; }
+.tw-individual-task-compose .team-task-form-modern {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:start;
+  gap:15px;
+}
+.tw-individual-task-compose .tw-form-row-two { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.tw-individual-task-compose .team-task-form-modern > label:last-of-type { grid-column:1/-1; }
+.tw-individual-task-compose .team-task-form-modern > button { justify-self:start; }
 .team-work-single { display:grid; grid-template-columns:minmax(0,1fr); }
 .team-task-compose-modern {
-  position:sticky;
-  top:88px;
+  position:static;
 }
+.tw-weekly-plan-form {
+  display:grid;
+  gap:13px;
+}
+.tw-weekly-plan-form > label,
+.tw-weekly-plan-form .tw-formation-date-fields label,
+.tw-week-start-picker {
+  display:grid;
+  gap:6px;
+  min-width:0;
+  color:#334155;
+  font-size:12px;
+  font-weight:700;
+}
+.tw-weekly-plan-form > label input,
+.tw-weekly-plan-form > label select,
+.tw-weekly-plan-form > label textarea,
+.tw-weekly-plan-form .tw-formation-date-fields input,
+.tw-week-start-picker input {
+  width:100%;
+  min-width:0;
+  min-height:40px;
+  padding:9px 11px;
+  border:1px solid #cbd5e1;
+  border-radius:10px;
+  color:#0f172a;
+  background:#fff;
+  font:inherit;
+  font-size:12.5px;
+}
+.tw-weekly-plan-form textarea { min-height:96px; resize:vertical; line-height:1.45; }
+.tw-weekly-plan-form textarea::placeholder { color:#94a3b8; }
+.tw-weekly-plan-form .tw-member-checklist-options { max-height:190px; }
+.tw-weekly-plan-form .tw-formation-date-fields { gap:8px; }
+.tw-form-error { margin:0; color:#b91c1c; font-size:11px; font-weight:650; }
+.tw-employee-week-plan,
+.my-team-work-plan { margin-bottom:18px; }
+.tw-employee-week-plan .panel-heading { align-items:center; }
+.tw-week-start-picker { width:min(190px,100%); }
+.tw-week-status {
+  display:inline-flex;
+  align-items:center;
+  padding:5px 9px;
+  border-radius:999px;
+  color:#92400e;
+  background:#fef3c7;
+  font-size:10px;
+  font-weight:750;
+  text-transform:capitalize;
+  white-space:nowrap;
+}
+.tw-week-status.is-in_progress { color:#1d4ed8; background:#dbeafe; }
+.tw-week-status.is-completed,
+.tw-week-status.is-submitted { color:#166534; background:#dcfce7; }
+.tw-week-status.is-blocked { color:#b91c1c; background:#fee2e2; }
+.tw-week-status.is-assigned { color:#92400e; background:#fef3c7; }
 .tw-compose-badge {
   display:grid;
   width:34px;
@@ -860,7 +1117,16 @@ textarea:focus-visible {
 .task-status-control { display:flex; align-items:center; gap:8px; margin-top:0; min-width:142px; color:#475569; font-size:12px; font-weight:600; }
 .task-status-control .cs-trigger { min-height:36px; padding:5px 11px; font-size:12.5px; border-radius:9px; }
 @media(max-width:1120px) { .team-work-workspace { grid-template-columns:minmax(0,1fr); } .team-task-compose-modern { position:static; } }
-@media(max-width:760px) { .team-projects-stats,.team-work-stats,.team-work-stats.team-work-stats-four { grid-template-columns:minmax(0,1fr); } .tw-priority-pills { grid-template-columns:repeat(2,minmax(0,1fr)); } .tw-member-filter { max-width:none; width:100%; flex-basis:100%; } }
+@media(max-width:760px) { .team-projects-stats,.team-work-stats,.team-work-stats.team-work-stats-four { grid-template-columns:minmax(0,1fr); } .tw-priority-pills { grid-template-columns:repeat(2,minmax(0,1fr)); } .tw-member-filter { max-width:none; width:100%; flex-basis:100%; } .tw-formation-primary-fields,.tw-formation-date-fields,.tw-coverage-form,.tw-member-checklist-options { grid-template-columns:minmax(0,1fr); } .tw-create-team-form { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:640px) {
+  .tw-individual-task-compose .team-task-form-modern,
+  .tw-individual-task-compose .tw-form-row-two { grid-template-columns:minmax(0,1fr); }
+  .my-team-overview-heading,
+  .my-team-card-heading { flex-direction:column; }
+  .my-team-dates { text-align:left; }
+  .tw-employee-week-plan .panel-heading { align-items:flex-start; flex-direction:column; }
+  .tw-week-start-picker { width:100%; }
+}
 
 .app-shell {
   min-height: 100vh;
@@ -19524,28 +19790,6 @@ label.consent-row input[type="checkbox"] {
   min-width: max-content;
 }
 
-.application-mobile-access {
-  display: inline-flex;
-  min-width: 150px;
-  align-items: center;
-  gap: 8px;
-  color: #334155;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.application-mobile-access input {
-  width: 16px;
-  height: 16px;
-  accent-color: #2563eb;
-}
-
-.application-mobile-access-unavailable {
-  color: #64748b;
-  font-size: 12px;
-}
-
 .application-delete-button {
   width: 34px;
   height: 34px;
@@ -19923,6 +20167,53 @@ label.consent-row input[type="checkbox"] {
   font-size: 10px;
   font-weight: 750;
 }
+
+.my-team-overview {
+  display:grid;
+  gap:14px;
+  margin-bottom:22px;
+}
+.my-team-overview-heading,
+.my-team-card-heading {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:14px;
+}
+.my-team-overview-heading h2 { margin:0; color:#172033; font-size:18px; }
+.my-team-overview-heading p:not(.eyebrow) { margin:5px 0 0; color:#718096; font-size:12px; }
+.my-team-overview-heading .count-chip { display:flex; align-items:center; gap:6px; }
+.my-team-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; }
+.my-team-card { display:grid; gap:14px; padding:16px; }
+.my-team-card-heading h3 { margin:0; color:#172033; font-size:15px; }
+.my-team-role {
+  display:inline-flex;
+  margin-top:5px;
+  padding:4px 8px;
+  border-radius:999px;
+  color:#1d4ed8;
+  background:#eff6ff;
+  font-size:10px;
+  font-weight:750;
+}
+.my-team-role.is-lead { color:#7c2d12; background:#ffedd5; }
+.my-team-dates { color:#64748b; font-size:10.5px; text-align:right; }
+.my-team-lead,
+.my-team-roster-member { display:flex; align-items:center; gap:9px; min-width:0; }
+.my-team-lead > span:last-child,
+.my-team-roster-member > span:last-child { display:grid; min-width:0; gap:2px; }
+.my-team-lead small,
+.my-team-roster-member small { color:#7b8799; font-size:10px; }
+.my-team-lead strong,
+.my-team-roster-member strong { overflow:hidden; color:#334155; font-size:11.5px; text-overflow:ellipsis; white-space:nowrap; }
+.my-team-roster { display:grid; gap:9px; padding-top:11px; border-top:1px solid #edf1f6; }
+.my-team-roster h4 { display:flex; align-items:center; gap:7px; margin:0; color:#475569; font-size:11px; }
+.my-team-roster h4 span { color:#1d4ed8; }
+.my-team-empty { padding:8px; }
+.my-team-work-plan { display:grid; gap:10px; padding:16px; }
+.my-team-work-plan .panel-heading { margin:0; }
+.my-team-work-plan .panel-heading h3 { margin:0; color:#172033; font-size:15px; }
+.my-team-work-plan .panel-heading p { margin:4px 0 0; color:#718096; font-size:11px; }
 
 .directory-restrict-confirm {
   display: inline-flex;

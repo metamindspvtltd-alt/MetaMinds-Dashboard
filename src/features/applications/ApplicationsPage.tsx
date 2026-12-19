@@ -62,7 +62,6 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [correctionLink, setCorrectionLink] = useState("");
   const [customEmployeeId, setCustomEmployeeId] = useState("");
   const [busy, setBusy] = useState(false);
-  const [mobileAccessBusyApplicationId, setMobileAccessBusyApplicationId] = useState<number | null>(null);
   const [confirmDeleteApplicationId, setConfirmDeleteApplicationId] = useState<number | null>(null);
   const [deletingApplicationId, setDeletingApplicationId] = useState<number | null>(null);
   const [invitations, setInvitations] = useState<Array<{
@@ -332,31 +331,6 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
       notify("One-time activation link copied. Share it directly with the applicant.");
     } catch {
       notify("Clipboard access was blocked. Copy the activation link manually.", "error");
-    }
-  }
-
-  async function setMobileAttendanceAccess(application: Application) {
-    if (!application.employeeRowId) {
-      notify("Mobile attendance access is available after the approved employee account is registered.", "error");
-      return;
-    }
-    const enabled = !application.mobileAttendanceEnabled;
-    setMobileAccessBusyApplicationId(application.id);
-    try {
-      const result = await api<{ mobileAttendanceEnabled: boolean }>(
-        `/api/applications/${application.id}/mobile-attendance-access`,
-        { method: "POST", body: JSON.stringify({ enabled }) },
-      );
-      setRows((current) => current.map((row) =>
-        row.id === application.id
-          ? { ...row, mobileAttendanceEnabled: result.mobileAttendanceEnabled }
-          : row,
-      ));
-      notify(`${enabled ? "Granted" : "Revoked"} mobile check-in/out access for ${application.name}.`);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Unable to update mobile attendance access.", "error");
-    } finally {
-      setMobileAccessBusyApplicationId(null);
     }
   }
 
@@ -676,7 +650,6 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                   <th>Joining date</th>
                   <th>Submitted</th>
                   <th>Status</th>
-                  {filter === "approved" && <th>Mobile check-in/out access</th>}
                   <th />
                 </tr>
               </thead>
@@ -762,24 +735,6 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                       <StatusPill status={row.status} />
                       {row.correctionRequested && <small className="table-sub">Waiting for corrected documents</small>}
                     </td>
-                    {filter === "approved" && (
-                      <td>
-                        {row.employeeRowId ? (
-                          <label className="application-mobile-access">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(row.mobileAttendanceEnabled)}
-                              disabled={mobileAccessBusyApplicationId !== null}
-                              aria-label={`${row.mobileAttendanceEnabled ? "Revoke" : "Give"} mobile check-in/out access for ${row.name}`}
-                              onChange={() => void setMobileAttendanceAccess(row)}
-                            />
-                            <span>{row.mobileAttendanceEnabled ? "Access given" : "Give access"}</span>
-                          </label>
-                        ) : (
-                          <span className="application-mobile-access-unavailable">Not registered</span>
-                        )}
-                      </td>
-                    )}
                     <td>
                       <div className="apps-row-actions">
                         {row.status === "rejected" && (

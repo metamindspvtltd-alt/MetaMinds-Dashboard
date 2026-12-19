@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   Activity,
-  ArrowUpRight,
   Award,
   CalendarClock,
   CheckCircle2,
@@ -15,7 +14,6 @@ import {
   FolderUp,
   ListTodo,
   Paperclip,
-  Plus,
   Rocket,
   Search,
   ShieldCheck,
@@ -69,6 +67,9 @@ type TeamTask = {
   assignedByRole?: string;
   createdAt: string;
   updatedAt: string;
+  employeeSubmittedAt?: string | null;
+  tlReviewedAt?: string | null;
+  adminReviewedAt?: string | null;
 };
 
 type TaskReaction = "outstanding" | "great" | "good" | "needs_work";
@@ -82,6 +83,7 @@ type DailyWorkLogItem = {
   dueDate: string;
   assignedDate: string;
   workDate: string;
+  employeeSubmittedAt?: string | null;
   teamId?: number | null;
   teamName: string;
   projectTitle?: string | null;
@@ -100,6 +102,11 @@ type DailyWorkLogItem = {
   tlReviewNote?: string | null;
   tlReviewedAt?: string | null;
   reviewedByName?: string | null;
+  adminPoints?: number | null;
+  adminReaction?: TaskReaction | null;
+  adminReviewNote?: string | null;
+  adminReviewedAt?: string | null;
+  adminReviewedByName?: string | null;
   verifiedScore?: number | null;
   verifiedAt?: string | null;
   verified: boolean;
@@ -117,6 +124,29 @@ type TeamOption = {
   name: string;
 };
 
+type TeamFormationData = {
+  teams: TeamOption[];
+  employees: Array<{ id: number; name: string; employeeId: string; position: string; role: string }>;
+  assignments: Array<{
+    id: number;
+    teamId: number;
+    teamName: string;
+    employeeId: number;
+    employeeName: string;
+    role: "lead" | "member";
+    startDate: string;
+    endDate: string;
+  }>;
+  coverage: Array<{
+    id: number;
+    teamId: number;
+    teamName: string;
+    employeeId: number;
+    employeeName: string;
+    date: string;
+  }>;
+};
+
 type TaskStatusFilter = "all" | "pending" | TeamTask["status"];
 type AdminTaskStatKey = "active" | "completed" | "pending";
 type ProjectFilter = "all" | TeamProjectStatus;
@@ -130,6 +160,10 @@ type TeamMember = {
   employmentType?: "employee" | "intern";
   active: number;
   role: string;
+};
+
+type TeamPlanMember = Pick<TeamMember, "id" | "name" | "employeeId" | "position"> & {
+  photoUrl?: string | null;
 };
 
 type TaskSubmission = {
@@ -172,10 +206,32 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function addDays(date: string, days: number): string {
+  if (!date) return "";
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }) {
   const [tasks, setTasks] = useState<TeamTask[]>([]);
   const [projects, setProjects] = useState<TeamProject[]>([]);
   const [teams, setTeams] = useState<TeamOption[]>([]);
+  const [formationData, setFormationData] = useState<TeamFormationData>({
+    teams: [],
+    employees: [],
+    assignments: [],
+    coverage: [],
+  });
+  const [teamNameInput, setTeamNameInput] = useState("");
+  const [formationTeamId, setFormationTeamId] = useState("");
+  const [formationLeadId, setFormationLeadId] = useState("");
+  const [formationMemberIds, setFormationMemberIds] = useState<string[]>([]);
+  const [formationStartDate, setFormationStartDate] = useState("");
+  const [formationEndDate, setFormationEndDate] = useState("");
+  const [editingFormationPeriod, setEditingFormationPeriod] = useState<{ teamId: number; startDate: string; endDate: string } | null>(null);
+  const [coverageTeamId, setCoverageTeamId] = useState("");
+  const [coverageEmployeeId, setCoverageEmployeeId] = useState("");
+  const [coverageDate, setCoverageDate] = useState("");
+  const [savingFormation, setSavingFormation] = useState(false);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -186,6 +242,15 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const [taskProjectId, setTaskProjectId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [priority, setPriority] = useState<TeamTask["priority"]>("normal");
+  const [teamPlanTeamId, setTeamPlanTeamId] = useState("");
+  const [teamPlanMemberIds, setTeamPlanMemberIds] = useState<string[]>([]);
+  const [teamPlanMembers, setTeamPlanMembers] = useState<TeamPlanMember[]>([]);
+  const [teamPlanFromDate, setTeamPlanFromDate] = useState("");
+  const [teamPlanToDate, setTeamPlanToDate] = useState("");
+  const [teamPlanDetails, setTeamPlanDetails] = useState("");
+  const [loadingTeamPlanMembers, setLoadingTeamPlanMembers] = useState(false);
+  const [savingTeamPlan, setSavingTeamPlan] = useState(false);
+  const [employeeWeekStart, setEmployeeWeekStart] = useState("");
 
   const [expandedTaskId, setExpandedTaskId] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>("all");
@@ -225,19 +290,33 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     if (!silent) setLoading(true);
     try {
       const logUrl = logDateFilter ? `/api/tasks/daily-log?date=${encodeURIComponent(logDateFilter)}` : "/api/tasks/daily-log";
-      const [taskRows, projectRows, dailyLogRows, policy, people, teamRows] = await Promise.all([
+      const [taskRows, projectRows, dailyLogRows, policy, people, teamData, teamOptions] = await Promise.all([
         api<TeamTask[]>("/api/tasks"),
         api<TeamProject[]>("/api/projects"),
         api<DailyWorkLogItem[]>(logUrl),
         api<{ today: string }>("/api/policy"),
         canAssign ? api<TeamMember[]>("/api/employees") : Promise.resolve([] as TeamMember[]),
-        isManagement ? api<TeamOption[]>("/api/teams") : Promise.resolve([] as TeamOption[]),
+        isManagement
+          ? api<TeamFormationData>("/api/team-formations")
+          : Promise.resolve({ teams: [], employees: [], assignments: [], coverage: [] } as TeamFormationData),
+        canAssign ? api<TeamOption[]>("/api/teams") : Promise.resolve([] as TeamOption[]),
       ]);
       setTasks(taskRows);
       setProjects(projectRows);
       setDailyLog(dailyLogRows);
-      setTeams(teamRows);
+      setTeams(teamOptions);
+      setFormationData(teamData);
       setToday(policy.today);
+      setFormationStartDate((current) => current || policy.today);
+      setFormationEndDate((current) => current || policy.today);
+      setCoverageDate((current) => current || policy.today);
+      setFormationTeamId((current) => current || String(teamData.teams[0]?.id ?? ""));
+      setCoverageTeamId((current) => current || String(teamData.teams[0]?.id ?? ""));
+      setFormationLeadId((current) => current || String(teamData.employees[0]?.id ?? ""));
+      setTeamPlanTeamId((current) => current || String(teamOptions[0]?.id ?? ""));
+      setTeamPlanFromDate((current) => current || policy.today);
+      setTeamPlanToDate((current) => current || addDays(policy.today, 6));
+      setEmployeeWeekStart((current) => current || policy.today);
       setDueDate((current) => current || policy.today);
       const assignableMembers = people.filter((person) =>
         person.active && (isManagement ? person.role !== "ceo" : person.role === "employee")
@@ -260,6 +339,46 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     window.addEventListener("metaminds:realtime-update", onRealtimeUpdate);
     return () => window.removeEventListener("metaminds:realtime-update", onRealtimeUpdate);
   }, [load]);
+
+  useEffect(() => {
+    const refreshTimer = window.setInterval(() => {
+      void load(true);
+    }, 60_000);
+    return () => window.clearInterval(refreshTimer);
+  }, [load]);
+
+  useEffect(() => {
+    if (user.role !== "team_lead" || !teamPlanTeamId || !teamPlanFromDate || !teamPlanToDate) {
+      setTeamPlanMembers([]);
+      return;
+    }
+    if (Date.parse(`${teamPlanToDate}T00:00:00Z`) - Date.parse(`${teamPlanFromDate}T00:00:00Z`) !== 6 * 24 * 60 * 60 * 1000) {
+      setTeamPlanMembers([]);
+      return;
+    }
+    let active = true;
+    setLoadingTeamPlanMembers(true);
+    api<TeamPlanMember[]>(
+      `/api/teams/${teamPlanTeamId}/members?fromDate=${encodeURIComponent(teamPlanFromDate)}&toDate=${encodeURIComponent(teamPlanToDate)}`,
+    )
+      .then((rows) => {
+        if (!active) return;
+        setTeamPlanMembers(rows);
+        setTeamPlanMemberIds((selected) => selected.filter((id) => rows.some((member) => String(member.id) === id)));
+      })
+      .catch((error) => {
+        if (!active) return;
+        setTeamPlanMembers([]);
+        setTeamPlanMemberIds([]);
+        notify(error instanceof Error ? error.message : "Team members could not be loaded for this work period.", "error");
+      })
+      .finally(() => {
+        if (active) setLoadingTeamPlanMembers(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [notify, teamPlanFromDate, teamPlanTeamId, teamPlanToDate, user.role]);
 
   const loadSubmissions = useCallback(async (taskId: number) => {
     try {
@@ -382,6 +501,116 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     }
   }
 
+  async function assignWeeklyTeamPlan(event: FormEvent) {
+    event.preventDefault();
+    setSavingTeamPlan(true);
+    try {
+      const result = await api<{ assigned: number }>("/api/team-work-plans", {
+        method: "POST",
+        body: JSON.stringify({
+          teamId: Number(teamPlanTeamId),
+          memberEmployeeIds: teamPlanMemberIds.map(Number),
+          fromDate: teamPlanFromDate,
+          toDate: teamPlanToDate,
+          workDetails: teamPlanDetails,
+        }),
+      });
+      notify(`Assigned ${result.assigned} work item${result.assigned === 1 ? "" : "s"} across the selected team.`);
+      setTeamPlanDetails("");
+      setTeamPlanMemberIds([]);
+      await load(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "The weekly team work plan could not be assigned.", "error");
+    } finally {
+      setSavingTeamPlan(false);
+    }
+  }
+
+  async function createTeam(event: FormEvent) {
+    event.preventDefault();
+    setSavingFormation(true);
+    try {
+      const createdTeam = await api<{ id: number }>("/api/teams", {
+        method: "POST",
+        body: JSON.stringify({ name: teamNameInput }),
+      });
+      setTeamNameInput("");
+      setFormationTeamId(String(createdTeam.id));
+      setCoverageTeamId(String(createdTeam.id));
+      notify("Team created.");
+      await load(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Team could not be created.", "error");
+    } finally {
+      setSavingFormation(false);
+    }
+  }
+
+  async function assignTeamFormation(event: FormEvent) {
+    event.preventDefault();
+    setSavingFormation(true);
+    try {
+      await api("/api/team-formations/bulk", {
+        method: "POST",
+        body: JSON.stringify({
+          teamId: Number(formationTeamId),
+          leadEmployeeId: Number(formationLeadId),
+          memberEmployeeIds: formationMemberIds.map(Number),
+          startDate: formationStartDate,
+          endDate: formationEndDate,
+          ...(editingFormationPeriod ? { replacePeriod: editingFormationPeriod } : {}),
+        }),
+      });
+      setFormationMemberIds([]);
+      setEditingFormationPeriod(null);
+      notify(editingFormationPeriod ? "Team formation updated." : "Team lead and members assigned for the selected dates.");
+      await load(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Team assignment could not be saved.", "error");
+    } finally {
+      setSavingFormation(false);
+    }
+  }
+
+  async function assignLeadCoverage(event: FormEvent) {
+    event.preventDefault();
+    setSavingFormation(true);
+    try {
+      await api("/api/teams/coverage", {
+        method: "POST",
+        body: JSON.stringify({
+          teamId: Number(coverageTeamId),
+          employeeId: Number(coverageEmployeeId),
+          date: coverageDate,
+        }),
+      });
+      notify("Acting Team Lead coverage saved for that date.");
+      await load(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Team Lead coverage could not be saved.", "error");
+    } finally {
+      setSavingFormation(false);
+    }
+  }
+
+  async function toggleProjectStatus(project: TeamProject) {
+    const nextStatus: TeamProjectStatus = project.status === "completed" ? "ongoing" : "completed";
+    setSavingProject(true);
+    try {
+      await api(`/api/projects/${project.id}/status`, {
+        method: "POST",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      notify(nextStatus === "completed" ? `Marked "${project.title}" as completed.` : `Reopened "${project.title}" as ongoing.`);
+      await load(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Project status could not be updated.", "error");
+    } finally {
+      setSavingProject(false);
+    }
+
+  }
+
   async function createProject(event: FormEvent) {
     event.preventDefault();
     setSavingProject(true);
@@ -406,23 +635,6 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
       await load(true);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Project could not be created.", "error");
-    } finally {
-      setSavingProject(false);
-    }
-  }
-
-  async function toggleProjectStatus(project: TeamProject) {
-    const nextStatus: TeamProjectStatus = project.status === "completed" ? "ongoing" : "completed";
-    setSavingProject(true);
-    try {
-      await api(`/api/projects/${project.id}/status`, {
-        method: "POST",
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      notify(nextStatus === "completed" ? `Marked "${project.title}" as completed.` : `Reopened "${project.title}" as ongoing.`);
-      await load(true);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Project status could not be updated.", "error");
     } finally {
       setSavingProject(false);
     }
@@ -466,9 +678,12 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
 
   function openReviewModal(entry: DailyWorkLogItem) {
     setReviewingItem(entry);
-    setReviewReaction(entry.tlReaction || "great");
-    setReviewPoints(entry.tlPoints ?? (entry.employeeCompletionPercent >= 90 ? 9 : entry.employeeCompletionPercent >= 60 ? 7 : 5));
-    setReviewNoteInput(entry.tlReviewNote || "");
+    setReviewReaction((isManagement ? entry.adminReaction : entry.tlReaction) || "great");
+    setReviewPoints(
+      (isManagement ? entry.adminPoints : entry.tlPoints) ??
+        (entry.employeeCompletionPercent >= 90 ? 9 : entry.employeeCompletionPercent >= 60 ? 7 : 5),
+    );
+    setReviewNoteInput((isManagement ? entry.adminReviewNote : entry.tlReviewNote) || "");
   }
 
   const employeeCompletionAverages = useMemo(() => {
@@ -531,10 +746,19 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
       .sort((a, b) => b.avgCompletionPercent - a.avgCompletionPercent || a.name.localeCompare(b.name));
   }, [dailyLog, tasks]);
 
+  const taskNeedsReview = (task: TeamTask) =>
+    task.status === "completed" &&
+    Boolean(task.employeeSubmittedAt) &&
+    !task.tlReviewedAt &&
+    !task.adminReviewedAt;
   const activeTasksList = tasks.filter((task) => task.status === "in_progress");
-  const completedTasksList = tasks.filter((task) => task.status === "completed");
-  const pendingTasksList = tasks.filter((task) => task.status === "assigned" || task.status === "blocked");
-  const openCount = tasks.filter((task) => task.status !== "completed").length;
+  const completedTasksList = tasks.filter((task) =>
+    task.status === "completed" && !taskNeedsReview(task)
+  );
+  const pendingTasksList = tasks.filter((task) =>
+    task.status === "assigned" || task.status === "blocked" || taskNeedsReview(task)
+  );
+  const openCount = tasks.length - completedTasksList.length;
   const inProgressCount = activeTasksList.length;
   const completedCount = completedTasksList.length;
   const pendingCount = pendingTasksList.length;
@@ -548,6 +772,49 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     ? []
     : projects.filter((proj) => projectDrawerFilter === "all" || proj.status === projectDrawerFilter);
   const isIntern = user.employmentType === "intern";
+  const teamPlanRangeIsSevenDays = Boolean(teamPlanFromDate && teamPlanToDate) &&
+    Date.parse(`${teamPlanToDate}T00:00:00Z`) - Date.parse(`${teamPlanFromDate}T00:00:00Z`) === 6 * 24 * 60 * 60 * 1000;
+  const eligibleTeamPlanMembers = teamPlanMembers;
+  const employeeWeekEnd = addDays(employeeWeekStart, 6);
+  const employeeWeekTasks = tasks.filter((task) =>
+    task.dueDate >= employeeWeekStart && task.dueDate <= employeeWeekEnd
+  );
+  const teamFormationPeriods = useMemo(() => {
+    const groups = new Map<string, {
+      teamId: number;
+      teamName: string;
+      startDate: string;
+      endDate: string;
+      lead: TeamFormationData["assignments"][number] | null;
+      members: TeamFormationData["assignments"];
+    }>();
+    for (const assignment of formationData.assignments) {
+      const key = `${assignment.teamId}:${assignment.startDate}:${assignment.endDate}`;
+      const group = groups.get(key) ?? {
+        teamId: assignment.teamId,
+        teamName: assignment.teamName,
+        startDate: assignment.startDate,
+        endDate: assignment.endDate,
+        lead: null,
+        members: [],
+      };
+      if (assignment.role === "lead") group.lead = assignment;
+      else group.members.push(assignment);
+      groups.set(key, group);
+    }
+    return [...groups.values()].sort((left, right) =>
+      left.teamName.localeCompare(right.teamName) || left.startDate.localeCompare(right.startDate)
+    );
+  }, [formationData.assignments]);
+  const coverageCandidates = formationData.assignments
+    .filter((assignment) =>
+      assignment.teamId === Number(coverageTeamId) &&
+      assignment.role === "member" &&
+      assignment.startDate <= coverageDate &&
+      assignment.endDate >= coverageDate
+    )
+    .map((assignment) => formationData.employees.find((employee) => employee.id === assignment.employeeId))
+    .filter((employee): employee is TeamFormationData["employees"][number] => Boolean(employee));
 
   const openTaskCategory = (nextStatus: TaskStatusFilter, expandTaskId?: number) => {
     setStatusFilter(nextStatus);
@@ -578,7 +845,9 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const visibleTasks = tasks
     .filter((task) => {
       if (statusFilter === "pending") {
-        if (task.status !== "assigned" && task.status !== "blocked") return false;
+        if (task.status !== "assigned" && task.status !== "blocked" && !taskNeedsReview(task)) return false;
+      } else if (statusFilter === "completed") {
+        if (task.status !== "completed" || taskNeedsReview(task)) return false;
       } else if (statusFilter !== "all" && task.status !== statusFilter) {
         return false;
       }
@@ -619,32 +888,15 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   return (
     <div className="page-content team-work-page">
       <PageHeader
-        title={isManagement ? "Company Work" : canAssign ? "Team Work" : "My Work"}
+        title={isManagement ? "Company Work" : canAssign ? "Team Dashboard" : "My Work"}
         subtitle={
           isManagement
-            ? "Assign work across teams, review progress, and download submitted assignment deliverables."
+            ? "Create teams, assign individual work, and review submitted work."
             : canAssign
-            ? "Assign tasks to your employees and interns, review progress, and download submitted assignment files."
+            ? "Assign your team’s seven-day work plan, review employee submissions, and track progress."
             : isIntern
             ? "Review your assigned tasks, update progress, and upload assignment files or project folders."
             : "Review your assigned work, due dates, and submit deliverables."
-        }
-        action={
-          <div className="tw-header-actions">
-            {isManagement && (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setNewProjectOpen(true)}
-                className="tw-new-project-btn"
-              >
-                <Plus size={15} /> New project
-              </Button>
-            )}
-            <span className="count-chip">
-              {tasks.length} {tasks.length === 1 ? "assignment" : "assignments"}
-            </span>
-          </div>
         }
       />
 
@@ -663,10 +915,14 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                 <small>
                   {projects.length
                     ? `${ongoingProjects.length} ongoing · ${completedProjects.length} completed`
-                    : "Click to create or view projects"}
+                    : "Click to view projects"}
                 </small>
               </div>
-              <ArrowUpRight size={15} className="tw-card-corner-icon" aria-hidden="true" />
+              <span className="tw-project-hover-data" aria-hidden="true">
+                {projects.length ? projects.slice(0, 5).map((project) => (
+                  <span key={project.id}><strong>{project.title}</strong><small>{project.teamName} · {project.completedTasks}/{project.totalTasks} tasks</small></span>
+                )) : <span>No projects yet</span>}
+              </span>
             </button>
 
             <button
@@ -684,7 +940,11 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                     : "No completed projects yet"}
                 </small>
               </div>
-              <ArrowUpRight size={15} className="tw-card-corner-icon" aria-hidden="true" />
+              <span className="tw-project-hover-data" aria-hidden="true">
+                {completedProjects.length ? completedProjects.slice(0, 5).map((project) => (
+                  <span key={project.id}><strong>{project.title}</strong><small>{project.teamName} · {project.progressPercent}% complete</small></span>
+                )) : <span>No completed projects</span>}
+              </span>
             </button>
 
             <button
@@ -702,7 +962,11 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                     : "No active projects in flight"}
                 </small>
               </div>
-              <ArrowUpRight size={15} className="tw-card-corner-icon" aria-hidden="true" />
+              <span className="tw-project-hover-data" aria-hidden="true">
+                {ongoingProjects.length ? ongoingProjects.slice(0, 5).map((project) => (
+                  <span key={project.id}><strong>{project.title}</strong><small>{project.teamName} · {project.completedTasks}/{project.totalTasks} tasks</small></span>
+                )) : <span>No ongoing projects</span>}
+              </span>
             </button>
           </div>
 
@@ -722,9 +986,6 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   </p>
                 </div>
                 <div className="tw-projects-drawer-actions">
-                  <Button type="button" variant="secondary" onClick={() => setNewProjectOpen(true)}>
-                    <Plus size={14} /> Add project
-                  </Button>
                   <button
                     type="button"
                     className="text-button"
@@ -766,17 +1027,6 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                         <div style={{ width: `${proj.progressPercent}%` }} />
                       </div>
                       <div className="tw-project-item-actions">
-                        <button
-                          type="button"
-                          className="text-button"
-                          onClick={() => {
-                            setProjectFilter(String(proj.id));
-                            setStatusFilter("all");
-                            taskBoardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-                          }}
-                        >
-                          View tasks ({proj.totalTasks})
-                        </button>
                         <Button
                           type="button"
                           variant="secondary"
@@ -798,7 +1048,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                       ? "No ongoing projects"
                       : "No projects created yet"
                   }
-                  detail="Create a project and link team tasks to track milestone completion here."
+                  detail="Project details and milestone progress will appear here when available."
                   icon={<FolderKanban size={22} />}
                 />
               )}
@@ -847,7 +1097,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
             ]
           ).map((stat) => {
             const isHovered = hoveredTaskCard === stat.key;
-            const isSelected = statusFilter === stat.statusTarget;
+            const isSelected = !isManagement && statusFilter === stat.statusTarget;
             return (
               <div
                 key={stat.key}
@@ -859,7 +1109,10 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   type="button"
                   className={`tw-stat-card tw-stat-card-clickable ${stat.tone} ${isSelected ? "is-selected" : ""}`}
                   aria-expanded={isHovered}
-                  onClick={() => openTaskCategory(stat.statusTarget)}
+                  onClick={() => {
+                    if (isManagement) setHoveredTaskCard(stat.key);
+                    else openTaskCategory(stat.statusTarget);
+                  }}
                 >
                   <span className="tw-stat-icon">{stat.icon}</span>
                   <div className="tw-stat-copy">
@@ -876,37 +1129,48 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   <div className="tw-card-hover-dropdown" role="region" aria-label={`${stat.label} preview`}>
                     <div className="tw-hover-dropdown-head">
                       <span>{stat.label} ({stat.items.length})</span>
-                      <button
-                        type="button"
-                        className="tw-hover-view-all"
-                        onClick={() => openTaskCategory(stat.statusTarget)}
-                      >
-                        Open all
-                      </button>
+                      {!isManagement && (
+                        <button
+                          type="button"
+                          className="tw-hover-view-all"
+                          onClick={() => openTaskCategory(stat.statusTarget)}
+                        >
+                          Open all
+                        </button>
+                      )}
                     </div>
                     {stat.items.length > 0 ? (
                       <ul className="tw-hover-dropdown-list">
                         {stat.items.slice(0, 6).map((item) => {
                           const itemOverdue = item.status !== "completed" && item.dueDate < today;
+                          const itemContent = (
+                            <>
+                              <span className={`tw-prio-dot is-${item.priority}`} aria-hidden="true" />
+                              <span className="tw-hover-item-main">
+                                <strong>{item.title}</strong>
+                                <small>
+                                  {item.assigneeName} · Due {formatDate(item.dueDate)}
+                                  {itemOverdue ? " · Overdue" : ""}
+                                </small>
+                              </span>
+                              <span className={`task-status status-${item.status}`}>
+                                {item.status.replace("_", " ")}
+                              </span>
+                            </>
+                          );
                           return (
                             <li key={item.id}>
-                              <button
-                                type="button"
-                                className="tw-hover-dropdown-item"
-                                onClick={() => openTaskCategory(stat.statusTarget, item.id)}
-                              >
-                                <span className={`tw-prio-dot is-${item.priority}`} aria-hidden="true" />
-                                <span className="tw-hover-item-main">
-                                  <strong>{item.title}</strong>
-                                  <small>
-                                    {item.assigneeName} · Due {formatDate(item.dueDate)}
-                                    {itemOverdue ? " · Overdue" : ""}
-                                  </small>
-                                </span>
-                                <span className={`task-status status-${item.status}`}>
-                                  {item.status.replace("_", " ")}
-                                </span>
-                              </button>
+                              {isManagement ? (
+                                <div className="tw-hover-dropdown-item is-static">{itemContent}</div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="tw-hover-dropdown-item"
+                                  onClick={() => openTaskCategory(stat.statusTarget, item.id)}
+                                >
+                                  {itemContent}
+                                </button>
+                              )}
                             </li>
                           );
                         })}
@@ -953,26 +1217,514 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
         </div>
       )}
 
-      <div className={canAssign ? "team-work-workspace" : "team-work-single"}>
-        {canAssign && (
-          <section className="team-task-compose team-task-compose-modern panel">
+      {user.role === "employee" && (
+        <section className="panel tw-employee-week-plan" aria-label="My team work plan">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">MY TEAM WORK</p>
+              <h2>Work plan · 7 days</h2>
+              <p>{employeeWeekStart ? `${formatDate(employeeWeekStart)} – ${formatDate(employeeWeekEnd)}` : "Your assigned work for the next seven days."}</p>
+            </div>
+            <label className="tw-week-start-picker">
+              <span>Week starts</span>
+              <input
+                type="date"
+                value={employeeWeekStart}
+                onChange={(event) => setEmployeeWeekStart(event.target.value)}
+              />
+            </label>
+          </div>
+          {employeeWeekTasks.length ? (
+            <div className="table-scroll">
+              <table className="tw-week-plan-table">
+                <thead>
+                  <tr><th>Due date</th><th>Assigned work</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody>
+                  {employeeWeekTasks.map((task) => (
+                    <tr key={task.id}>
+                      <td>{formatDate(task.dueDate)}</td>
+                      <td>
+                        <strong>{task.title}</strong>
+                        <small>{task.teamName}</small>
+                      </td>
+                      <td>
+                        <span className={`tw-week-status is-${task.employeeSubmittedAt ? "submitted" : task.status}`}>
+                          {task.employeeSubmittedAt ? "Submitted" : task.status.replace("_", " ")}
+                        </span>
+                      </td>
+                      <td>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => openTaskCategory(
+                            task.status === "completed" && !taskNeedsReview(task) ? "completed" :
+                              task.status === "in_progress" ? "in_progress" :
+                                task.status === "blocked" ? "blocked" : "pending",
+                            task.id,
+                          )}
+                        >
+                          View
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState
+              title="No work assigned for these dates"
+              detail="Your team lead or administrator will add your weekly work here."
+              icon={<ClipboardList size={22} />}
+            />
+          )}
+        </section>
+      )}
+
+      <div className={canAssign ? `team-work-workspace ${isManagement ? "tw-admin-workspace" : "tw-teamlead-workspace"}` : "team-work-single"}>
+        <div className={isManagement ? "tw-admin-team-workflow panel" : "tw-workflow-sections"}>
+          {isManagement && (
+            <div className="tw-admin-team-workflow-heading">
+              <p className="eyebrow">ADMIN TEAM WORKFLOW</p>
+              <h2>Team formation</h2>
+              <p>Create teams, choose leads and members, and set their assignment dates.</p>
+            </div>
+          )}
+        {isManagement && (
+          <section className="tw-team-formation tw-admin-team-formation" aria-label="Team formation">
             <div className="panel-heading">
               <div>
-                <h2>{isManagement ? "Assign work to staff" : "Assign work to your team"}</h2>
-                <p>Set clear ownership, target date, priority, and deliverables.</p>
+                <p className="eyebrow">TEAM FORMATION</p>
+                <h2>Teams, leads &amp; members</h2>
+                <p>Choose one lead and team members for the same date range.</p>
+              </div>
+              <span className="count-chip">{formationData.teams.length} teams</span>
+            </div>
+
+            <form onSubmit={createTeam} className="tw-create-team-form">
+              <label>
+                <span>Create team</span>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={80}
+                  value={teamNameInput}
+                  onChange={(event) => setTeamNameInput(event.target.value)}
+                  placeholder="Team name"
+                />
+              </label>
+              <Button type="submit" disabled={savingFormation || teamNameInput.trim().length < 2}>
+                Create team
+              </Button>
+            </form>
+
+            <form id="tw-formation-assignment-form" onSubmit={assignTeamFormation} className="tw-formation-assignment-form">
+              <div className="tw-formation-primary-fields">
+                <label>
+                  <span>Team</span>
+                  <select
+                    required
+                    value={formationTeamId}
+                    onChange={(event) => {
+                      setFormationTeamId(event.target.value);
+                      setFormationMemberIds([]);
+                    }}
+                  >
+                    <option value="">Choose team</option>
+                    {formationData.teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span>Team Lead · choose one</span>
+                  <select
+                    required
+                    value={formationLeadId}
+                    onChange={(event) => {
+                      setFormationLeadId(event.target.value);
+                      setFormationMemberIds((current) => current.filter((id) => id !== event.target.value));
+                    }}
+                  >
+                    <option value="">Choose team lead</option>
+                    {formationData.employees.map((employee) => (
+                      <option key={employee.id} value={employee.id}>{employee.name} · {employee.employeeId}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <fieldset className="tw-member-checklist">
+                <legend>Team members · all employees except the Team Lead</legend>
+                <div className="tw-member-checklist-options">
+                  {formationData.employees
+                    .filter((employee) => String(employee.id) !== formationLeadId)
+                    .map((employee) => (
+                      <label key={employee.id} className="tw-member-check-option">
+                        <input
+                          type="checkbox"
+                          value={employee.id}
+                          checked={formationMemberIds.includes(String(employee.id))}
+                          onChange={(event) => setFormationMemberIds((current) =>
+                            event.target.checked
+                              ? [...current, String(employee.id)]
+                              : current.filter((id) => id !== String(employee.id))
+                          )}
+                        />
+                        <span>
+                          <strong>{employee.name}</strong>
+                          <small>{employee.employeeId}</small>
+                        </span>
+                      </label>
+                    ))}
+                  {!formationData.employees.some((employee) => String(employee.id) !== formationLeadId) && (
+                    <p className="tw-member-checklist-empty">No other active employees are available for this team.</p>
+                  )}
+                </div>
+              </fieldset>
+
+              <div className="tw-formation-date-fields">
+                <label>
+                  <span>From date</span>
+                  <input
+                    required
+                    type="date"
+                    value={formationStartDate}
+                    onChange={(event) => setFormationStartDate(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>To date</span>
+                  <input
+                    required
+                    type="date"
+                    min={formationStartDate}
+                    value={formationEndDate}
+                    onChange={(event) => setFormationEndDate(event.target.value)}
+                  />
+                </label>
+              </div>
+              <Button
+                type="submit"
+                disabled={
+                  savingFormation ||
+                  !formationTeamId ||
+                  !formationLeadId ||
+                  formationMemberIds.length === 0 ||
+                  !formationStartDate ||
+                  !formationEndDate
+                }
+              >
+                {editingFormationPeriod ? "Update team formation" : "Assign Team Lead & members"}
+              </Button>
+              {editingFormationPeriod && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setEditingFormationPeriod(null);
+                    setFormationMemberIds([]);
+                    setFormationStartDate(today);
+                    setFormationEndDate(today);
+                  }}
+                >
+                  Cancel edit
+                </Button>
+              )}
+            </form>
+
+            <div id="tw-coverage-panel" className="tw-coverage-panel">
+              <div>
+                <h3>One-day Team Lead coverage</h3>
+                <p>Select a member of this team for coverage on one specific date.</p>
+              </div>
+              <form onSubmit={assignLeadCoverage} className="tw-coverage-form">
+                <label>
+                  <span>Team</span>
+                  <select
+                    required
+                    value={coverageTeamId}
+                    onChange={(event) => {
+                      setCoverageTeamId(event.target.value);
+                      setCoverageEmployeeId("");
+                    }}
+                  >
+                    <option value="">Choose team</option>
+                    {formationData.teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                  </select>
+                </label>
+                <label>
+                  <span>Team member</span>
+                  <select
+                    required
+                    value={coverageEmployeeId}
+                    onChange={(event) => setCoverageEmployeeId(event.target.value)}
+                    disabled={coverageCandidates.length === 0}
+                  >
+                    <option value="">Choose assigned member</option>
+                    {coverageCandidates.map((employee) => (
+                      <option key={employee.id} value={employee.id}>{employee.name} · {employee.employeeId}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>Coverage date · one day only</span>
+                  <input
+                    required
+                    type="date"
+                    value={coverageDate}
+                    onChange={(event) => {
+                      setCoverageDate(event.target.value);
+                      setCoverageEmployeeId("");
+                    }}
+                  />
+                </label>
+                <Button
+                  type="submit"
+                  disabled={savingFormation || !coverageTeamId || !coverageEmployeeId || !coverageDate}
+                >
+                  Assign coverage for this day
+                </Button>
+              </form>
+              {coverageCandidates.length === 0 && (
+                <p className="tw-member-checklist-empty">No team members are assigned on the selected coverage date.</p>
+              )}
+            </div>
+
+            {formationData.assignments.length > 0 && (
+              <div className="table-scroll tw-formation-roster">
+                <table>
+                  <thead><tr><th>Team</th><th>Employee</th><th>Role</th><th>From</th><th>To</th></tr></thead>
+                  <tbody>
+                    {formationData.assignments.map((assignment) => (
+                      <tr key={assignment.id}>
+                        <td>{assignment.teamName}</td>
+                        <td>{assignment.employeeName}</td>
+                        <td>{assignment.role === "lead" ? "Team Lead" : "Team Member"}</td>
+                        <td>{formatDate(assignment.startDate)}</td>
+                        <td>{formatDate(assignment.endDate)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {formationData.coverage.length > 0 && (
+              <p className="muted-cell">
+                Acting lead coverage: {formationData.coverage.map((item) => `${item.teamName} · ${item.employeeName} · ${formatDate(item.date)}`).join(" | ")}
+              </p>
+            )}
+
+            <section className="tw-all-teams" aria-label="All teams">
+              <h3>Formed teams</h3>
+              {teamFormationPeriods.length ? (
+                <div className="table-scroll">
+                  <table className="tw-formation-table">
+                    <thead>
+                      <tr>
+                        <th>Team</th>
+                        <th>Team Lead</th>
+                        <th>Members</th>
+                        <th>Duration</th>
+                        <th>From–To</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {teamFormationPeriods.map((period) => {
+                        const duration = Math.round(
+                          (Date.parse(`${period.endDate}T00:00:00Z`) - Date.parse(`${period.startDate}T00:00:00Z`)) /
+                            (24 * 60 * 60 * 1000),
+                        ) + 1;
+                        return (
+                          <tr key={`${period.teamId}:${period.startDate}:${period.endDate}`}>
+                            <td><strong>{period.teamName}</strong></td>
+                            <td>{period.lead?.employeeName ?? "Not assigned"}</td>
+                            <td>{period.members.map((member) => member.employeeName).join(", ") || "No members"}</td>
+                            <td>{duration} days</td>
+                            <td>{formatDate(period.startDate)} – {formatDate(period.endDate)}</td>
+                            <td>
+                              <div className="tw-formation-actions">
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setEditingFormationPeriod({
+                                      teamId: period.teamId,
+                                      startDate: period.startDate,
+                                      endDate: period.endDate,
+                                    });
+                                    setFormationTeamId(String(period.teamId));
+                                    setFormationLeadId(String(period.lead?.employeeId ?? ""));
+                                    setFormationMemberIds(period.members.map((member) => String(member.employeeId)));
+                                    setFormationStartDate(period.startDate);
+                                    setFormationEndDate(period.endDate);
+                                  }}
+                                >
+                                  Edit
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setCoverageTeamId(String(period.teamId));
+                                    setCoverageEmployeeId("");
+                                    setCoverageDate(
+                                      period.startDate <= today && period.endDate >= today ? today : period.startDate,
+                                    );
+                                    document.getElementById("tw-coverage-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                  }}
+                                >
+                                  Assign Alternate
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="tw-member-checklist-empty">No team formations have been assigned yet.</p>
+              )}
+            </section>
+          </section>
+        )}
+        {user.role === "team_lead" && (
+          <section className="team-task-compose team-task-compose-modern panel tw-teamlead-weekly-section">
+            <div className="panel-heading">
+              <div>
+                <h2>Assign daily work · 7 days</h2>
+                <p>Assign day-to-day work to your team for a seven-day period.</p>
               </div>
               <span className="tw-compose-badge">
                 <Sparkles size={16} />
               </span>
             </div>
+            <form onSubmit={assignWeeklyTeamPlan} className="tw-weekly-plan-form">
+              <label>
+                <span>Team</span>
+                <select
+                  required
+                  value={teamPlanTeamId}
+                  onChange={(event) => {
+                    setTeamPlanTeamId(event.target.value);
+                    setTeamPlanMemberIds([]);
+                  }}
+                  disabled={!teams.length}
+                >
+                  <option value="">Choose team</option>
+                  {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                </select>
+              </label>
+
+              <div className="tw-formation-date-fields">
+                <label>
+                  <span>From date</span>
+                  <input
+                    required
+                    type="date"
+                    min={today}
+                    value={teamPlanFromDate}
+                    onChange={(event) => {
+                      const nextFromDate = event.target.value;
+                      setTeamPlanFromDate(nextFromDate);
+                      setTeamPlanToDate(addDays(nextFromDate, 6));
+                    }}
+                  />
+                </label>
+                <label>
+                  <span>To date · 7 days</span>
+                  <input
+                    required
+                    type="date"
+                    min={teamPlanFromDate}
+                    value={teamPlanToDate}
+                    onChange={(event) => setTeamPlanToDate(event.target.value)}
+                  />
+                </label>
+              </div>
+
+              <fieldset className="tw-member-checklist">
+                <legend>Team members · assigned for this full period</legend>
+                <div className="tw-member-checklist-options">
+                  {eligibleTeamPlanMembers.map((member) => (
+                    <label key={member.id} className="tw-member-check-option">
+                      <input
+                        type="checkbox"
+                        value={member.id}
+                        checked={teamPlanMemberIds.includes(String(member.id))}
+                        onChange={(event) => setTeamPlanMemberIds((selected) =>
+                          event.target.checked
+                            ? [...selected, String(member.id)]
+                            : selected.filter((id) => id !== String(member.id))
+                        )}
+                      />
+                      <span>
+                        <strong>{member.name}</strong>
+                        <small>{member.position || member.employeeId}</small>
+                      </span>
+                    </label>
+                  ))}
+                  {!loadingTeamPlanMembers && !eligibleTeamPlanMembers.length && (
+                    <p className="tw-member-checklist-empty">
+                      {teamPlanRangeIsSevenDays
+                        ? "No team members are assigned to this team for the full selected period."
+                        : "Choose a seven-day date range to see eligible team members."}
+                    </p>
+                  )}
+                  {loadingTeamPlanMembers && <p className="tw-member-checklist-empty">Loading team members…</p>}
+                </div>
+              </fieldset>
+
+              <label>
+                <span>Work details · one item per day, in date order (up to 7)</span>
+                <textarea
+                  required
+                  minLength={3}
+                  maxLength={2000}
+                  rows={4}
+                  value={teamPlanDetails}
+                  onChange={(event) => setTeamPlanDetails(event.target.value)}
+                  placeholder={"Enter one work item per line.\nFor a single item, the due date is the last day of the week."}
+                />
+              </label>
+              {!teamPlanRangeIsSevenDays && teamPlanFromDate && teamPlanToDate && (
+                <p className="tw-form-error">Choose exactly seven consecutive days.</p>
+              )}
+              <Button
+                type="submit"
+                disabled={
+                  savingTeamPlan ||
+                  loadingTeamPlanMembers ||
+                  !teamPlanTeamId ||
+                  !teamPlanRangeIsSevenDays ||
+                  !teamPlanMemberIds.length ||
+                  !teamPlanDetails.trim()
+                }
+                className="tw-submit-btn"
+              >
+                <UserRound size={16} /> {savingTeamPlan ? "Assigning…" : "Assign weekly work"}
+              </Button>
+            </form>
+          </section>
+        )}
+        </div>
+
+        {isManagement && (
+          <section className="panel tw-individual-task-compose">
+            <div className="panel-heading">
+              <div>
+                <p className="eyebrow">INDIVIDUAL ASSIGNMENT</p>
+                <h2>Assign work to an individual</h2>
+                <p>Create a standalone task for one employee or intern.</p>
+              </div>
+              <span className="tw-compose-badge"><UserRound size={16} /></span>
+            </div>
             {!members.length ? (
               <div className="tw-empty-members">
                 <ClipboardList size={22} />
-                <p>
-                  {isManagement
-                    ? "No active employees, interns, or team leads are available yet. Once candidates are approved or active staff join, you can assign work here."
-                    : "No active employee or intern members are assigned to your team yet. Ask HR to assign your team and members in People Directory."}
-                </p>
+                <p>No active employees, interns, or team leads are available yet. Once staff join, you can assign individual work here.</p>
               </div>
             ) : (
               <form onSubmit={createTask} className="team-task-form-modern">
@@ -983,13 +1735,13 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                     minLength={3}
                     maxLength={140}
                     value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    onChange={(event) => setTitle(event.target.value)}
                     placeholder="e.g. Finalize Q4 API documentation"
                   />
                 </label>
 
                 <div className="tw-field-group">
-                  <span className="tw-field-label">Assign to</span>
+                  <span className="tw-field-label">Assign work to individual</span>
                   <CustomSelect
                     ariaLabel="Assign task to staff member"
                     required
@@ -997,16 +1749,14 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                     searchPlaceholder="Search staff member..."
                     value={assigneeId}
                     onChange={setAssigneeId}
-                    placeholder={isManagement ? "Choose a staff member" : "Choose a team member"}
+                    placeholder="Choose a staff member"
                     options={members.map((member) => {
                       const roleTag =
                         member.employmentType === "intern"
                           ? "Intern"
                           : member.role === "team_lead"
-                          ? "Team Lead"
-                          : member.role === "hr"
-                          ? "HR"
-                          : "Employee";
+                            ? "Team Lead"
+                            : "Employee";
                       return {
                         value: String(member.id),
                         label: member.name,
@@ -1061,10 +1811,10 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                       placeholder="Standalone task (no project)"
                       options={[
                         { value: "", label: "Standalone task (no project)" },
-                        ...projects.map((proj) => ({
-                          value: String(proj.id),
-                          label: proj.title,
-                          badge: proj.status === "completed" ? "Completed" : "Ongoing",
+                        ...projects.map((project) => ({
+                          value: String(project.id),
+                          label: project.title,
+                          badge: project.status === "completed" ? "Completed" : "Ongoing",
                         })),
                       ]}
                     />
@@ -1082,11 +1832,10 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                     maxLength={2000}
                     rows={4}
                     value={description}
-                    onChange={(e) => setDescription(e.target.value)}
+                    onChange={(event) => setDescription(event.target.value)}
                     placeholder="Outline requirements, context, references, or what 'done' looks like..."
                   />
                 </label>
-
                 <Button type="submit" disabled={saving || !assigneeId || !dueDate} className="tw-submit-btn">
                   <UserRound size={16} /> {saving ? "Assigning…" : "Assign work"}
                 </Button>
@@ -1095,10 +1844,11 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
           </section>
         )}
 
+        {!isManagement && (
         <section ref={taskBoardRef} className="team-task-list team-task-list-modern panel">
           <div className="panel-heading">
             <div>
-              <h2>{isManagement ? "All team tasks" : canAssign ? "Team task board" : "Assigned to me"}</h2>
+              <h2>{canAssign ? "Team task board" : "Assigned to me"}</h2>
               <p>{visibleTasks.length} of {tasks.length} {tasks.length === 1 ? "task" : "tasks"} visible</p>
             </div>
             <CheckCircle2 size={19} />
@@ -1237,7 +1987,9 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                         Due {formatDate(task.dueDate)}
                         {isOverdue ? " · Overdue" : ""}
                       </span>
-                      <span className={`task-status status-${task.status}`}>{task.status.replace("_", " ")}</span>
+                      <span className={`task-status status-${task.status}`}>
+                        {taskNeedsReview(task) ? "Awaiting review" : task.status.replace("_", " ")}
+                      </span>
                     </div>
                   </div>
 
@@ -1285,7 +2037,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                                 { value: "assigned", label: "Assigned" },
                                 { value: "in_progress", label: "In progress" },
                                 { value: "blocked", label: "Blocked" },
-                                { value: "completed", label: "Completed" },
+                                ...(!canAssign ? [{ value: "completed", label: "Submit for review" }] : []),
                               ]}
                             />
                           </div>
@@ -1440,9 +2192,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
             detail={
               statusFilter === "all" && priorityFilter === "all" && assigneeFilter === "all" && !taskSearch
                 ? canAssign
-                  ? "Create the first assignment from the panel on the left to set clear ownership and a due date."
-                  : user.role === "ceo"
-                  ? "Team leads and administrators can assign tasks once staff accounts are active."
+                  ? "Assign the first seven-day work plan above to get started."
                   : "Tasks assigned to you will appear here."
                 : "Try switching status, priority, or member filters."
             }
@@ -1450,6 +2200,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
           />
         )}
         </section>
+        )}
       </div>
       <section className="panel tw-employee-avg-chart-section" aria-label="Employee average task completion chart">
         <div className="panel-heading">
@@ -1569,8 +2320,9 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   <th>Work Assigned</th>
                   <th>Completed by Employee</th>
                   <th>Employee Work Summary</th>
-                  <th>Team Lead Reaction &amp; Points</th>
-                  <th>Verified Score</th>
+                  {canAssign && <th>Team Lead review</th>}
+                  {isManagement && <th>Admin review</th>}
+                  {canAssign && <th>Verified score</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1619,7 +2371,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                           )}
                         </div>
                       </td>
-                      <td>
+                      {canAssign && <td>
                         <div className="tw-daily-reaction-cell">
                           {entry.tlReaction ? (
                             <>
@@ -1634,18 +2386,45 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                           ) : (
                             <span className="muted-cell">Awaiting Team Lead reaction</span>
                           )}
-                          {canAssign && (
+                          {canAssign && entry.employeeSubmittedAt ? (
                             <button
                               type="button"
                               className="tw-score-btn"
                               onClick={() => openReviewModal(entry)}
                             >
-                              {entry.tlReaction ? "Update score" : "React & score"}
+                              {entry.tlReaction ? "Update review" : "Review work"}
                             </button>
-                          )}
+                          ) : !entry.employeeSubmittedAt ? (
+                            <span className="muted-cell">Awaiting employee submission</span>
+                          ) : null}
                         </div>
-                      </td>
-                      <td>
+                      </td>}
+                      {isManagement && <td>
+                        <div className="tw-daily-reaction-cell">
+                          {entry.adminReviewedAt ? (
+                            <>
+                              {entry.adminReaction && (
+                                <span className={`tw-reaction-pill is-${entry.adminReaction}`}>
+                                  {REACTION_OPTIONS.find((option) => option.value === entry.adminReaction)?.label || entry.adminReaction}
+                                </span>
+                              )}
+                              <strong className="tw-points-chip">{entry.adminPoints ?? 0}/10 pts</strong>
+                              {entry.adminReviewNote && <small className="tw-review-note">{entry.adminReviewNote}</small>}
+                              {entry.adminReviewedByName && <small>Reviewed by {entry.adminReviewedByName}</small>}
+                            </>
+                          ) : <span className="muted-cell">Awaiting Admin review</span>}
+                          {entry.employeeSubmittedAt ? (
+                            <button
+                              type="button"
+                              className="tw-score-btn"
+                              onClick={() => openReviewModal(entry)}
+                            >
+                              {entry.adminReviewedAt ? "Update Admin review" : "Review work"}
+                            </button>
+                          ) : <span className="muted-cell">Awaiting employee submission</span>}
+                        </div>
+                      </td>}
+                      {canAssign && <td>
                         {entry.verified && entry.verifiedScore !== null && entry.verifiedScore !== undefined ? (
                           <div className="tw-verified-cell">
                             <span className="tw-verified-pill">
@@ -1656,7 +2435,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                         ) : (
                           <span className="tw-pending-verify-pill">Pending verification</span>
                         )}
-                      </td>
+                      </td>}
                     </tr>
                   );
                 })}
@@ -1821,7 +2600,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
           <div className="modal-dialog tw-review-modal" role="dialog" aria-modal="true" aria-labelledby="tw-review-title">
             <div className="modal-header">
               <div>
-                <h2 id="tw-review-title">React &amp; Verify Work Score</h2>
+                <h2 id="tw-review-title">{isManagement ? "Admin work review" : "Team Lead work review"}</h2>
                 <p>{reviewingItem.employeeName} · {reviewingItem.taskTitle}</p>
               </div>
               <button
@@ -1844,7 +2623,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
               </div>
 
               <div className="tw-field-group">
-                <span className="tw-field-label">Team Lead reaction</span>
+                <span className="tw-field-label">{isManagement ? "Review decision" : "Team Lead review decision"}</span>
                 <div className="tw-reaction-selector">
                   {REACTION_OPTIONS.map((opt) => (
                     <button
@@ -1861,7 +2640,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
               </div>
 
               <div className="tw-field-group">
-                <span className="tw-field-label">Reaction points (0 – 10 pts)</span>
+                <span className="tw-field-label">{isManagement ? "Admin points (0 – 10 pts)" : "Team Lead points (0 – 10 pts)"}</span>
                 <div className="tw-points-picker">
                   {[2, 4, 6, 8, 9, 10].map((pts) => (
                     <button

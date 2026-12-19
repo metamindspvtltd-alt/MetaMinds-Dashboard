@@ -18,6 +18,7 @@ import { UserAvatar } from "../ui/UserAvatar";
 
 export interface TopbarProps {
   user: User;
+  section: Section;
   title: string;
   unreadCount?: number;
   emailConfigured?: boolean | null;
@@ -48,6 +49,7 @@ function formattedDisplayName(user: User): string {
 
 export function Topbar({
   user,
+  section,
   title,
   unreadCount = 0,
   emailConfigured,
@@ -186,31 +188,22 @@ export function Topbar({
         {(user.role === "ceo" || user.role === "hr") && (
           <div className="topbar-admin-cluster" aria-label="People quick actions">
             {renderActiveAvatarStack("staff")}
-            <button
-              type="button"
-              className="topbar-pill-action"
-              onClick={() => {
-                if (user.role === "ceo") setInviteModalOpen(true);
-                else onNavigate("team_work");
-              }}
-            >
-              <Plus size={15} />
-              <span>{user.role === "ceo" ? "Add Employee" : "Assign Work"}</span>
-            </button>
+            {user.role === "ceo" && section === "applications" && (
+              <button
+                type="button"
+                className="topbar-pill-action"
+                onClick={() => setInviteModalOpen(true)}
+              >
+                <Plus size={15} />
+                <span>Add Employee</span>
+              </button>
+            )}
           </div>
         )}
 
         {user.role === "team_lead" && (
           <div className="topbar-admin-cluster" aria-label="Team Lead quick actions">
             {renderActiveAvatarStack("team members")}
-            <button
-              type="button"
-              className="topbar-pill-action"
-              onClick={() => onNavigate("team_work")}
-            >
-              <Plus size={15} />
-              <span>Assign Task</span>
-            </button>
             <button
               type="button"
               className="topbar-pill-action is-subtle"
