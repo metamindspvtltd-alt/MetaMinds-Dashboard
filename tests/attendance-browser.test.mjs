@@ -3739,14 +3739,28 @@ test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll
     await p.locator(".tw-employee-avg-chart-section").waitFor({ state: "visible" });
     await p.locator(".tw-daily-log-section").waitFor({ state: "visible" });
     await p.setViewportSize({ width: 1280, height: 900 });
-    const dailyLogTableWidth = await p.locator(".tw-daily-log-section .table-scroll").evaluate((container) => ({
+    const dailyLogScroller = p.locator(".tw-daily-log-section .table-scroll");
+    const dailyLogTableWidth = await dailyLogScroller.evaluate((container) => ({
       clientWidth: container.clientWidth,
       scrollWidth: container.scrollWidth,
     }));
     assert.ok(
-      dailyLogTableWidth.scrollWidth <= dailyLogTableWidth.clientWidth + 1,
-      `The daily work table should fit in one line without horizontal scrolling at desktop width: ${JSON.stringify(dailyLogTableWidth)}`,
+      dailyLogTableWidth.scrollWidth > dailyLogTableWidth.clientWidth,
+      "The daily work table should provide horizontal scrolling when all review columns do not fit.",
     );
+    const summaryReviewGap = await p.locator(".tw-daily-log-table tbody tr").first().evaluate((row) => {
+      const summary = row.cells[3].getBoundingClientRect();
+      const teamLeadReview = row.cells[4].getBoundingClientRect();
+      return teamLeadReview.left - summary.right;
+    });
+    assert.ok(summaryReviewGap >= 0, "Employee summary and Team Lead review must occupy separate columns.");
+    await dailyLogScroller.evaluate((container) => { container.scrollLeft = container.scrollWidth; });
+    const adminReviewVisible = await p.locator(".tw-daily-log-table thead th").filter({ hasText: "Admin review" }).evaluate((header) => {
+      const headerBox = header.getBoundingClientRect();
+      const containerBox = header.closest(".table-scroll").getBoundingClientRect();
+      return headerBox.left >= containerBox.left && headerBox.right <= containerBox.right;
+    });
+    assert.ok(adminReviewVisible, "Admin review must be reachable by scrolling the daily work table.");
     const reviewButton = p.locator(".tw-score-btn").first();
     await reviewButton.waitFor({ state: "visible" });
     await reviewButton.click();

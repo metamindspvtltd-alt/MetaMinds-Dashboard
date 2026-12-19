@@ -21618,21 +21618,45 @@ label.consent-row input[type="checkbox"] {
 }
 .tw-daily-log-table {
   width: 100%;
-  min-width: 100%;
-  table-layout: fixed;
+  table-layout: auto;
+}
+.tw-daily-log-table.is-management { min-width: 1250px; }
+.tw-daily-log-table.is-team-lead { min-width: 1100px; }
+.tw-daily-log-table.is-employee { min-width: 900px; }
+.tw-daily-log-table th:nth-child(1),
+.tw-daily-log-table td:nth-child(1) { min-width: 165px; }
+.tw-daily-log-table th:nth-child(2),
+.tw-daily-log-table td:nth-child(2) { min-width: 145px; }
+.tw-daily-log-table th:nth-child(3),
+.tw-daily-log-table td:nth-child(3) { min-width: 155px; }
+.tw-daily-log-table th:nth-child(4),
+.tw-daily-log-table td:nth-child(4) { min-width: 240px; }
+.tw-daily-log-table th:nth-child(5),
+.tw-daily-log-table td:nth-child(5) { min-width: 180px; }
+.tw-daily-log-table th:nth-child(6),
+.tw-daily-log-table td:nth-child(6) { min-width: 180px; }
+.tw-daily-log-table th:nth-child(7),
+.tw-daily-log-table td:nth-child(7) { min-width: 150px; }
+.tw-daily-log-table th {
+  padding: 10px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.tw-daily-log-table td {
+  padding: 10px 8px;
 }
 .tw-daily-log-section .table-scroll {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
+  scrollbar-color: #94a3b8 #e2e8f0;
 }
-.tw-daily-log-table th {
-  padding: 9px 3px;
-  font-size: 10px;
-  white-space: normal;
+.tw-daily-log-section .table-scroll::-webkit-scrollbar {
+  height: 8px;
 }
-.tw-daily-log-table td {
-  padding: 9px 3px;
+.tw-daily-log-section .table-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #94a3b8;
 }
 .tw-daily-emp-cell {
   display: flex;
@@ -21766,12 +21790,6 @@ label.consent-row input[type="checkbox"] {
 .tw-verified-cell small {
   color: #64748b;
   font-size: 11px;
-}
-@media (max-width: 1100px) {
-  .tw-daily-log-table {
-    min-width: 920px;
-    table-layout: auto;
-  }
 }
 .tw-verified-pill {
   display: inline-flex;

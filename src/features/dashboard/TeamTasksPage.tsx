@@ -2311,7 +2311,9 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
 
         {dailyLog.length > 0 ? (
           <div className="table-scroll">
-            <table className="tw-daily-log-table">
+            <table
+              className={`tw-daily-log-table ${isManagement ? "is-management" : canAssign ? "is-team-lead" : "is-employee"}`}
+            >
               <thead>
                 <tr>
                   <th>Date &amp; Employee</th>
