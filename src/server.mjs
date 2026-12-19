@@ -1439,6 +1439,19 @@ function getLeadTeamIds(employeeId, date = currentDateInZone()) {
   return rows.map((row) => Number(row.teamId));
 }
 
+function hideOwnTeamLeadReviewData(rows, user, employeeIdField) {
+  if (user.role !== "team_lead") return rows;
+  const privateFields = new Set([
+    "tlReaction", "tlPoints", "tlReviewNote", "tlReviewedAt", "reviewedByName",
+    "adminPoints", "adminReaction", "adminReviewNote", "adminReviewedAt",
+    "adminReviewedByName", "verifiedScore", "verifiedAt", "verified",
+  ]);
+  return rows.map((row) => {
+    if (Number(row[employeeIdField]) !== user.employee_row_id) return row;
+    return Object.fromEntries(Object.entries(row).filter(([key]) => !privateFields.has(key)));
+  });
+}
+
 function canAccessEmployee(user, employeeId) {
   if (user.role === "ceo" || user.role === "hr") return true;
   if (user.role !== "team_lead" || user.employee_row_id === employeeId) return user.employee_row_id === employeeId;
@@ -5912,12 +5925,17 @@ async function route(req, res, context, body, url) {
   if (method === "GET" && path === "/api/teams") {
     const user = requireUser(context);
     if (user.role === "ceo" || user.role === "hr") return { status: 200, body: db.prepare("SELECT id, name FROM teams ORDER BY name").all() };
+    const today = currentDateInZone(undefined, undefined, context);
     const teamIds = db.prepare(`
-      SELECT DISTINCT team_id AS teamId
+      SELECT team_id AS teamId
       FROM team_assignments
       WHERE employee_id = ? AND assignment_role = 'lead' AND end_date >= ?
-      ORDER BY team_id
-    `).all(user.employee_row_id, currentDateInZone()).map((row) => Number(row.teamId));
+      UNION
+      SELECT team_id AS teamId
+      FROM team_lead_coverage
+      WHERE employee_id = ? AND coverage_date >= ?
+      ORDER BY teamId
+    `).all(user.employee_row_id, today, user.employee_row_id, today).map((row) => Number(row.teamId));
     if (!teamIds.length) return { status: 200, body: [] };
     return { status: 200, body: db.prepare(`
       SELECT id, name FROM teams WHERE id IN (${teamIds.map(() => "?").join(", ")}) ORDER BY name
@@ -5928,18 +5946,10 @@ async function route(req, res, context, body, url) {
     const user = requireUser(context);
     requireRole(user, "ceo", "hr", "team_lead");
     const teamId = requiredPositiveInteger(teamMembersMatch[1], "Team");
-    const fromDate = validDate(url.searchParams.get("fromDate"), "From date");
-    const toDate = validDate(url.searchParams.get("toDate"), "To date");
-    if (Date.parse(toDate) - Date.parse(fromDate) !== 6 * 24 * 60 * 60 * 1000) {
-      fail(400, "Choose a seven-day work period.");
-    }
+    const workDate = validDate(url.searchParams.get("date"), "Work date");
     if (!db.prepare("SELECT 1 FROM teams WHERE id = ?").get(teamId)) fail(404, "Team not found.");
-    if (user.role === "team_lead" && !db.prepare(`
-      SELECT 1 FROM team_assignments
-      WHERE team_id = ? AND employee_id = ? AND assignment_role = 'lead'
-        AND start_date <= ? AND end_date >= ?
-    `).get(teamId, user.employee_row_id, fromDate, toDate)) {
-      fail(403, "You can assign work only to a team you lead for the full work period.");
+    if (user.role === "team_lead" && !getLeadTeamIds(user.employee_row_id, workDate).includes(teamId)) {
+      fail(403, "You can assign work only to a team you lead on the selected date.");
     }
     const members = db.prepare(`
       SELECT employee.id, employee.employee_id AS employeeId, employee.full_name AS name,
@@ -5951,7 +5961,7 @@ async function route(req, res, context, body, url) {
         AND assignment.start_date <= ? AND assignment.end_date >= ?
         AND account.active = 1 AND account.restricted_at IS NULL AND employee.archived_at IS NULL
       ORDER BY employee.full_name
-    `).all(teamId, fromDate, toDate);
+    `).all(teamId, workDate, workDate);
     return { status: 200, body: members };
   }
   if (method === "GET" && path === "/api/my-team") {
@@ -6042,72 +6052,67 @@ async function route(req, res, context, body, url) {
     `).all(...teamIds, fromDate, toDate, ...(user.role === "employee" ? [user.employee_row_id] : [])) : [];
     return { status: 200, body: { fromDate, toDate, teams, workPlan } };
   }
-  if (method === "POST" && path === "/api/team-work-plans") {
+  if (method === "POST" && path === "/api/team-daily-assignments") {
     const user = requireUser(context);
     requireRole(user, "team_lead");
     const teamId = requiredPositiveInteger(body.teamId, "Team");
-    const fromDate = validDate(body.fromDate, "From date");
-    const toDate = validDate(body.toDate, "To date");
-    if (Date.parse(toDate) - Date.parse(fromDate) !== 6 * 24 * 60 * 60 * 1000) {
-      fail(400, "Choose a seven-day work period.");
-    }
-    if (fromDate < currentDateInZone()) fail(400, "The work period cannot start in the past.");
+    const workDate = validDate(body.workDate, "Work date");
+    if (workDate < currentDateInZone(undefined, undefined, context)) fail(400, "Work cannot be assigned for a past date.");
     const team = db.prepare("SELECT id, name FROM teams WHERE id = ?").get(teamId);
     if (!team) fail(404, "Team not found.");
-    if (user.role === "team_lead" && !db.prepare(`
-      SELECT 1 FROM team_assignments
-      WHERE team_id = ? AND employee_id = ? AND assignment_role = 'lead'
-        AND start_date <= ? AND end_date >= ?
-    `).get(teamId, user.employee_row_id, fromDate, toDate)) {
-      fail(403, "You can assign work only to a team you lead for the full work period.");
+    if (!getLeadTeamIds(user.employee_row_id, workDate).includes(teamId)) {
+      fail(403, "You can assign work only to a team you lead on the selected date.");
     }
-    if (!Array.isArray(body.memberEmployeeIds) || body.memberEmployeeIds.length === 0 || body.memberEmployeeIds.length > 50) {
-      fail(400, "Select between one and 50 team members.");
-    }
-    const memberEmployeeIds = body.memberEmployeeIds.map((id) => requiredPositiveInteger(id, "Team member"));
-    if (new Set(memberEmployeeIds).size !== memberEmployeeIds.length) fail(400, "A team member can be selected only once.");
-    const workDetails = requiredString(body.workDetails, "Work details", 2000, 3);
-    const workItems = workDetails.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-    if (!workItems.length || workItems.length > 7) fail(400, "Enter between one and seven work items, one per line.");
-    const members = db.prepare(`
-      SELECT employee.id, employee.full_name AS name, employee.user_id AS userId,
-             account.role AS accountRole
-      FROM team_assignments assignment
-      JOIN employees employee ON employee.id = assignment.employee_id
+    const assigneeId = body.assigneeId === "self"
+      ? user.employee_row_id
+      : requiredPositiveInteger(body.assigneeId, "Assignee");
+    const title = requiredString(body.title, "Task title", 140, 3);
+    const description = requiredString(body.description, "Work details", 2000, 3);
+    const assignee = db.prepare(`
+      SELECT employee.id, employee.user_id AS userId, employee.full_name AS name
+      FROM employees employee
       JOIN users account ON account.id = employee.user_id
-      WHERE assignment.team_id = ? AND assignment.assignment_role = 'member'
-        AND assignment.employee_id IN (${memberEmployeeIds.map(() => "?").join(", ")})
-        AND assignment.start_date <= ? AND assignment.end_date >= ?
-        AND account.active = 1 AND account.restricted_at IS NULL AND employee.archived_at IS NULL
-        AND account.role IN ('employee', 'team_lead')
-      GROUP BY employee.id
-    `).all(teamId, ...memberEmployeeIds, fromDate, toDate);
-    if (members.length !== memberEmployeeIds.length) {
-      fail(409, "Every selected employee must be an active member of this team for the full work period.");
+      WHERE employee.id = ? AND account.active = 1 AND account.restricted_at IS NULL
+        AND employee.archived_at IS NULL
+    `).get(assigneeId);
+    if (!assignee) fail(404, "The selected assignee is not an active employee.");
+    if (assigneeId !== user.employee_row_id) {
+      const membership = db.prepare(`
+        SELECT 1
+      FROM team_assignments assignment
+        WHERE assignment.team_id = ? AND assignment.employee_id = ?
+          AND assignment.assignment_role = 'member'
+          AND assignment.start_date <= ? AND assignment.end_date >= ?
+      `).get(teamId, assigneeId, workDate, workDate);
+      if (!membership) fail(409, "The selected employee is not a team member on the work date.");
     }
-    const createdIds = [];
-    withTransaction(() => {
-      const insertTask = db.prepare(`
+    const taskId = withTransaction(() => {
+      const result = db.prepare(`
         INSERT INTO team_tasks(team_id, project_id, title, description, priority, due_date, assigned_to, created_by)
         VALUES (?, NULL, ?, ?, 'normal', ?, ?, ?)
-      `);
-      for (const member of members) {
-        for (let index = 0; index < workItems.length; index += 1) {
-          const item = workItems[index];
-          const dueDate = workItems.length === 1
-            ? toDate
-            : new Date(Date.parse(`${fromDate}T00:00:00Z`) + index * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-          const result = insertTask.run(teamId, item.slice(0, 140), item, dueDate, member.id, user.user_id);
-          createdIds.push(Number(result.lastInsertRowid));
+      `).run(teamId, title, description, workDate, assigneeId, user.user_id);
+      const id = Number(result.lastInsertRowid);
+      if (assignee.userId !== user.user_id) {
+        notifyUser(
+          assignee.userId,
+          "task",
+          "Daily team work assigned",
+          `"${title}" has been assigned to you for ${workDate} on ${team.name}. Open My Work for details.`,
+          user.employee_row_id,
+        );
+      } else {
+        const admins = db.prepare("SELECT id FROM users WHERE role IN ('ceo', 'hr') AND active = 1 AND restricted_at IS NULL").all();
+        for (const admin of admins) {
+          notifyUser(admin.id, "task", "Team Lead work assigned", `${assignee.name} assigned "${title}" to themselves for ${workDate} on ${team.name}. Review it in Team Work.`, user.employee_row_id);
         }
-        notifyUser(member.userId, "task", "Weekly team work assigned", `You have ${workItems.length} work item(s) for ${team.name}, due between ${fromDate} and ${toDate}. Open My Work to view your plan.`);
       }
-      audit(user.user_id, "team.weekly_work_assigned", "team_task_plan", `${teamId}:${fromDate}`, {
-        teamId, fromDate, toDate, employeeIds: memberEmployeeIds, taskIds: createdIds,
+      audit(user.user_id, "team.daily_work_assigned", "team_task", id, {
+        teamId, workDate, assigneeId,
       });
+      return id;
     });
     publishRealtimeUpdate(["tasks", "teams", "dashboard"]);
-    return { status: 201, body: { ok: true, assigned: createdIds.length, taskIds: createdIds } };
+    return { status: 201, body: { ok: true, taskId } };
   }
   if (method === "POST" && path === "/api/teams") {
     const user = requireUser(context);
@@ -6404,7 +6409,8 @@ async function route(req, res, context, body, url) {
       LIMIT 200
     `).all(...scopeParams, ...dateParams);
 
-    const enriched = rows.map((row) => {
+    const safeRows = hideOwnTeamLeadReviewData(rows, user, "employeeRowId");
+    const enriched = safeRows.map((row) => {
       const derivedCompletion =
         row.reportCompletionLevel !== null && row.reportCompletionLevel !== undefined
           ? Number(row.reportCompletionLevel)
@@ -6443,6 +6449,7 @@ async function route(req, res, context, body, url) {
       fail(409, "This task has not been submitted for review.");
     }
     if (user.role === "team_lead") {
+      if (task.assigneeId === user.employee_row_id) fail(403, "You cannot review your own work.");
       const teamIds = getLeadTeamIds(user.employee_row_id, currentDateInZone(undefined, undefined, context));
       if (task.assigneeId !== user.employee_row_id && !teamIds.includes(Number(task.teamId))) {
         fail(403, "This task is outside your assigned team.");
@@ -6563,6 +6570,7 @@ async function route(req, res, context, body, url) {
                task.admin_reaction AS adminReaction,
                task.admin_review_note AS adminReviewNote, task.admin_reviewed_at AS adminReviewedAt,
                task.verified_score AS verifiedScore, task.verified_at AS verifiedAt`;
+      const hideOwnReviews = (rows) => hideOwnTeamLeadReviewData(rows, user, "assigneeId");
       const taskSelect = `
         SELECT task.id, task.title, task.description, task.priority, task.status, task.due_date AS dueDate,
                task.created_at AS createdAt, task.updated_at AS updatedAt, task.completed_at AS completedAt,
@@ -6593,53 +6601,47 @@ async function route(req, res, context, body, url) {
       if (url.searchParams.get("scope") === "mine") {
         requireRole(user, "team_lead", "employee");
         const employee = getEmployeeForUser(user);
-        return { status: 200, body: db.prepare(`
+        return { status: 200, body: hideOwnReviews(db.prepare(`
           ${taskSelect}
           WHERE task.assigned_to = ?
           ${taskOrderClause} LIMIT 200
-        `).all(employee.id) };
+        `).all(employee.id)) };
       }
       if (user.role === "ceo" || user.role === "hr") {
-        return { status: 200, body: db.prepare(`
+        return { status: 200, body: hideOwnReviews(db.prepare(`
           ${taskSelect}
           ${taskOrderClause} LIMIT 500
-        `).all() };
+        `).all()) };
       }
       if (user.role === "team_lead") {
         const teamIds = getLeadTeamIds(user.employee_row_id, currentDateInZone(undefined, undefined, context));
         if (!teamIds.length) {
-          return { status: 200, body: db.prepare(`
+          return { status: 200, body: hideOwnReviews(db.prepare(`
             ${taskSelect}
             WHERE task.assigned_to = ?
             ${taskOrderClause} LIMIT 500
-          `).all(user.employee_row_id) };
+          `).all(user.employee_row_id)) };
         }
-        return { status: 200, body: db.prepare(`
+        return { status: 200, body: hideOwnReviews(db.prepare(`
           ${taskSelect}
           WHERE (task.team_id IN (${teamIds.map(() => "?").join(", ")}) OR task.assigned_to = ?)
           ${taskOrderClause} LIMIT 500
-        `).all(...teamIds, user.employee_row_id) };
+        `).all(...teamIds, user.employee_row_id)) };
       }
       const employee = getEmployeeForUser(user);
-      return { status: 200, body: db.prepare(`
+      return { status: 200, body: hideOwnReviews(db.prepare(`
         ${taskSelect}
         WHERE task.assigned_to = ?
         ${taskOrderClause} LIMIT 200
-      `).all(employee.id) };
+      `).all(employee.id)) };
     }
     if (method === "POST") {
       requireRole(user, "ceo", "hr", "team_lead");
       const title = requiredString(body.title, "Task title", 140, 3);
       const description = requiredString(body.description, "Task description", 2000, 1);
       const dueDate = validDate(body.dueDate, "Due date");
-      const today = currentDateInZone();
+      const today = currentDateInZone(undefined, undefined, context);
       if (dueDate < today) fail(400, "Task due date must be today or later.");
-      if (user.role === "team_lead") {
-        const maximumDueDate = new Date(new Date(`${today}T00:00:00Z`).getTime() + 7 * 24 * 60 * 60 * 1000)
-          .toISOString()
-          .slice(0, 10);
-        if (dueDate > maximumDueDate) fail(400, "Team Leads can assign work only within the next 7-day work period.");
-      }
       const priority = body.priority;
       if (!["low", "normal", "high", "urgent"].includes(priority)) fail(400, "Choose a valid task priority.");
       const assigneeId = requiredPositiveInteger(body.assigneeId, "Assignee ID");
@@ -6648,16 +6650,18 @@ async function route(req, res, context, body, url) {
       let taskTeamId = null;
       let member = null;
       if (user.role === "team_lead") {
-        const teamIds = getLeadTeamIds(user.employee_row_id, today);
-        if (!teamIds.length) fail(403, "An active team assignment is required before you can assign work.");
+        const teamIds = getLeadTeamIds(user.employee_row_id, dueDate);
+        if (!teamIds.length) fail(403, "You can assign work only during an active Team Lead assignment.");
         member = db.prepare(`
           SELECT e.id, e.full_name AS name, u.id AS userId, assignment.team_id AS teamId
           FROM team_assignments assignment JOIN employees e ON e.id = assignment.employee_id
-          JOIN users u ON u.id = e.user_id AND u.active = 1 AND u.role = 'employee'
+          JOIN users u ON u.id = e.user_id AND u.active = 1 AND u.restricted_at IS NULL
+            AND u.role IN ('employee', 'team_lead')
           WHERE assignment.team_id IN (${teamIds.map(() => "?").join(", ")})
             AND assignment.employee_id = ? AND assignment.assignment_role = 'member'
             AND assignment.start_date <= ? AND assignment.end_date >= ?
-        `).get(...teamIds, assigneeId, today, today);
+            AND e.archived_at IS NULL
+        `).get(...teamIds, assigneeId, dueDate, dueDate);
         if (!member) fail(403, "Choose an active employee on your assigned team.");
         taskTeamId = Number(member.teamId);
       } else {
@@ -6670,7 +6674,7 @@ async function route(req, res, context, body, url) {
           FROM employees e
           JOIN users u ON u.id = e.user_id AND u.active = 1 AND u.role IN ('employee', 'team_lead', 'hr')
           WHERE e.id = ?
-        `).get(today, today, assigneeId);
+        `).get(dueDate, dueDate, assigneeId);
         if (!member) fail(404, "Choose an active team member.");
         taskTeamId = member.teamId ?? null;
       }
@@ -6740,7 +6744,7 @@ async function route(req, res, context, body, url) {
     const user = requireUser(context);
     requireRole(user, "ceo", "hr", "team_lead", "employee");
     const taskId = requiredPositiveInteger(taskSubmissionsAction[1], "Task ID");
-    const task = db.prepare("SELECT id, team_id AS teamId, assigned_to AS assigneeId, title, created_by AS createdBy FROM team_tasks WHERE id = ?").get(taskId);
+    const task = db.prepare("SELECT id, team_id AS teamId, assigned_to AS assigneeId, title, due_date AS dueDate, created_by AS createdBy FROM team_tasks WHERE id = ?").get(taskId);
     if (!task) fail(404, "Task not found.");
     if (user.role === "employee") {
       const employee = getEmployeeForUser(user);
@@ -6812,7 +6816,6 @@ async function route(req, res, context, body, url) {
           notifyUser(task.createdBy, "task", "Assignment deliverable uploaded", `${employee.full_name} uploaded ${files.length} file(s) for "${task.title}".`);
         }
         if (task.teamId) {
-          const currentDate = currentDateInZone();
           const leads = db.prepare(`
             SELECT DISTINCT account.id
             FROM team_assignments assignment
@@ -6826,11 +6829,17 @@ async function route(req, res, context, body, url) {
             JOIN employees lead ON lead.id = coverage.employee_id
             JOIN users account ON account.id = lead.user_id AND account.active = 1
             WHERE coverage.team_id = ? AND coverage.coverage_date = ?
-          `).all(task.teamId, currentDate, currentDate, task.teamId, currentDate);
+          `).all(task.teamId, task.dueDate, task.dueDate, task.teamId, task.dueDate);
           for (const lead of leads) {
             if (lead.id !== user.user_id && lead.id !== task.createdBy) {
               notifyUser(lead.id, "task", "Employee work submitted", `${employee.full_name} submitted work for "${task.title}". Review it in Team Work.`);
             }
+          }
+        }
+        const admins = db.prepare("SELECT id FROM users WHERE role IN ('ceo', 'hr') AND active = 1 AND restricted_at IS NULL").all();
+        for (const admin of admins) {
+          if (admin.id !== user.user_id && admin.id !== task.createdBy) {
+            notifyUser(admin.id, "task", "Employee work submitted", `${employee.full_name} submitted work for "${task.title}". Review it in Team Work.`, employee.id);
           }
         }
         return ids;
@@ -6845,12 +6854,13 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo", "hr", "team_lead", "employee");
     const status = body.status;
     if (!["assigned", "in_progress", "blocked", "completed"].includes(status)) fail(400, "Choose a valid task status.");
-    if (status === "completed" && user.role !== "employee") {
-      fail(400, "Team Leads and administrators must review submitted work to mark it complete.");
-    }
     const taskId = requiredPositiveInteger(taskStatusAction[1], "Task ID");
-    const task = db.prepare("SELECT id, team_id AS teamId, project_id AS projectId, assigned_to AS assigneeId, title FROM team_tasks WHERE id = ?").get(taskId);
+    const task = db.prepare("SELECT id, team_id AS teamId, project_id AS projectId, assigned_to AS assigneeId, title, due_date AS dueDate, created_by AS createdBy FROM team_tasks WHERE id = ?").get(taskId);
     if (!task) fail(404, "Task not found.");
+    if (status === "completed" && user.role !== "employee" &&
+        !(user.role === "team_lead" && task.assigneeId === user.employee_row_id)) {
+      fail(400, "Only the assigned employee or Team Lead can submit work for review.");
+    }
     if (user.role === "employee") {
       const employee = getEmployeeForUser(user);
       if (employee.id !== task.assigneeId) fail(403, "You can update only tasks assigned to you.");
@@ -6863,7 +6873,7 @@ async function route(req, res, context, body, url) {
     const now = timestamp();
     const completedAt = status === "completed" ? now : null;
     withTransaction(() => {
-      if (user.role === "employee" && status === "completed") {
+      if ((user.role === "employee" || user.role === "team_lead") && status === "completed") {
         db.prepare(`
           UPDATE team_tasks
           SET status = ?, updated_at = ?, completed_at = ?, employee_submitted_at = ?,
@@ -6889,7 +6899,37 @@ async function route(req, res, context, body, url) {
           status === "completed"
             ? `Work for "${task.title}" was submitted and is waiting for review.`
             : `${task.title} was marked ${status.replace("_", " ")}.`,
+            user.employee_row_id ?? null,
         );
+      }
+      if (status === "completed") {
+        const admins = db.prepare("SELECT id FROM users WHERE role IN ('ceo', 'hr') AND active = 1 AND restricted_at IS NULL").all();
+        for (const admin of admins) {
+            if (admin.id !== user.user_id && admin.id !== task.createdBy) {
+              notifyUser(admin.id, "task", "Work submitted for review", `"${task.title}" was submitted and is waiting for review.`, user.employee_row_id ?? null);
+            }
+        }
+        if (task.teamId) {
+            const leads = db.prepare(`
+              SELECT DISTINCT account.id
+              FROM team_assignments assignment
+              JOIN employees lead ON lead.id = assignment.employee_id
+              JOIN users account ON account.id = lead.user_id AND account.active = 1 AND account.restricted_at IS NULL
+              WHERE assignment.team_id = ? AND assignment.assignment_role = 'lead'
+                AND assignment.start_date <= ? AND assignment.end_date >= ?
+              UNION
+              SELECT account.id
+              FROM team_lead_coverage coverage
+              JOIN employees lead ON lead.id = coverage.employee_id
+              JOIN users account ON account.id = lead.user_id AND account.active = 1 AND account.restricted_at IS NULL
+              WHERE coverage.team_id = ? AND coverage.coverage_date = ?
+            `).all(task.teamId, task.dueDate, task.dueDate, task.teamId, task.dueDate);
+            for (const lead of leads) {
+              if (lead.id !== user.user_id && lead.id !== task.createdBy) {
+                notifyUser(lead.id, "task", "Work submitted for review", `"${task.title}" was submitted and is waiting for review.`, user.employee_row_id ?? null);
+              }
+            }
+        }
       }
     });
     publishRealtimeUpdate(["tasks", "projects", "dashboard"]);

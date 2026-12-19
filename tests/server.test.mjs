@@ -3558,7 +3558,7 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
     .toISOString()
     .slice(0, 10);
   const fromDate = formationPolicy.payload.today;
-  const toDate = addDays(fromDate, 7);
+  const toDate = addDays(fromDate, 9);
   const firstTeam = await request("/api/teams", {
     jar: adminJar,
     csrf: adminCsrf,
@@ -3628,11 +3628,29 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
     },
   });
   assert.equal(leadSelectedAsMember.status, 400);
+  const dailyLeadEmail = `daily-team-lead.${Date.now()}@metaminds.local`;
+  const dailyLeadPassword = "DailyTeamLead@123!";
+  const dailyLeadUserId = Number(adminDb.prepare(
+    "INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'team_lead', 1)",
+  ).run(dailyLeadEmail, hashPassword(dailyLeadPassword)).lastInsertRowid);
+  const dailyLeadEmployeeId = Number(adminDb.prepare(`
+    INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date)
+    VALUES (?, ?, 'Daily Work Team Lead', 'employee', 'Team Lead', 1, 1, ?)
+  `).run(dailyLeadUserId, `MM-DTL-${dailyLeadUserId}`, fromDate).lastInsertRowid);
+  const dailyMemberEmail = `daily-team-member.${Date.now()}@metaminds.local`;
+  const dailyMemberPassword = "DailyMember@123!";
+  const dailyMemberUserId = Number(adminDb.prepare(
+    "INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'employee', 1)",
+  ).run(dailyMemberEmail, hashPassword(dailyMemberPassword)).lastInsertRowid);
+  const dailyMemberId = Number(adminDb.prepare(`
+    INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date)
+    VALUES (?, ?, 'Daily Work Member', 'employee', 'Engineer', 1, 1, ?)
+  `).run(dailyMemberUserId, `MM-DTM-${dailyMemberUserId}`, fromDate).lastInsertRowid);
   const planTeam = await request("/api/teams", {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
-    body: { name: `Weekly plan ${Date.now()}` },
+    body: { name: `Daily plan ${Date.now()}` },
   });
   assert.equal(planTeam.status, 201);
   const planFormation = await request("/api/team-formations/bulk", {
@@ -3641,33 +3659,145 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
     method: "POST",
     body: {
       teamId: planTeam.payload.id,
-      leadEmployeeId: secondEmployee.id,
-      memberEmployeeIds: [targetEmployee.id],
+      leadEmployeeId: dailyLeadEmployeeId,
+      memberEmployeeIds: [dailyMemberId],
       startDate: fromDate,
       endDate: toDate,
     },
   });
   assert.equal(planFormation.status, 201);
-  const planEndDate = addDays(fromDate, 6);
-  const eligiblePlanMembers = await request(
-    `/api/teams/${planTeam.payload.id}/members?fromDate=${fromDate}&toDate=${planEndDate}`,
-    { jar: adminJar },
-  );
+  const workDate = addDays(fromDate, 8);
+  const eligiblePlanMembers = await request(`/api/teams/${planTeam.payload.id}/members?date=${workDate}`, { jar: adminJar });
   assert.equal(eligiblePlanMembers.status, 200);
-  assert.ok(eligiblePlanMembers.payload.some((employee) => employee.id === targetEmployee.id));
-  const adminWeeklyPlan = await request("/api/team-work-plans", {
+  assert.ok(eligiblePlanMembers.payload.some((employee) => employee.id === dailyMemberId));
+  const dailyLeadJar = {};
+  const dailyLeadSession = await request("/api/auth/me", { jar: dailyLeadJar });
+  const dailyLeadLogin = await loginWithAuthenticator({
+    jar: dailyLeadJar,
+    csrf: dailyLeadSession.payload.csrfToken,
+    method: "POST",
+    body: { identifier: dailyLeadEmail, password: dailyLeadPassword },
+  });
+  assert.equal(dailyLeadLogin.status, 200);
+  const dailyLeadRoster = await request(`/api/teams/${planTeam.payload.id}/members?date=${workDate}`, { jar: dailyLeadJar });
+  assert.equal(dailyLeadRoster.status, 200);
+  assert.ok(dailyLeadRoster.payload.some((employee) => employee.id === dailyMemberId));
+  const outsidePeriodRoster = await request(`/api/teams/${planTeam.payload.id}/members?date=${addDays(toDate, 1)}`, { jar: dailyLeadJar });
+  assert.equal(outsidePeriodRoster.status, 403, "The Team Lead cannot view work assignees outside the Admin-assigned period.");
+  const adminDailyAssignment = await request("/api/team-daily-assignments", {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
     body: {
       teamId: planTeam.payload.id,
-      memberEmployeeIds: [targetEmployee.id],
-      fromDate,
-      toDate: planEndDate,
-      workDetails: "Prepare daily summary",
+      assigneeId: dailyMemberId,
+      workDate,
+      title: "Admin cannot assign team work",
+      description: "Only the Team Lead can assign daily work to this team.",
     },
   });
-  assert.equal(adminWeeklyPlan.status, 403, "Only Team Leads can create weekly team work plans.");
+  assert.equal(adminDailyAssignment.status, 403, "Only Team Leads can create daily team work assignments.");
+  const memberDailyAssignment = await request("/api/team-daily-assignments", {
+    jar: dailyLeadJar,
+    csrf: dailyLeadLogin.payload.csrfToken,
+    method: "POST",
+    body: {
+      teamId: planTeam.payload.id,
+      assigneeId: dailyMemberId,
+      workDate,
+      title: "Individually assigned daily work",
+      description: "Complete this task on the selected work date.",
+    },
+  });
+  assert.equal(memberDailyAssignment.status, 201, JSON.stringify(memberDailyAssignment.payload));
+  assert.equal(adminDb.prepare("SELECT due_date FROM team_tasks WHERE id = ?").get(memberDailyAssignment.payload.taskId).due_date, workDate);
+  const memberJar = {};
+  const memberSession = await request("/api/auth/me", { jar: memberJar });
+  const memberLogin = await loginWithAuthenticator({
+    jar: memberJar,
+    csrf: memberSession.payload.csrfToken,
+    method: "POST",
+    body: { identifier: dailyMemberEmail, password: dailyMemberPassword },
+  });
+  assert.equal(memberLogin.status, 200);
+  const memberTasksBeforeSubmit = await request("/api/tasks", { jar: memberJar });
+  assert.ok(memberTasksBeforeSubmit.payload.some((task) => task.id === memberDailyAssignment.payload.taskId));
+  assert.ok(memberTasksBeforeSubmit.payload.every((task) => !("tlPoints" in task) && !("adminPoints" in task)));
+  const memberSubmit = await request(`/api/tasks/${memberDailyAssignment.payload.taskId}/status`, {
+    jar: memberJar, csrf: memberLogin.payload.csrfToken, method: "POST", body: { status: "completed" },
+  });
+  assert.equal(memberSubmit.status, 200);
+  assert.ok(adminDb.prepare("SELECT employee_submitted_at FROM team_tasks WHERE id = ?").get(memberDailyAssignment.payload.taskId).employee_submitted_at);
+  const adminNotification = adminDb.prepare(`
+    SELECT COUNT(*) AS count FROM notifications
+    WHERE user_id = ? AND title = 'Work submitted for review' AND message LIKE ?
+  `).get(adminDb.prepare("SELECT id FROM users WHERE role = 'ceo' ORDER BY id LIMIT 1").get().id, "%Individually assigned daily work%");
+  assert.ok(adminNotification.count >= 1, "Admins should be notified when an employee submits daily work.");
+  const returnToPendingByLead = await request(`/api/tasks/${memberDailyAssignment.payload.taskId}/review`, {
+    jar: dailyLeadJar,
+    csrf: dailyLeadLogin.payload.csrfToken,
+    method: "POST",
+    body: { reaction: "needs_work", points: 2, reviewNote: "Please complete the remaining details." },
+  });
+  assert.equal(returnToPendingByLead.status, 200);
+  assert.equal(adminDb.prepare("SELECT status FROM team_tasks WHERE id = ?").get(memberDailyAssignment.payload.taskId).status, "assigned");
+  assert.equal(adminDb.prepare("SELECT employee_submitted_at FROM team_tasks WHERE id = ?").get(memberDailyAssignment.payload.taskId).employee_submitted_at, null);
+  const resubmission = await request(`/api/tasks/${memberDailyAssignment.payload.taskId}/status`, {
+    jar: memberJar, csrf: memberLogin.payload.csrfToken, method: "POST", body: { status: "completed" },
+  });
+  assert.equal(resubmission.status, 200);
+  const memberLeadReview = await request(`/api/tasks/${memberDailyAssignment.payload.taskId}/review`, {
+    jar: dailyLeadJar,
+    csrf: dailyLeadLogin.payload.csrfToken,
+    method: "POST",
+    body: { reaction: "great", points: 8, reviewNote: "Completed as requested." },
+  });
+  assert.equal(memberLeadReview.status, 200);
+  const adminMemberReview = await request(`/api/tasks/${memberDailyAssignment.payload.taskId}/review`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { reaction: "outstanding", points: 10, reviewNote: "Admin verified the submission." },
+  });
+  assert.equal(adminMemberReview.status, 200);
+  const memberTasksAfterReview = await request("/api/tasks", { jar: memberJar });
+  assert.ok(memberTasksAfterReview.payload.every((task) => !("tlPoints" in task) && !("adminPoints" in task)));
+  const selfDailyAssignment = await request("/api/team-daily-assignments", {
+    jar: dailyLeadJar,
+    csrf: dailyLeadLogin.payload.csrfToken,
+    method: "POST",
+    body: {
+      teamId: planTeam.payload.id,
+      assigneeId: "self",
+      workDate,
+      title: "Team Lead self-assigned work",
+      description: "Complete and submit this Team Lead task for Admin review.",
+    },
+  });
+  assert.equal(selfDailyAssignment.status, 201, JSON.stringify(selfDailyAssignment.payload));
+  const selfSubmit = await request(`/api/tasks/${selfDailyAssignment.payload.taskId}/status`, {
+    jar: dailyLeadJar, csrf: dailyLeadLogin.payload.csrfToken, method: "POST", body: { status: "completed" },
+  });
+  assert.equal(selfSubmit.status, 200);
+  const selfReviewByLead = await request(`/api/tasks/${selfDailyAssignment.payload.taskId}/review`, {
+    jar: dailyLeadJar,
+    csrf: dailyLeadLogin.payload.csrfToken,
+    method: "POST",
+    body: { reaction: "good", points: 6 },
+  });
+  assert.equal(selfReviewByLead.status, 403, "A Team Lead cannot score their own submitted work.");
+  const selfAdminReview = await request(`/api/tasks/${selfDailyAssignment.payload.taskId}/review`, {
+    jar: adminJar, csrf: adminCsrf, method: "POST", body: { reaction: "great", points: 9 },
+  });
+  assert.equal(selfAdminReview.status, 200);
+  const leadTasksAfterReview = await request("/api/tasks", { jar: dailyLeadJar });
+  const visibleSelfTask = leadTasksAfterReview.payload.find((task) => task.id === selfDailyAssignment.payload.taskId);
+  assert.ok(visibleSelfTask);
+  assert.ok(!("tlPoints" in visibleSelfTask) && !("adminPoints" in visibleSelfTask), "The Team Lead must not see private scores for their own work.");
+  const leadDailyLogAfterReview = await request(`/api/tasks/daily-log?date=${workDate}`, { jar: dailyLeadJar });
+  const selfDailyLogEntry = leadDailyLogAfterReview.payload.find((entry) => entry.taskId === selfDailyAssignment.payload.taskId);
+  assert.ok(selfDailyLogEntry);
+  assert.ok(!("tlPoints" in selfDailyLogEntry) && !("adminPoints" in selfDailyLogEntry));
   const leadCannotCoverSelf = await request("/api/teams/coverage", {
     jar: adminJar,
     csrf: adminCsrf,

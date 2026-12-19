@@ -162,7 +162,7 @@ type TeamMember = {
   role: string;
 };
 
-type TeamPlanMember = Pick<TeamMember, "id" | "name" | "employeeId" | "position"> & {
+type TeamDailyMember = Pick<TeamMember, "id" | "name" | "employeeId" | "position"> & {
   photoUrl?: string | null;
 };
 
@@ -228,6 +228,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const [formationStartDate, setFormationStartDate] = useState("");
   const [formationEndDate, setFormationEndDate] = useState("");
   const [editingFormationPeriod, setEditingFormationPeriod] = useState<{ teamId: number; startDate: string; endDate: string } | null>(null);
+  const formationAssignmentFormRef = useRef<HTMLFormElement | null>(null);
   const [coverageTeamId, setCoverageTeamId] = useState("");
   const [coverageEmployeeId, setCoverageEmployeeId] = useState("");
   const [coverageDate, setCoverageDate] = useState("");
@@ -242,14 +243,14 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const [taskProjectId, setTaskProjectId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [priority, setPriority] = useState<TeamTask["priority"]>("normal");
-  const [teamPlanTeamId, setTeamPlanTeamId] = useState("");
-  const [teamPlanMemberIds, setTeamPlanMemberIds] = useState<string[]>([]);
-  const [teamPlanMembers, setTeamPlanMembers] = useState<TeamPlanMember[]>([]);
-  const [teamPlanFromDate, setTeamPlanFromDate] = useState("");
-  const [teamPlanToDate, setTeamPlanToDate] = useState("");
-  const [teamPlanDetails, setTeamPlanDetails] = useState("");
-  const [loadingTeamPlanMembers, setLoadingTeamPlanMembers] = useState(false);
-  const [savingTeamPlan, setSavingTeamPlan] = useState(false);
+  const [teamWorkTeamId, setTeamWorkTeamId] = useState("");
+  const [teamWorkDate, setTeamWorkDate] = useState("");
+  const [teamWorkAssigneeId, setTeamWorkAssigneeId] = useState("");
+  const [teamWorkTitle, setTeamWorkTitle] = useState("");
+  const [teamWorkDescription, setTeamWorkDescription] = useState("");
+  const [teamWorkMembers, setTeamWorkMembers] = useState<TeamDailyMember[]>([]);
+  const [loadingTeamWorkMembers, setLoadingTeamWorkMembers] = useState(false);
+  const [savingTeamWork, setSavingTeamWork] = useState(false);
   const [employeeWeekStart, setEmployeeWeekStart] = useState("");
 
   const [expandedTaskId, setExpandedTaskId] = useState<number | null>(null);
@@ -313,9 +314,8 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
       setFormationTeamId((current) => current || String(teamData.teams[0]?.id ?? ""));
       setCoverageTeamId((current) => current || String(teamData.teams[0]?.id ?? ""));
       setFormationLeadId((current) => current || String(teamData.employees[0]?.id ?? ""));
-      setTeamPlanTeamId((current) => current || String(teamOptions[0]?.id ?? ""));
-      setTeamPlanFromDate((current) => current || policy.today);
-      setTeamPlanToDate((current) => current || addDays(policy.today, 6));
+      setTeamWorkTeamId((current) => current || String(teamOptions[0]?.id ?? ""));
+      setTeamWorkDate((current) => current || policy.today);
       setEmployeeWeekStart((current) => current || policy.today);
       setDueDate((current) => current || policy.today);
       const assignableMembers = people.filter((person) =>
@@ -348,37 +348,44 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   }, [load]);
 
   useEffect(() => {
-    if (user.role !== "team_lead" || !teamPlanTeamId || !teamPlanFromDate || !teamPlanToDate) {
-      setTeamPlanMembers([]);
-      return;
-    }
-    if (Date.parse(`${teamPlanToDate}T00:00:00Z`) - Date.parse(`${teamPlanFromDate}T00:00:00Z`) !== 6 * 24 * 60 * 60 * 1000) {
-      setTeamPlanMembers([]);
+    if (!editingFormationPeriod) return;
+    const frame = requestAnimationFrame(() => {
+      formationAssignmentFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      formationAssignmentFormRef.current?.querySelector("select")?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editingFormationPeriod]);
+
+  useEffect(() => {
+    if (user.role !== "team_lead" || !teamWorkTeamId || !teamWorkDate) {
+      setTeamWorkMembers([]);
       return;
     }
     let active = true;
-    setLoadingTeamPlanMembers(true);
-    api<TeamPlanMember[]>(
-      `/api/teams/${teamPlanTeamId}/members?fromDate=${encodeURIComponent(teamPlanFromDate)}&toDate=${encodeURIComponent(teamPlanToDate)}`,
+    setLoadingTeamWorkMembers(true);
+    api<TeamDailyMember[]>(
+      `/api/teams/${teamWorkTeamId}/members?date=${encodeURIComponent(teamWorkDate)}`,
     )
       .then((rows) => {
         if (!active) return;
-        setTeamPlanMembers(rows);
-        setTeamPlanMemberIds((selected) => selected.filter((id) => rows.some((member) => String(member.id) === id)));
+        setTeamWorkMembers(rows);
+        setTeamWorkAssigneeId((selected) =>
+          selected === "self" || rows.some((member) => String(member.id) === selected) ? selected : "",
+        );
       })
       .catch((error) => {
         if (!active) return;
-        setTeamPlanMembers([]);
-        setTeamPlanMemberIds([]);
-        notify(error instanceof Error ? error.message : "Team members could not be loaded for this work period.", "error");
+        setTeamWorkMembers([]);
+        setTeamWorkAssigneeId("");
+        notify(error instanceof Error ? error.message : "Team members could not be loaded for this work date.", "error");
       })
       .finally(() => {
-        if (active) setLoadingTeamPlanMembers(false);
+        if (active) setLoadingTeamWorkMembers(false);
       });
     return () => {
       active = false;
     };
-  }, [notify, teamPlanFromDate, teamPlanTeamId, teamPlanToDate, user.role]);
+  }, [notify, teamWorkDate, teamWorkTeamId, user.role]);
 
   const loadSubmissions = useCallback(async (taskId: number) => {
     try {
@@ -501,28 +508,31 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     }
   }
 
-  async function assignWeeklyTeamPlan(event: FormEvent) {
+  async function assignDailyTeamWork(event: FormEvent) {
     event.preventDefault();
-    setSavingTeamPlan(true);
+    setSavingTeamWork(true);
     try {
-      const result = await api<{ assigned: number }>("/api/team-work-plans", {
+      await api("/api/team-daily-assignments", {
         method: "POST",
         body: JSON.stringify({
-          teamId: Number(teamPlanTeamId),
-          memberEmployeeIds: teamPlanMemberIds.map(Number),
-          fromDate: teamPlanFromDate,
-          toDate: teamPlanToDate,
-          workDetails: teamPlanDetails,
+          teamId: Number(teamWorkTeamId),
+          assigneeId: teamWorkAssigneeId === "self" ? "self" : Number(teamWorkAssigneeId),
+          workDate: teamWorkDate,
+          title: teamWorkTitle,
+          description: teamWorkDescription,
         }),
       });
-      notify(`Assigned ${result.assigned} work item${result.assigned === 1 ? "" : "s"} across the selected team.`);
-      setTeamPlanDetails("");
-      setTeamPlanMemberIds([]);
+      notify("Daily work assigned. The assignee has been notified.");
+      playNotificationSound();
+      window.dispatchEvent(new Event("metaminds:refresh-notifications"));
+      setTeamWorkTitle("");
+      setTeamWorkDescription("");
+      setTeamWorkAssigneeId("");
       await load(true);
     } catch (error) {
-      notify(error instanceof Error ? error.message : "The weekly team work plan could not be assigned.", "error");
+      notify(error instanceof Error ? error.message : "Daily team work could not be assigned.", "error");
     } finally {
-      setSavingTeamPlan(false);
+      setSavingTeamWork(false);
     }
   }
 
@@ -644,7 +654,8 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     setSaving(true);
     try {
       await api(`/api/tasks/${task.id}/status`, { method: "POST", body: JSON.stringify({ status }) });
-      notify("Task progress updated.");
+      notify(status === "completed" ? "Work submitted for review." : "Task progress updated.");
+      if (status === "completed") window.dispatchEvent(new Event("metaminds:refresh-notifications"));
       await load(true);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Task status could not be updated.", "error");
@@ -772,9 +783,6 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
     ? []
     : projects.filter((proj) => projectDrawerFilter === "all" || proj.status === projectDrawerFilter);
   const isIntern = user.employmentType === "intern";
-  const teamPlanRangeIsSevenDays = Boolean(teamPlanFromDate && teamPlanToDate) &&
-    Date.parse(`${teamPlanToDate}T00:00:00Z`) - Date.parse(`${teamPlanFromDate}T00:00:00Z`) === 6 * 24 * 60 * 60 * 1000;
-  const eligibleTeamPlanMembers = teamPlanMembers;
   const employeeWeekEnd = addDays(employeeWeekStart, 6);
   const employeeWeekTasks = tasks.filter((task) =>
     task.dueDate >= employeeWeekStart && task.dueDate <= employeeWeekEnd
@@ -893,7 +901,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
           isManagement
             ? "Create teams, assign individual work, and review submitted work."
             : canAssign
-            ? "Assign your team’s seven-day work plan, review employee submissions, and track progress."
+            ? "Assign daily work to team members, review submissions, and track progress."
             : isIntern
             ? "Review your assigned tasks, update progress, and upload assignment files or project folders."
             : "Review your assigned work, due dates, and submit deliverables."
@@ -1319,7 +1327,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
               </Button>
             </form>
 
-            <form id="tw-formation-assignment-form" onSubmit={assignTeamFormation} className="tw-formation-assignment-form">
+            <form ref={formationAssignmentFormRef} id="tw-formation-assignment-form" onSubmit={assignTeamFormation} className="tw-formation-assignment-form">
               <div className="tw-formation-primary-fields">
                 <label>
                   <span>Team</span>
@@ -1591,25 +1599,25 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
           </section>
         )}
         {user.role === "team_lead" && (
-          <section className="team-task-compose team-task-compose-modern panel tw-teamlead-weekly-section">
+          <section className="team-task-compose team-task-compose-modern panel tw-teamlead-daily-section">
             <div className="panel-heading">
               <div>
-                <h2>Assign daily work · 7 days</h2>
-                <p>Assign day-to-day work to your team for a seven-day period.</p>
+                <h2>Assign daily work</h2>
+                <p>Assign one dated task to an individual team member or yourself during your team-lead period.</p>
               </div>
               <span className="tw-compose-badge">
                 <Sparkles size={16} />
               </span>
             </div>
-            <form onSubmit={assignWeeklyTeamPlan} className="tw-weekly-plan-form">
+            <form onSubmit={assignDailyTeamWork} className="tw-daily-work-form">
               <label>
                 <span>Team</span>
                 <select
                   required
-                  value={teamPlanTeamId}
+                  value={teamWorkTeamId}
                   onChange={(event) => {
-                    setTeamPlanTeamId(event.target.value);
-                    setTeamPlanMemberIds([]);
+                    setTeamWorkTeamId(event.target.value);
+                    setTeamWorkAssigneeId("");
                   }}
                   disabled={!teams.length}
                 >
@@ -1618,93 +1626,78 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                 </select>
               </label>
 
-              <div className="tw-formation-date-fields">
+              <div className="tw-daily-work-fields">
                 <label>
-                  <span>From date</span>
+                  <span>Work date</span>
                   <input
                     required
                     type="date"
                     min={today}
-                    value={teamPlanFromDate}
-                    onChange={(event) => {
-                      const nextFromDate = event.target.value;
-                      setTeamPlanFromDate(nextFromDate);
-                      setTeamPlanToDate(addDays(nextFromDate, 6));
-                    }}
+                    value={teamWorkDate}
+                    onChange={(event) => setTeamWorkDate(event.target.value)}
                   />
                 </label>
-                <label>
-                  <span>To date · 7 days</span>
-                  <input
-                    required
-                    type="date"
-                    min={teamPlanFromDate}
-                    value={teamPlanToDate}
-                    onChange={(event) => setTeamPlanToDate(event.target.value)}
+                <div className="tw-daily-assignee-field">
+                  <span className="tw-field-label">Assign to</span>
+                  <CustomSelect
+                    value={teamWorkAssigneeId}
+                    onChange={setTeamWorkAssigneeId}
+                    ariaLabel="Assign daily work to"
+                    placeholder={loadingTeamWorkMembers ? "Loading assignees…" : "Choose an assignee"}
+                    disabled={loadingTeamWorkMembers || !teamWorkTeamId || !teamWorkDate}
+                    options={[
+                      { value: "self", label: "Myself", hint: "Team Lead work" },
+                      ...teamWorkMembers.map((member) => ({
+                        value: String(member.id),
+                        label: member.name,
+                        hint: member.position || member.employeeId,
+                      })),
+                    ]}
                   />
-                </label>
+                </div>
               </div>
 
-              <fieldset className="tw-member-checklist">
-                <legend>Team members · assigned for this full period</legend>
-                <div className="tw-member-checklist-options">
-                  {eligibleTeamPlanMembers.map((member) => (
-                    <label key={member.id} className="tw-member-check-option">
-                      <input
-                        type="checkbox"
-                        value={member.id}
-                        checked={teamPlanMemberIds.includes(String(member.id))}
-                        onChange={(event) => setTeamPlanMemberIds((selected) =>
-                          event.target.checked
-                            ? [...selected, String(member.id)]
-                            : selected.filter((id) => id !== String(member.id))
-                        )}
-                      />
-                      <span>
-                        <strong>{member.name}</strong>
-                        <small>{member.position || member.employeeId}</small>
-                      </span>
-                    </label>
-                  ))}
-                  {!loadingTeamPlanMembers && !eligibleTeamPlanMembers.length && (
-                    <p className="tw-member-checklist-empty">
-                      {teamPlanRangeIsSevenDays
-                        ? "No team members are assigned to this team for the full selected period."
-                        : "Choose a seven-day date range to see eligible team members."}
-                    </p>
-                  )}
-                  {loadingTeamPlanMembers && <p className="tw-member-checklist-empty">Loading team members…</p>}
-                </div>
-              </fieldset>
+              {!loadingTeamWorkMembers && !teamWorkMembers.length && teamWorkTeamId && teamWorkDate && (
+                <p className="tw-member-checklist-empty">No active team members are assigned for this date. You can still assign work to yourself if you are the scheduled or acting Team Lead.</p>
+              )}
 
               <label>
-                <span>Work details · one item per day, in date order (up to 7)</span>
+                <span>Task title</span>
+                <input
+                  required
+                  minLength={3}
+                  maxLength={140}
+                  value={teamWorkTitle}
+                  onChange={(event) => setTeamWorkTitle(event.target.value)}
+                  placeholder="e.g. Review the daily release checklist"
+                />
+              </label>
+              <label>
+                <span>Work details</span>
                 <textarea
                   required
                   minLength={3}
                   maxLength={2000}
-                  rows={4}
-                  value={teamPlanDetails}
-                  onChange={(event) => setTeamPlanDetails(event.target.value)}
-                  placeholder={"Enter one work item per line.\nFor a single item, the due date is the last day of the week."}
+                  rows={3}
+                  value={teamWorkDescription}
+                  onChange={(event) => setTeamWorkDescription(event.target.value)}
+                  placeholder="Describe the work to be completed on this date."
                 />
               </label>
-              {!teamPlanRangeIsSevenDays && teamPlanFromDate && teamPlanToDate && (
-                <p className="tw-form-error">Choose exactly seven consecutive days.</p>
-              )}
               <Button
                 type="submit"
                 disabled={
-                  savingTeamPlan ||
-                  loadingTeamPlanMembers ||
-                  !teamPlanTeamId ||
-                  !teamPlanRangeIsSevenDays ||
-                  !teamPlanMemberIds.length ||
-                  !teamPlanDetails.trim()
+                  savingTeamWork ||
+                  loadingTeamWorkMembers ||
+                  !teamWorkTeamId ||
+                  !teamWorkDate ||
+                  !teamWorkAssigneeId ||
+                  !teamWorkTitle.trim() ||
+                  !teamWorkDescription.trim()
                 }
                 className="tw-submit-btn"
               >
-                <UserRound size={16} /> {savingTeamPlan ? "Assigning…" : "Assign weekly work"}
+                <UserRound size={16} /> {savingTeamWork ? "Assigning…" : "Assign daily work"}
               </Button>
             </form>
           </section>
@@ -2037,11 +2030,21 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                                 { value: "assigned", label: "Assigned" },
                                 { value: "in_progress", label: "In progress" },
                                 { value: "blocked", label: "Blocked" },
-                                ...(!canAssign ? [{ value: "completed", label: "Submit for review" }] : []),
                               ]}
                             />
                           </div>
                         )}
+                      {task.status !== "completed" && isAssignee && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="task-submit-review-btn"
+                          disabled={saving}
+                          onClick={() => void updateStatus(task, "completed")}
+                        >
+                          Submit for review
+                        </Button>
+                      )}
 
                       <button
                         type="button"
@@ -2192,7 +2195,9 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
             detail={
               statusFilter === "all" && priorityFilter === "all" && assigneeFilter === "all" && !taskSearch
                 ? canAssign
-                  ? "Assign the first seven-day work plan above to get started."
+                  ? isManagement
+                    ? "Create a team or assign an individual task to get started."
+                    : "Assign the first daily task above to get started."
                   : "Tasks assigned to you will appear here."
                 : "Try switching status, priority, or member filters."
             }
@@ -2386,7 +2391,8 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                           ) : (
                             <span className="muted-cell">Awaiting Team Lead reaction</span>
                           )}
-                          {canAssign && entry.employeeSubmittedAt ? (
+                          {canAssign && entry.employeeSubmittedAt &&
+                            (isManagement || entry.employeeCode !== user.employeeId) ? (
                             <button
                               type="button"
                               className="tw-score-btn"
@@ -2394,6 +2400,8 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                             >
                               {entry.tlReaction ? "Update review" : "Review work"}
                             </button>
+                          ) : canAssign && entry.employeeSubmittedAt ? (
+                            <span className="muted-cell">Awaiting Admin review</span>
                           ) : !entry.employeeSubmittedAt ? (
                             <span className="muted-cell">Awaiting employee submission</span>
                           ) : null}

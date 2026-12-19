@@ -744,12 +744,13 @@ textarea:focus-visible {
 .team-task-compose-modern {
   position:static;
 }
-.tw-weekly-plan-form {
+.tw-daily-work-form {
   display:grid;
   gap:13px;
 }
-.tw-weekly-plan-form > label,
-.tw-weekly-plan-form .tw-formation-date-fields label,
+.tw-daily-work-form > label,
+.tw-daily-work-fields > label,
+.tw-daily-assignee-field,
 .tw-week-start-picker {
   display:grid;
   gap:6px;
@@ -758,10 +759,11 @@ textarea:focus-visible {
   font-size:12px;
   font-weight:700;
 }
-.tw-weekly-plan-form > label input,
-.tw-weekly-plan-form > label select,
-.tw-weekly-plan-form > label textarea,
-.tw-weekly-plan-form .tw-formation-date-fields input,
+.tw-daily-work-form > label input,
+.tw-daily-work-form > label select,
+.tw-daily-work-form > label textarea,
+.tw-daily-work-fields input,
+.tw-daily-assignee-field .mm-select-trigger,
 .tw-week-start-picker input {
   width:100%;
   min-width:0;
@@ -774,10 +776,10 @@ textarea:focus-visible {
   font:inherit;
   font-size:12.5px;
 }
-.tw-weekly-plan-form textarea { min-height:96px; resize:vertical; line-height:1.45; }
-.tw-weekly-plan-form textarea::placeholder { color:#94a3b8; }
-.tw-weekly-plan-form .tw-member-checklist-options { max-height:190px; }
-.tw-weekly-plan-form .tw-formation-date-fields { gap:8px; }
+.tw-daily-work-form textarea { min-height:82px; resize:vertical; line-height:1.45; }
+.tw-daily-work-form textarea::placeholder { color:#94a3b8; }
+.tw-daily-work-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.tw-daily-assignee-field .mm-select-wrap { width:100%; }
 .tw-form-error { margin:0; color:#b91c1c; font-size:11px; font-weight:650; }
 .tw-employee-week-plan,
 .my-team-work-plan { margin-bottom:18px; }
@@ -1117,7 +1119,7 @@ textarea:focus-visible {
 .task-status-control { display:flex; align-items:center; gap:8px; margin-top:0; min-width:142px; color:#475569; font-size:12px; font-weight:600; }
 .task-status-control .cs-trigger { min-height:36px; padding:5px 11px; font-size:12.5px; border-radius:9px; }
 @media(max-width:1120px) { .team-work-workspace { grid-template-columns:minmax(0,1fr); } .team-task-compose-modern { position:static; } }
-@media(max-width:760px) { .team-projects-stats,.team-work-stats,.team-work-stats.team-work-stats-four { grid-template-columns:minmax(0,1fr); } .tw-priority-pills { grid-template-columns:repeat(2,minmax(0,1fr)); } .tw-member-filter { max-width:none; width:100%; flex-basis:100%; } .tw-formation-primary-fields,.tw-formation-date-fields,.tw-coverage-form,.tw-member-checklist-options { grid-template-columns:minmax(0,1fr); } .tw-create-team-form { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:760px) { .team-projects-stats,.team-work-stats,.team-work-stats.team-work-stats-four { grid-template-columns:minmax(0,1fr); } .tw-priority-pills { grid-template-columns:repeat(2,minmax(0,1fr)); } .tw-member-filter { max-width:none; width:100%; flex-basis:100%; } .tw-formation-primary-fields,.tw-formation-date-fields,.tw-daily-work-fields,.tw-coverage-form,.tw-member-checklist-options { grid-template-columns:minmax(0,1fr); } .tw-create-team-form { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:640px) {
   .tw-individual-task-compose .team-task-form-modern,
   .tw-individual-task-compose .tw-form-row-two { grid-template-columns:minmax(0,1fr); }
