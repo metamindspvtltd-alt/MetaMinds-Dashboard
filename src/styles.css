@@ -21618,7 +21618,21 @@ label.consent-row input[type="checkbox"] {
 }
 .tw-daily-log-table {
   width: 100%;
-  min-width: 1050px;
+  min-width: 100%;
+  table-layout: fixed;
+}
+.tw-daily-log-section .table-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.tw-daily-log-table th {
+  padding: 9px 3px;
+  font-size: 10px;
+  white-space: normal;
+}
+.tw-daily-log-table td {
+  padding: 9px 3px;
 }
 .tw-daily-emp-cell {
   display: flex;
@@ -21658,7 +21672,7 @@ label.consent-row input[type="checkbox"] {
   flex-wrap: wrap;
 }
 .tw-daily-completion-cell {
-  min-width: 120px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -21753,6 +21767,12 @@ label.consent-row input[type="checkbox"] {
   color: #64748b;
   font-size: 11px;
 }
+@media (max-width: 1100px) {
+  .tw-daily-log-table {
+    min-width: 920px;
+    table-layout: auto;
+  }
+}
 .tw-verified-pill {
   display: inline-flex;
   align-items: center;
@@ -21765,6 +21785,11 @@ label.consent-row input[type="checkbox"] {
   font-size: 11.5px;
   font-weight: 750;
   white-space: nowrap;
+}
+.tw-daily-log-table .tw-verified-pill,
+.tw-daily-log-table .tw-pending-verify-pill {
+  padding: 3px 6px;
+  font-size: 10px;
 }
 .tw-pending-verify-pill {
   display: inline-flex;
