@@ -6333,7 +6333,9 @@ async function route(req, res, context, body, url) {
         scopeParams.push(user.employee_row_id);
       }
     }
-    const reviewColumns = user.role === "employee" ? "" : `,
+    const reviewColumns = user.role === "employee" ? `,
+             task.tl_review_note AS tlReviewNote,
+             task.tl_reviewed_at AS tlReviewedAt` : `,
              task.tl_reaction AS tlReaction,
              task.tl_points AS tlPoints,
              task.tl_review_note AS tlReviewNote,
@@ -6467,7 +6469,7 @@ async function route(req, res, context, body, url) {
     if (!Number.isInteger(points) || points < 0 || points > 10) {
       fail(400, "Team Lead points must be a whole number from 0 to 10.");
     }
-    const reviewNote = typeof body.reviewNote === "string" ? body.reviewNote.trim().slice(0, 500) : "";
+    const reviewNote = requiredString(body.reviewNote, "Feedback remark", 500);
     if (body.verifiedScore !== undefined) {
       fail(400, "Verified score is calculated from the Team Lead and Admin scores.");
     }
@@ -6566,7 +6568,9 @@ async function route(req, res, context, body, url) {
   if (path === "/api/tasks") {
     const user = requireUser(context);
     if (method === "GET") {
-      const taskReviewColumns = user.role === "employee" ? "" : `,
+      const taskReviewColumns = user.role === "employee" ? `,
+               task.tl_review_note AS tlReviewNote,
+               task.tl_reviewed_at AS tlReviewedAt` : `,
                task.tl_reaction AS tlReaction, task.tl_points AS tlPoints, task.tl_review_note AS tlReviewNote,
                task.tl_reviewed_at AS tlReviewedAt, task.admin_points AS adminPoints,
                task.admin_reaction AS adminReaction,

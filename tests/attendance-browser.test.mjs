@@ -3568,6 +3568,19 @@ test("Scenario 34 — Team formation edit, daily Team Lead assignments, checkout
       })}`,
     );
     await leadPage.locator(".team-task-cards").getByRole("heading", { name: selfTaskTitle, exact: true }).waitFor({ state: "visible" });
+    const memberTaskCard = leadPage.locator(".team-task-card").filter({ hasText: memberTaskTitle });
+    await memberTaskCard.locator(".task-status-control .mm-select-trigger").click();
+    await memberTaskCard.locator(".mm-select-popover").waitFor({ state: "visible" });
+    const taskCardStacking = await memberTaskCard.evaluate((card) => {
+      const sibling = Array.from(card.parentElement?.children || []).find((item) => item !== card);
+      return {
+        cardZIndex: getComputedStyle(card).zIndex,
+        siblingZIndex: sibling ? getComputedStyle(sibling).zIndex : null,
+      };
+    });
+    assert.equal(taskCardStacking.cardZIndex, "2", "An open task status menu should raise its card above neighboring cards.");
+    assert.equal(taskCardStacking.siblingZIndex, "0");
+    await leadPage.keyboard.press("Escape");
     const selfTaskCard = leadPage.locator(".team-task-card").filter({ hasText: selfTaskTitle });
     const selfSubmitButton = selfTaskCard.getByRole("button", { name: "Submit for review", exact: true });
     const selfSubmitResponsePromise = leadPage.waitForResponse((response) =>
@@ -3806,10 +3819,15 @@ test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll
     await reviewButton.waitFor({ state: "visible" });
     await reviewButton.click();
     await p.locator(".tw-review-modal").waitFor({ state: "visible" });
+    const feedbackTextarea = p.locator(".tw-review-modal textarea");
+    assert.equal(await feedbackTextarea.evaluate((textarea) => textarea.required), true);
+    await feedbackTextarea.fill("Admin review feedback is required.");
     await p.locator(".tw-reaction-option.is-outstanding").click();
     await p.locator(".tw-point-pill:has-text('10 pts')").click();
     await p.locator(".tw-review-modal button[type='submit']").click();
     await p.locator(".tw-review-modal").waitFor({ state: "hidden" });
+    await reviewRow.locator("td").nth(5).locator(".tw-points-chip").filter({ hasText: "10/10 pts" })
+      .waitFor({ state: "visible" });
     assert.equal(await reviewRow.locator("td").nth(4).locator(".tw-score-btn").count(), 0);
     assert.equal(await reviewRow.locator("td").nth(5).locator(".tw-score-btn").count(), 0,
       "The Admin review action must disappear after scoring this submission.");
