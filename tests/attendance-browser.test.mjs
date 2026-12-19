@@ -3404,6 +3404,22 @@ test("Scenario 34 — Team formation edit, daily Team Lead assignments, checkout
     await assignFormationButton.click();
     await adminPage.locator(".tw-formation-roster").getByText(teamName).first().waitFor({ state: "visible" });
     await adminPage.locator(".tw-formation-table").getByText(teamName).waitFor({ state: "visible" });
+    await adminPage.setViewportSize({ width: 1280, height: 900 });
+    const formedTeamScroller = adminPage.locator(".tw-formed-teams-scroll");
+    const formedTeamScrollDimensions = await formedTeamScroller.evaluate((container) => ({
+      clientWidth: container.clientWidth,
+      scrollWidth: container.scrollWidth,
+    }));
+    assert.ok(
+      formedTeamScrollDimensions.scrollWidth > formedTeamScrollDimensions.clientWidth,
+      "Formed teams should scroll horizontally when the table exceeds the viewport.",
+    );
+    const formedTeamRow = adminPage.locator(".tw-formation-table tbody tr").filter({ hasText: teamName });
+    assert.equal(await formedTeamRow.locator(".tw-formation-member-name").count(), 1);
+    assert.equal(
+      await formedTeamRow.locator(".tw-formation-member-name").innerText(),
+      employeeResponse.employees.find((employee) => String(employee.id) === memberId).name,
+    );
     const formationFormBox = await formationForm.boundingBox();
     const coverageBox = await adminPage.locator(".tw-coverage-panel").boundingBox();
     const rosterBox = await adminPage.locator(".tw-formation-roster").boundingBox();
@@ -3413,7 +3429,7 @@ test("Scenario 34 — Team formation edit, daily Team Lead assignments, checkout
       formedTeamsBox.y > Math.max(formationFormBox.y + formationFormBox.height, coverageBox.y + coverageBox.height, rosterBox.y + rosterBox.height),
       "The formed-team list should appear at the bottom of the team formation section.",
     );
-    const teamRow = adminPage.locator(".tw-formation-table tbody tr").filter({ hasText: teamName });
+    const teamRow = formedTeamRow;
     const actionButtonBox = await teamRow.locator(".tw-formation-actions button").first().boundingBox();
     assert.ok(actionButtonBox && actionButtonBox.width > 0 && actionButtonBox.height > 0, "All Teams actions should be visible.");
     await teamRow.locator(".tw-formation-actions button").filter({ hasText: "Edit" }).click();

@@ -324,7 +324,15 @@ textarea:focus-visible {
 .tw-formation-table,
 .tw-week-plan-table,
 .my-team-work-table { width:100%; min-width:720px; border-collapse:collapse; }
-.tw-formation-table { min-width:920px; table-layout:fixed; }
+.tw-formation-table { min-width:1100px; table-layout:fixed; }
+.table-scroll.tw-formed-teams-scroll {
+  overflow-x:auto;
+  overscroll-behavior-x:contain;
+  scrollbar-width:thin;
+  scrollbar-color:#94a3b8 #e2e8f0;
+}
+.tw-formed-teams-scroll::-webkit-scrollbar { height:8px; }
+.tw-formed-teams-scroll::-webkit-scrollbar-thumb { border-radius:999px; background:#94a3b8; }
 .tw-formation-table th:nth-child(1) { width:14%; }
 .tw-formation-table th:nth-child(2) { width:15%; }
 .tw-formation-table th:nth-child(3) { width:24%; }
@@ -356,6 +364,19 @@ textarea:focus-visible {
 .tw-week-plan-table td small,
 .my-team-work-table td strong,
 .my-team-work-table td small { display:block; }
+.tw-formation-table td:nth-child(3) { white-space:normal; }
+.tw-formation-members { display:flex; flex-wrap:wrap; align-items:flex-start; gap:5px; min-width:0; }
+.tw-formation-member-name {
+  max-width:100%;
+  padding:4px 8px;
+  border:1px solid #e2e8f0;
+  border-radius:999px;
+  background:#f8fafc;
+  color:#334155;
+  font-size:11px;
+  line-height:1.35;
+  overflow-wrap:anywhere;
+}
 .tw-week-plan-table td small,
 .my-team-work-table td small { margin-top:3px; color:#7b8799; font-size:10px; }
 .tw-formation-actions { display:flex; flex-wrap:nowrap; gap:6px; min-width:0; }
