@@ -3798,13 +3798,13 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
   const selfDailyLogEntry = leadDailyLogAfterReview.payload.find((entry) => entry.taskId === selfDailyAssignment.payload.taskId);
   assert.ok(selfDailyLogEntry);
   assert.ok(!("tlPoints" in selfDailyLogEntry) && !("adminPoints" in selfDailyLogEntry));
-  const leadCannotCoverSelf = await request("/api/teams/coverage", {
+  const crossTeamCoverage = await request("/api/teams/coverage", {
     jar: adminJar,
     csrf: adminCsrf,
     method: "POST",
-    body: { teamId: firstTeam.payload.id, employeeId: targetEmployee.id, date: addDays(fromDate, 1) },
+    body: { teamId: firstTeam.payload.id, employeeId: dailyLeadEmployeeId, date: addDays(fromDate, 1) },
   });
-  assert.equal(leadCannotCoverSelf.status, 404);
+  assert.equal(crossTeamCoverage.status, 200, "Coverage can be assigned to an active employee outside the selected team.");
   const leadCoverage = await request("/api/teams/coverage", {
     jar: adminJar,
     csrf: adminCsrf,

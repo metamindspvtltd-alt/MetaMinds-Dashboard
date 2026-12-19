@@ -333,7 +333,10 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
 
   useEffect(() => {
     void load(false);
-    const onRealtimeUpdate = () => {
+    const relevantTopics = new Set(["tasks", "projects", "attendance", "teams", "employees"]);
+    const onRealtimeUpdate = (event: Event) => {
+      const topics = (event as CustomEvent<{ topics?: string[] }>).detail?.topics;
+      if (!topics?.some((topic) => relevantTopics.has(topic))) return;
       void load(true);
     };
     window.addEventListener("metaminds:realtime-update", onRealtimeUpdate);
@@ -814,16 +817,6 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
       left.teamName.localeCompare(right.teamName) || left.startDate.localeCompare(right.startDate)
     );
   }, [formationData.assignments]);
-  const coverageCandidates = formationData.assignments
-    .filter((assignment) =>
-      assignment.teamId === Number(coverageTeamId) &&
-      assignment.role === "member" &&
-      assignment.startDate <= coverageDate &&
-      assignment.endDate >= coverageDate
-    )
-    .map((assignment) => formationData.employees.find((employee) => employee.id === assignment.employeeId))
-    .filter((employee): employee is TeamFormationData["employees"][number] => Boolean(employee));
-
   const openTaskCategory = (nextStatus: TaskStatusFilter, expandTaskId?: number) => {
     setStatusFilter(nextStatus);
     setHoveredTaskCard(null);
@@ -1443,7 +1436,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
             <div id="tw-coverage-panel" className="tw-coverage-panel">
               <div>
                 <h3>One-day Team Lead coverage</h3>
-                <p>Select a member of this team for coverage on one specific date.</p>
+                <p>Select any active employee to cover this team on one specific date.</p>
               </div>
               <form onSubmit={assignLeadCoverage} className="tw-coverage-form">
                 <label>
@@ -1461,15 +1454,15 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   </select>
                 </label>
                 <label>
-                  <span>Team member</span>
+                  <span>Employee</span>
                   <select
                     required
                     value={coverageEmployeeId}
                     onChange={(event) => setCoverageEmployeeId(event.target.value)}
-                    disabled={coverageCandidates.length === 0}
+                    disabled={formationData.employees.length === 0}
                   >
-                    <option value="">Choose assigned member</option>
-                    {coverageCandidates.map((employee) => (
+                    <option value="">Choose employee</option>
+                    {formationData.employees.map((employee) => (
                       <option key={employee.id} value={employee.id}>{employee.name} · {employee.employeeId}</option>
                     ))}
                   </select>
@@ -1493,8 +1486,8 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                   Assign coverage for this day
                 </Button>
               </form>
-              {coverageCandidates.length === 0 && (
-                <p className="tw-member-checklist-empty">No team members are assigned on the selected coverage date.</p>
+              {formationData.employees.length === 0 && (
+                <p className="tw-member-checklist-empty">No active employees are available for coverage.</p>
               )}
             </div>
 
@@ -2459,16 +2452,18 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
         )}
       </section>
 
-      <section className="team-work-reports-section">
-        <div className="panel-heading">
-          <div>
-            <p className="eyebrow">DAILY WORK REPORTS</p>
-            <h2>Daily work reports</h2>
-            <p>Review submitted employee work summaries and automatic checkout reports.</p>
+      {user.role !== "team_lead" && (
+        <section className="team-work-reports-section">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">DAILY WORK REPORTS</p>
+              <h2>Daily work reports</h2>
+              <p>Review submitted employee work summaries and automatic checkout reports.</p>
+            </div>
           </div>
-        </div>
-        <DailyWorkReportsView user={user} notify={notify} />
-      </section>
+          <DailyWorkReportsView user={user} notify={notify} />
+        </section>
+      )}
 
       {isManagement && newProjectOpen && (
         <div

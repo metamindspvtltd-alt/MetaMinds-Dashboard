@@ -5889,25 +5889,21 @@ async function route(req, res, context, body, url) {
     const teamId = requiredPositiveInteger(body.teamId, "Team");
     const employeeId = requiredPositiveInteger(body.employeeId, "Acting team lead");
     const coverageDate = validDate(body.date, "Coverage date");
-    const member = db.prepare(`
+    const employee = db.prepare(`
       SELECT employee.id, employee.full_name AS name, employee.user_id AS userId,
              account.active, account.restricted_at AS restrictedAt, employee.archived_at AS archivedAt
-      FROM team_assignments assignment
-      JOIN employees employee ON employee.id = assignment.employee_id
+      FROM employees employee
       JOIN users account ON account.id = employee.user_id
-      WHERE assignment.team_id = ? AND assignment.employee_id = ?
-        AND assignment.assignment_role = 'member'
-        AND assignment.start_date <= ? AND assignment.end_date >= ?
-        AND account.role <> 'ceo'
-    `).get(teamId, employeeId, coverageDate, coverageDate);
+      WHERE employee.id = ? AND account.role IN ('employee', 'team_lead')
+    `).get(employeeId);
     const team = db.prepare("SELECT name FROM teams WHERE id = ?").get(teamId);
-    if (!team || !member) fail(404, "Choose a team member assigned to that team on the coverage date.");
+    if (!team || !employee) fail(404, "Choose an active employee for Team Lead coverage.");
     const scheduledLead = db.prepare(`
       SELECT 1 FROM team_assignments
       WHERE team_id = ? AND assignment_role = 'lead' AND start_date <= ? AND end_date >= ?
     `).get(teamId, coverageDate, coverageDate);
     if (!scheduledLead) fail(409, "Lead coverage must fall within a scheduled Team Lead assignment.");
-    if (!member.active || member.restrictedAt || member.archivedAt) fail(409, "The acting team lead must have an active staff account.");
+    if (!employee.active || employee.restrictedAt || employee.archivedAt) fail(409, "The acting team lead must have an active staff account.");
     withTransaction(() => {
       db.prepare(`
         INSERT INTO team_lead_coverage(team_id, employee_id, coverage_date, assigned_by)
@@ -5916,7 +5912,7 @@ async function route(req, res, context, body, url) {
         DO UPDATE SET employee_id = excluded.employee_id, assigned_by = excluded.assigned_by,
                       created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       `).run(teamId, employeeId, coverageDate, user.user_id);
-      notifyUser(member.userId, "access", "Acting Team Lead assignment", `You are covering ${team.name} as Team Lead on ${coverageDate}. Reload the portal on that date to access lead tools.`);
+      notifyUser(employee.userId, "access", "Acting Team Lead assignment", `You are covering ${team.name} as Team Lead on ${coverageDate}. Reload the portal on that date to access lead tools.`);
       audit(user.user_id, "team.lead_coverage_assigned", "team_lead_coverage", `${teamId}:${coverageDate}`, { employeeId });
     });
     publishRealtimeUpdate(["teams", "employees", "dashboard"]);

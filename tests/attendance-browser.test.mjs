@@ -3442,6 +3442,8 @@ test("Scenario 34 — Team formation edit, daily Team Lead assignments, checkout
     await dailyWorkForm.waitFor({ state: "visible" });
     assert.equal(await leadPage.locator(".tw-team-formation, .tw-individual-task-compose").count(), 0,
       "Team Leads receive daily assignment controls without Admin-only team formation or individual assignment.");
+    assert.equal(await leadPage.locator(".team-work-reports-section").count(), 0,
+      "Team Leads must not see the all-staff daily work reports section.");
     await leadPage.locator(".team-task-list-modern").waitFor({ state: "visible" });
     await dailyWorkForm.locator("select").selectOption(String(newTeamId));
     const workDateInput = dailyWorkForm.locator("input[type='date']");
@@ -3456,6 +3458,27 @@ test("Scenario 34 — Team formation edit, daily Team Lead assignments, checkout
       const response = await fetch(`/api/teams/${teamId}/members?date=${date}`);
       return { status: response.status, members: await response.json() };
     }, { teamId: newTeamId, date: "2026-12-19" });
+    const teamWorkRefreshRequests = [];
+    const recordTeamWorkRefresh = (request) => {
+      if (request.url().includes("/api/tasks") || request.url().includes("/api/projects")) {
+        teamWorkRefreshRequests.push(request.url());
+      }
+    };
+    leadPage.on("request", recordTeamWorkRefresh);
+    await leadPage.evaluate(() => {
+      window.dispatchEvent(new CustomEvent("metaminds:realtime-update", { detail: { topics: ["leave"] } }));
+    });
+    await leadPage.waitForTimeout(100);
+    assert.deepEqual(teamWorkRefreshRequests, [], "Unrelated realtime events must not reload the Team Work data.");
+    const taskRefreshPromise = leadPage.waitForResponse((response) =>
+      response.url().endsWith("/api/tasks") && response.request().method() === "GET",
+    );
+    await leadPage.evaluate(() => {
+      window.dispatchEvent(new CustomEvent("metaminds:realtime-update", { detail: { topics: ["tasks"] } }));
+    });
+    const taskRefresh = await taskRefreshPromise;
+    assert.equal(taskRefresh.status(), 200);
+    leadPage.off("request", recordTeamWorkRefresh);
     assert.ok(
       planRosterResponse.status === 200 && planRosterResponse.members.some((employee) => String(employee.id) === memberId),
       `Daily member options should include the formation member on the selected date: ${JSON.stringify(planRosterResponse)}`,
@@ -3557,13 +3580,17 @@ test("Scenario 34 — Team formation edit, daily Team Lead assignments, checkout
     const coverageOptions = await coverageMemberSelect.locator("option").evaluateAll((options) =>
       options.map((option) => option.value).filter(Boolean),
     );
-    assert.deepEqual(coverageOptions, [memberId]);
-    await coverageMemberSelect.selectOption(memberId);
+    assert.deepEqual(coverageOptions, employeeResponse.employees.map((employee) => String(employee.id)));
+    const coverageEmployee = employeeResponse.employees.find((employee) =>
+      String(employee.id) !== leadId && String(employee.id) !== memberId,
+    );
+    assert.ok(coverageEmployee, "Coverage should allow an active employee outside the selected team.");
+    await coverageMemberSelect.selectOption(String(coverageEmployee.id));
     await coverageForm.getByRole("button", { name: "Assign coverage for this day" }).click();
     await adminPage.getByText(/Acting lead coverage:/).waitFor({ state: "visible" });
     assert.equal(
       db.prepare("SELECT COUNT(*) AS count FROM team_lead_coverage WHERE team_id = ? AND employee_id = ? AND coverage_date = '2026-12-20'")
-        .get(newTeamId, Number(memberId)).count,
+        .get(newTeamId, coverageEmployee.id).count,
       1,
     );
 
@@ -3711,6 +3738,15 @@ test("Scenario 35 — Position width, 2-line sidebar account card, Admin Payroll
     await p.locator(".side-nav button:has-text('Team Work')").click();
     await p.locator(".tw-employee-avg-chart-section").waitFor({ state: "visible" });
     await p.locator(".tw-daily-log-section").waitFor({ state: "visible" });
+    await p.setViewportSize({ width: 1280, height: 900 });
+    const dailyLogTableWidth = await p.locator(".tw-daily-log-section .table-scroll").evaluate((container) => ({
+      clientWidth: container.clientWidth,
+      scrollWidth: container.scrollWidth,
+    }));
+    assert.ok(
+      dailyLogTableWidth.scrollWidth <= dailyLogTableWidth.clientWidth + 1,
+      `The daily work table should fit in one line without horizontal scrolling at desktop width: ${JSON.stringify(dailyLogTableWidth)}`,
+    );
     const reviewButton = p.locator(".tw-score-btn").first();
     await reviewButton.waitFor({ state: "visible" });
     await reviewButton.click();
