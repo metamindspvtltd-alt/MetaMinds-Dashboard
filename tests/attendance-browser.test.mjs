@@ -1770,17 +1770,18 @@ test("Scenario 21 — Priority-sorted work board, Team Lead priority dropdown, C
   await page.locator(".side-nav button:has-text('Team Work')").click();
   await page.locator("#tw-priority-filter").waitFor({ state: "visible" });
 
-  const teamPlanForm = page.locator(".tw-weekly-plan-form");
-  await teamPlanForm.waitFor({ state: "visible" });
-  await teamPlanForm.locator("select").selectOption("1");
-  const planMember = teamPlanForm.locator(".tw-member-check-option input").first();
-  await planMember.waitFor({ state: "visible" });
-  await planMember.check();
-  await teamPlanForm.locator("textarea").fill("Weekly status report");
-  await teamPlanForm.getByRole("button", { name: "Assign weekly work" }).click();
-  await page.locator(".team-task-cards").getByRole("heading", { name: "Weekly status report", exact: true }).waitFor({ state: "visible" });
+  const teamDailyForm = page.locator(".tw-daily-work-form");
+  await teamDailyForm.waitFor({ state: "visible" });
+  await teamDailyForm.locator("select").selectOption("1");
+  await teamDailyForm.locator(".mm-select-trigger:not(:disabled)").waitFor({ state: "visible" });
+  await teamDailyForm.getByRole("combobox", { name: "Assign daily work to" }).click();
+  await page.getByRole("option", { name: /Myself/ }).click();
+  await teamDailyForm.getByPlaceholder("e.g. Review the daily release checklist").fill("Daily status report");
+  await teamDailyForm.locator("textarea").fill("Review and submit today's status.");
+  await teamDailyForm.getByRole("button", { name: "Assign daily work" }).click();
+  await page.locator(".team-task-cards").getByRole("heading", { name: "Daily status report", exact: true }).waitFor({ state: "visible" });
 
-  // Seeded weekly-plan tasks exercise the priority board while the Team Lead uses the weekly assignment flow.
+  // Daily self-assignment exercises the priority board alongside the seeded tasks.
   await page.locator(".team-task-cards").getByText("Low priority cleanup").waitFor({ state: "visible" });
   await page.locator(".team-task-cards").getByText("Urgent production hotfix").waitFor({ state: "visible" });
 
@@ -3275,7 +3276,7 @@ test("Scenario 31 — Employee agreement submission stays pending until CEO sign
   await page.getByText("Vijay Meta · Director · 15 Oct 2026").waitFor({ state: "visible" });
 });
 
-test("Scenario 34 — Team formation, Team Lead weekly work, individual assignments, checkout, and realtime cards", async () => {
+test("Scenario 34 — Team formation edit, daily Team Lead assignments, checkout, and realtime cards", async () => {
   const sharedHeaders = { "x-test-date": "2026-12-18", "x-test-time": "10:10" };
   const adminContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: sharedHeaders });
   const leadContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: sharedHeaders });
@@ -3397,7 +3398,7 @@ test("Scenario 34 — Team formation, Team Lead weekly work, individual assignme
     assert.notEqual(memberId, leadId, "The selected Team Lead is excluded from selectable members.");
     await memberChecks.first().check();
     await formationForm.locator(".tw-formation-date-fields input").nth(0).fill("2026-12-18");
-    await formationForm.locator(".tw-formation-date-fields input").nth(1).fill("2026-12-24");
+    await formationForm.locator(".tw-formation-date-fields input").nth(1).fill("2026-12-27");
     const assignFormationButton = formationForm.locator("button[type='submit']");
     assert.equal(await assignFormationButton.isEnabled(), true);
     await assignFormationButton.click();
@@ -3415,6 +3416,20 @@ test("Scenario 34 — Team formation, Team Lead weekly work, individual assignme
     const teamRow = adminPage.locator(".tw-formation-table tbody tr").filter({ hasText: teamName });
     const actionButtonBox = await teamRow.locator(".tw-formation-actions button").first().boundingBox();
     assert.ok(actionButtonBox && actionButtonBox.width > 0 && actionButtonBox.height > 0, "All Teams actions should be visible.");
+    await teamRow.locator(".tw-formation-actions button").filter({ hasText: "Edit" }).click();
+    await formationForm.getByRole("button", { name: "Update team formation" }).waitFor({ state: "visible" });
+    await adminPage.waitForFunction(() => {
+      const rect = document.querySelector("#tw-formation-assignment-form")?.getBoundingClientRect();
+      return Boolean(rect && rect.top < window.innerHeight && rect.bottom > 0);
+    });
+    assert.equal(await formationForm.locator(".tw-formation-date-fields input").nth(1).inputValue(), "2026-12-27");
+    const formationUpdateResponse = adminPage.waitForResponse((response) =>
+      response.url().endsWith("/api/team-formations/bulk") && response.request().method() === "POST",
+    );
+    await formationForm.getByRole("button", { name: "Update team formation" }).click();
+    const formationUpdate = await formationUpdateResponse;
+    assert.equal(formationUpdate.status(), 201, await formationUpdate.text());
+    await adminPage.getByText("Team formation updated.").waitFor({ state: "visible" });
 
     const leadPage = await leadContext.newPage();
     await leadPage.goto(`${baseUrl}/employee/`);
@@ -3423,42 +3438,76 @@ test("Scenario 34 — Team formation, Team Lead weekly work, individual assignme
     await leadPage.getByRole("button", { name: "Sign in" }).click();
     await completeAuthenticatorChallenge(leadPage);
     await leadPage.locator(".side-nav button:has-text('Team Work')").click();
-    const weeklyPlanForm = leadPage.locator(".tw-weekly-plan-form");
-    await weeklyPlanForm.waitFor({ state: "visible" });
+    const dailyWorkForm = leadPage.locator(".tw-daily-work-form");
+    await dailyWorkForm.waitFor({ state: "visible" });
     assert.equal(await leadPage.locator(".tw-team-formation, .tw-individual-task-compose").count(), 0,
-      "Team Leads receive weekly assignment controls without Admin-only team formation or individual assignment.");
+      "Team Leads receive daily assignment controls without Admin-only team formation or individual assignment.");
     await leadPage.locator(".team-task-list-modern").waitFor({ state: "visible" });
-    await weeklyPlanForm.locator("select").selectOption(String(newTeamId));
-    const weeklyDateInputs = weeklyPlanForm.locator(".tw-formation-date-fields input");
-    const weeklyFromDate = await weeklyDateInputs.nth(0).inputValue();
-    const weeklyToDate = await weeklyDateInputs.nth(1).inputValue();
-    const planRosterResponse = await leadPage.evaluate(async ({ teamId, fromDate, toDate }) => {
-      const response = await fetch(`/api/teams/${teamId}/members?fromDate=${fromDate}&toDate=${toDate}`);
+    await dailyWorkForm.locator("select").selectOption(String(newTeamId));
+    const workDateInput = dailyWorkForm.locator("input[type='date']");
+    const dailyRosterFetch = leadPage.waitForResponse((response) =>
+      response.url().includes(`/api/teams/${newTeamId}/members?date=2026-12-19`) && response.request().method() === "GET",
+    );
+    await workDateInput.fill("2026-12-19");
+    const dailyRosterResponse = await dailyRosterFetch;
+    assert.equal(dailyRosterResponse.status(), 200);
+    await dailyWorkForm.locator(".mm-select-trigger:not(:disabled)").waitFor({ state: "visible" });
+    const planRosterResponse = await leadPage.evaluate(async ({ teamId, date }) => {
+      const response = await fetch(`/api/teams/${teamId}/members?date=${date}`);
       return { status: response.status, members: await response.json() };
-    }, { teamId: newTeamId, fromDate: weeklyFromDate, toDate: weeklyToDate });
+    }, { teamId: newTeamId, date: "2026-12-19" });
     assert.ok(
       planRosterResponse.status === 200 && planRosterResponse.members.some((employee) => String(employee.id) === memberId),
-      `Weekly member options should include the formation member for ${weeklyFromDate} through ${weeklyToDate}: ${JSON.stringify(planRosterResponse)}`,
+      `Daily member options should include the formation member on the selected date: ${JSON.stringify(planRosterResponse)}`,
     );
-    const weeklyMember = weeklyPlanForm.locator(`.tw-member-check-option input[value="${memberId}"]`);
-    await weeklyMember.waitFor({ state: "visible" });
-    await weeklyMember.check();
-    const dailyWorkItems = Array.from({ length: 7 }, (_, index) => `Daily work item ${index + 1}`);
-    await weeklyPlanForm.locator("textarea").fill(dailyWorkItems.join("\n"));
-    const weeklyPlanResponsePromise = leadPage.waitForResponse((response) =>
-      response.url().endsWith("/api/team-work-plans") && response.request().method() === "POST",
+    await dailyWorkForm.getByRole("combobox", { name: "Assign daily work to" }).click();
+    await leadPage.locator(".mm-select-option").filter({
+      hasText: planRosterResponse.members.find((employee) => String(employee.id) === memberId).name,
+    }).click();
+    const memberTaskTitle = "Daily work item for team member";
+    await dailyWorkForm.getByPlaceholder("e.g. Review the daily release checklist").fill(memberTaskTitle);
+    await dailyWorkForm.locator("textarea").fill("Complete the assigned individual work for this date.");
+    const memberTaskResponsePromise = leadPage.waitForResponse((response) =>
+      response.url().endsWith("/api/team-daily-assignments") && response.request().method() === "POST",
     );
-    await weeklyPlanForm.getByRole("button", { name: "Assign weekly work" }).click();
-    const weeklyPlanResponse = await weeklyPlanResponsePromise;
-    assert.equal(weeklyPlanResponse.status(), 201, await weeklyPlanResponse.text());
-    const createdWeeklyTasks = db.prepare(`
-      SELECT title, due_date AS dueDate
+    await dailyWorkForm.getByRole("button", { name: "Assign daily work" }).click();
+    const memberTaskResponse = await memberTaskResponsePromise;
+    assert.equal(memberTaskResponse.status(), 201, await memberTaskResponse.text());
+    const createdMemberTask = db.prepare(`
+      SELECT id, title, due_date AS dueDate, assigned_to AS assigneeId
       FROM team_tasks
       WHERE team_id = ? AND assigned_to = ? AND created_by = ?
-        AND title LIKE 'Daily work item %'
-      ORDER BY due_date
-    `).all(newTeamId, Number(memberId), Number(teamLeadEmployee.userId));
-    assert.equal(createdWeeklyTasks.length, 7, `Expected seven daily tasks in storage: ${JSON.stringify(createdWeeklyTasks)}`);
+        AND title = ?
+      ORDER BY id DESC LIMIT 1
+    `).get(newTeamId, Number(memberId), Number(teamLeadEmployee.userId), memberTaskTitle);
+    assert.ok(createdMemberTask, "The selected team member should receive one task for the selected date.");
+    assert.equal(createdMemberTask.dueDate, "2026-12-19");
+    const selfTaskTitle = "Team Lead daily self-assignment";
+    const selfDateRosterFetch = leadPage.waitForResponse((response) =>
+      response.url().includes(`/api/teams/${newTeamId}/members?date=2026-12-20`) && response.request().method() === "GET",
+    );
+    await dailyWorkForm.locator("input[type='date']").fill("2026-12-20");
+    const selfDateRosterResponse = await selfDateRosterFetch;
+    assert.equal(selfDateRosterResponse.status(), 200);
+    await dailyWorkForm.locator(".mm-select-trigger:not(:disabled)").waitFor({ state: "visible" });
+    await dailyWorkForm.getByRole("combobox", { name: "Assign daily work to" }).click();
+    await leadPage.getByRole("option", { name: /Myself/ }).click();
+    await dailyWorkForm.getByPlaceholder("e.g. Review the daily release checklist").fill(selfTaskTitle);
+    await dailyWorkForm.locator("textarea").fill("Complete and submit the Team Lead's own daily work.");
+    const selfTaskResponsePromise = leadPage.waitForResponse((response) =>
+      response.url().endsWith("/api/team-daily-assignments") && response.request().method() === "POST",
+    );
+    await dailyWorkForm.getByRole("button", { name: "Assign daily work" }).click();
+    const selfTaskResponse = await selfTaskResponsePromise;
+    assert.equal(selfTaskResponse.status(), 201, await selfTaskResponse.text());
+    const createdSelfTask = db.prepare(`
+      SELECT id, due_date AS dueDate, assigned_to AS assigneeId
+      FROM team_tasks
+      WHERE team_id = ? AND assigned_to = ? AND created_by = ? AND title = ?
+      ORDER BY id DESC LIMIT 1
+    `).get(newTeamId, Number(teamLeadEmployee.id), Number(teamLeadEmployee.userId), selfTaskTitle);
+    assert.ok(createdSelfTask);
+    assert.equal(createdSelfTask.dueDate, "2026-12-20");
     const leadTaskResponse = await leadPage.evaluate(async () => {
       const response = await fetch("/api/tasks");
       const tasks = await response.json();
@@ -3470,18 +3519,36 @@ test("Scenario 34 — Team formation, Team Lead weekly work, individual assignme
     });
     assert.equal(leadTaskResponse.status, 200);
     assert.ok(
-      dailyWorkItems.every((title) => leadTaskResponse.tasks.some((task) => task.title === title)),
-      `The Team Lead task list should include all seven daily assignments: ${JSON.stringify({
+      [memberTaskTitle, selfTaskTitle].every((title) => leadTaskResponse.tasks.some((task) => task.title === title)),
+      `The Team Lead task list should include the individual and self-assigned daily work: ${JSON.stringify({
         titles: leadTaskResponse.tasks.map((task) => task.title),
         user: leadTaskResponse.me.user,
         teams: leadTaskResponse.teams,
-        createdWeeklyTasks,
+        createdMemberTask,
+        createdSelfTask,
       })}`,
     );
-    await leadPage.locator(".team-task-cards").getByRole("heading", { name: dailyWorkItems[0], exact: true }).waitFor({ state: "visible" });
-    assert.deepEqual(createdWeeklyTasks.map((task) => task.dueDate), [
-      "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24",
-    ]);
+    await leadPage.locator(".team-task-cards").getByRole("heading", { name: selfTaskTitle, exact: true }).waitFor({ state: "visible" });
+    const selfTaskCard = leadPage.locator(".team-task-card").filter({ hasText: selfTaskTitle });
+    const selfSubmitButton = selfTaskCard.getByRole("button", { name: "Submit for review", exact: true });
+    const selfSubmitResponsePromise = leadPage.waitForResponse((response) =>
+      response.url().includes(`/api/tasks/${createdSelfTask.id}/status`) && response.request().method() === "POST",
+    );
+    await selfSubmitButton.click();
+    const selfSubmitResponse = await selfSubmitResponsePromise;
+    assert.equal(selfSubmitResponse.status(), 200, await selfSubmitResponse.text());
+    assert.ok(db.prepare("SELECT employee_submitted_at FROM team_tasks WHERE id = ?").get(createdSelfTask.id).employee_submitted_at);
+    const adminDailyLog = await adminPage.evaluate(async () => {
+      const response = await fetch("/api/tasks/daily-log?date=2026-12-20");
+      return { status: response.status, rows: await response.json() };
+    });
+    assert.equal(adminDailyLog.status, 200);
+    assert.ok(adminDailyLog.rows.some((entry) => entry.taskTitle === selfTaskTitle && entry.employeeSubmittedAt));
+    assert.ok(
+      db.prepare("SELECT COUNT(*) AS count FROM notifications WHERE title = 'Work submitted for review' AND message LIKE ?")
+        .get(`%${selfTaskTitle}%`).count >= 1,
+      "Admins should be notified when a Team Lead submits their own work.",
+    );
 
     const coverageForm = adminPage.locator(".tw-coverage-form");
     await coverageForm.locator("select").first().selectOption(String(newTeamId));
