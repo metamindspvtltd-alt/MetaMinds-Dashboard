@@ -3456,6 +3456,27 @@ test("Scenario 34 — Team formation edit, daily Team Lead assignments, checkout
       const response = await fetch(`/api/teams/${teamId}/members?date=${date}`);
       return { status: response.status, members: await response.json() };
     }, { teamId: newTeamId, date: "2026-12-19" });
+    const teamWorkRefreshRequests = [];
+    const recordTeamWorkRefresh = (request) => {
+      if (request.url().includes("/api/tasks") || request.url().includes("/api/projects")) {
+        teamWorkRefreshRequests.push(request.url());
+      }
+    };
+    leadPage.on("request", recordTeamWorkRefresh);
+    await leadPage.evaluate(() => {
+      window.dispatchEvent(new CustomEvent("metaminds:realtime-update", { detail: { topics: ["leave"] } }));
+    });
+    await leadPage.waitForTimeout(100);
+    assert.deepEqual(teamWorkRefreshRequests, [], "Unrelated realtime events must not reload the Team Work data.");
+    const taskRefreshPromise = leadPage.waitForResponse((response) =>
+      response.url().endsWith("/api/tasks") && response.request().method() === "GET",
+    );
+    await leadPage.evaluate(() => {
+      window.dispatchEvent(new CustomEvent("metaminds:realtime-update", { detail: { topics: ["tasks"] } }));
+    });
+    const taskRefresh = await taskRefreshPromise;
+    assert.equal(taskRefresh.status(), 200);
+    leadPage.off("request", recordTeamWorkRefresh);
     assert.ok(
       planRosterResponse.status === 200 && planRosterResponse.members.some((employee) => String(employee.id) === memberId),
       `Daily member options should include the formation member on the selected date: ${JSON.stringify(planRosterResponse)}`,

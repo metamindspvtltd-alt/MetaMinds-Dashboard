@@ -333,7 +333,10 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
 
   useEffect(() => {
     void load(false);
-    const onRealtimeUpdate = () => {
+    const relevantTopics = new Set(["tasks", "projects", "attendance", "teams", "employees"]);
+    const onRealtimeUpdate = (event: Event) => {
+      const topics = (event as CustomEvent<{ topics?: string[] }>).detail?.topics;
+      if (!topics?.some((topic) => relevantTopics.has(topic))) return;
       void load(true);
     };
     window.addEventListener("metaminds:realtime-update", onRealtimeUpdate);
