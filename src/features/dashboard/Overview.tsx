@@ -931,61 +931,60 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </span>
           </div>
         )}
-        <div className="attendance-actions">
-          {!todayAttendance ? (
-            <Button
-              disabled={busy || isMobileAttendanceRestricted}
-              onClick={() => void handleCheckIn()}
-              title={isMobileAttendanceRestricted
-                ? "Mobile attendance access has not been granted by an admin"
-                : undefined}
-            >
-              <Clock3 size={16} /> Check in
-            </Button>
-          ) : isOnBreak ? (
-            <>
+        {!isMobileAttendanceRestricted && (
+          <div className="attendance-actions">
+            {!todayAttendance ? (
               <Button
-                onClick={() => void handleResumeWork()}
                 disabled={busy}
-                style={{ background: "#10b981", borderColor: "#059669", color: "#ffffff" }}
+                onClick={() => void handleCheckIn()}
               >
-                <Play size={16} /> Resume Work
+                <Clock3 size={16} /> Check in
               </Button>
+            ) : isOnBreak ? (
+              <>
+                <Button
+                  onClick={() => void handleResumeWork()}
+                  disabled={busy}
+                  style={{ background: "#10b981", borderColor: "#059669", color: "#ffffff" }}
+                >
+                  <Play size={16} /> Resume Work
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => setCheckoutModalOpen(true)}
+                >
+                  <ArrowDownToLine size={16} /> Finish Session
+                </Button>
+              </>
+            ) : isWorking ? (
+              <>
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => void handleStartBreak()}
+                  style={{ color: "#d97706" }}
+                >
+                  <Coffee size={16} /> Take Break
+                </Button>
+                <Button
+                  disabled={busy}
+                  onClick={() => setCheckoutModalOpen(true)}
+                >
+                  <ArrowDownToLine size={16} /> Check out
+                </Button>
+              </>
+            ) : (
               <Button
                 variant="secondary"
-                disabled={busy || isMobileAttendanceRestricted}
-                onClick={() => setCheckoutModalOpen(true)}
+                disabled={true}
+                title="Workday completed"
               >
-                <ArrowDownToLine size={16} /> Finish Session
+                Completed
               </Button>
-            </>
-          ) : isWorking ? (
-            <>
-              <Button
-                variant="secondary"
-                disabled={busy}
-                onClick={() => void handleStartBreak()}
-                style={{ color: "#d97706" }}
-              >
-                <Coffee size={16} /> Take Break
-              </Button>
-              <Button
-                disabled={busy || isMobileAttendanceRestricted}
-                onClick={() => setCheckoutModalOpen(true)}
-              >
-                <ArrowDownToLine size={16} /> Check out
-              </Button>
-            </>
-          ) : (
-            <Button
-              variant="secondary"
-              disabled={true}
-              title="Workday completed"
-            >
-              Completed
-            </Button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
         {isOnBreak && (
           <p style={{ fontSize: "12px", color: "#d97706", margin: "10px 0 0", textAlign: "center", fontWeight: 600 }}>
             Session paused on break. Click "Resume Work" when ready to continue.

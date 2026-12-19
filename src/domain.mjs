@@ -83,7 +83,7 @@ export function evaluateAttendanceDayPolicy(dateStr, holidaysSource = new Map())
       isWorkingDay: false,
       reason: "sunday",
       holidayName: null,
-      message: "Today is Sunday, a company weekly off. Check-in is unavailable.",
+      message: "Today is Sunday, a company weekly off. You can still record attendance if you work today.",
     };
   }
 
@@ -94,7 +94,7 @@ export function evaluateAttendanceDayPolicy(dateStr, holidaysSource = new Map())
       isWorkingDay: false,
       reason: "second_saturday",
       holidayName: null,
-      message: "Today is the second Saturday, a company weekly off. Check-in is unavailable.",
+      message: "Today is the second Saturday, a company weekly off. You can still record attendance if you work today.",
     };
   }
 
@@ -122,8 +122,8 @@ export function evaluateAttendanceDayPolicy(dateStr, holidaysSource = new Map())
   if (holidayName !== null) {
     const holidayLabel = typeof holidayName === "string" && holidayName.trim() ? holidayName.trim() : "";
     const message = holidayLabel && holidayLabel !== "Company Holiday"
-      ? `Today is a company holiday (${holidayLabel}). Check-in is unavailable.`
-      : "Today is a company holiday. Check-in is unavailable.";
+      ? `Today is a company holiday (${holidayLabel}). You can still record attendance if you work today.`
+      : "Today is a company holiday. You can still record attendance if you work today.";
     return {
       date: dateStr,
       isWorkingDay: false,
