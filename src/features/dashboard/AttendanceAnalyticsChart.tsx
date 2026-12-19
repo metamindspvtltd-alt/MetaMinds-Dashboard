@@ -48,6 +48,33 @@ function dateOffset(date: string, offset: number) {
   return result.toISOString().slice(0, 10);
 }
 
+function employeeNameLines(name: string) {
+  const characters = Array.from(name.replace(/\s+/g, " ").trim());
+  const lines: string[] = [];
+  for (let index = 0; index < characters.length; index += 12) {
+    lines.push(characters.slice(index, index + 12).join(""));
+  }
+  return lines.length ? lines : [""];
+}
+
+function EmployeeNameTick({
+  x = 0,
+  y = 0,
+  payload,
+}: {
+  x?: number;
+  y?: number;
+  payload?: { value?: string | number };
+}) {
+  return (
+    <text x={x} y={y + 8} textAnchor="middle" fill="#64748b" fontSize={9} fontWeight={600}>
+      {employeeNameLines(String(payload?.value ?? "")).map((line, index) => (
+        <tspan key={`${index}-${line}`} x={x} dy={index === 0 ? 0 : 11}>{line}</tspan>
+      ))}
+    </text>
+  );
+}
+
 function periodBounds(range: AnalyticsRange, date: string) {
   if (range === "year") {
     const year = date.slice(0, 4);
@@ -159,6 +186,10 @@ function DailyWorkAnalytics({
       recordCount: records.length,
     };
   });
+  const maxEmployeeNameLines = employeeChartData.reduce(
+    (max, person) => Math.max(max, employeeNameLines(person.name).length),
+    1,
+  );
   const selectedPerson = filteredPeople.find((person) => person.id === selectedEmployeeId) ?? filteredPeople[0] ?? null;
   const selectedDayRecord = selectedPerson
     ? attendance.find((record) => record.employeeRowId === selectedPerson.id && record.date === selectedDate) ?? null
@@ -264,11 +295,18 @@ function DailyWorkAnalytics({
         <>
           {employeeChartData.some((person) => person.recordCount > 0) ? (
             <div className="employee-work-chart-scroll">
-              <div className="employee-work-chart" style={{ minWidth: `${Math.max(600, employeeChartData.length * 76)}px` }}>
+              <div className="employee-work-chart" style={{ minWidth: `${Math.max(600, employeeChartData.length * 90)}px` }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={employeeChartData} margin={{ top: 16, right: 12, left: 0, bottom: 8 }}>
                     <CartesianGrid vertical={false} stroke="#e8edf4" />
-                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: "#64748b", fontSize: 11, fontWeight: 600 }} />
+                    <XAxis
+                      dataKey="name"
+                      axisLine={false}
+                      tickLine={false}
+                      interval={0}
+                      height={maxEmployeeNameLines * 12 + 8}
+                      tick={<EmployeeNameTick />}
+                    />
                     <YAxis axisLine={false} tickLine={false} domain={[0, 12]} tick={{ fill: "#64748b", fontSize: 11 }} tickFormatter={(value) => `${value}h`} />
                     <Tooltip formatter={(value) => [`${Number(value).toFixed(1)} hours`, "Average hours"]} />
                     <Bar dataKey="averageHours" radius={[5, 5, 0, 0]} maxBarSize={44}>
