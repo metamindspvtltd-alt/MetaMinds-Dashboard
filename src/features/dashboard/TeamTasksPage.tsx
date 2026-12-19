@@ -1518,7 +1518,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
             <section className="tw-all-teams" aria-label="All teams">
               <h3>Formed teams</h3>
               {teamFormationPeriods.length ? (
-                <div className="table-scroll">
+                <div className="table-scroll tw-formed-teams-scroll">
                   <table className="tw-formation-table">
                     <thead>
                       <tr>
@@ -1540,7 +1540,15 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                           <tr key={`${period.teamId}:${period.startDate}:${period.endDate}`}>
                             <td><strong>{period.teamName}</strong></td>
                             <td>{period.lead?.employeeName ?? "Not assigned"}</td>
-                            <td>{period.members.map((member) => member.employeeName).join(", ") || "No members"}</td>
+                            <td>
+                              <div className="tw-formation-members">
+                                {period.members.length ? period.members.map((member) => (
+                                  <span className="tw-formation-member-name" key={member.employeeId}>
+                                    {member.employeeName}
+                                  </span>
+                                )) : <span className="muted-cell">No members</span>}
+                              </div>
+                            </td>
                             <td>{duration} days</td>
                             <td>{formatDate(period.startDate)} – {formatDate(period.endDate)}</td>
                             <td>
