@@ -6423,7 +6423,7 @@ async function route(req, res, context, body, url) {
         ...row,
         workDate: row.reportDate || row.dueDate || row.assignedDate,
         employeeCompletionPercent: derivedCompletion,
-        verified: Boolean(row.verifiedAt),
+        ...(user.role === "employee" ? {} : { verified: Boolean(row.verifiedAt) }),
       };
     });
 

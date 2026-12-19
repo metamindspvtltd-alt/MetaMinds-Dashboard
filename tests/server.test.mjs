@@ -3816,7 +3816,27 @@ test("Admin payroll salary configuration, monthly calculations, and day-to-day t
   assert.equal(dashAfterReview.status, 200);
   assert.ok(dashAfterReview.payload.workScoreSummary.verifiedCount >= 1);
   const memberTasksAfterReview = await request("/api/tasks", { jar: memberJar });
-  assert.ok(memberTasksAfterReview.payload.every((task) => !("tlPoints" in task) && !("adminPoints" in task)));
+  const memberFinalTask = memberTasksAfterReview.payload.find((task) => task.id === memberDailyAssignment.payload.taskId);
+  assert.ok(memberFinalTask);
+  assert.equal(memberFinalTask.tlReviewNote, "Completed as requested.");
+  for (const hiddenField of [
+    "tlPoints", "tlReaction", "adminPoints", "adminReaction", "adminReviewNote",
+    "adminReviewedAt", "verifiedScore", "verifiedAt",
+  ]) {
+    assert.ok(!(hiddenField in memberFinalTask), `Employees must not receive ${hiddenField} after Admin review.`);
+  }
+  const memberFinalDailyLog = await request(`/api/tasks/daily-log?date=${workDate}`, { jar: memberJar });
+  const memberFinalDailyEntry = memberFinalDailyLog.payload.find((entry) => entry.taskId === memberDailyAssignment.payload.taskId);
+  assert.ok(memberFinalDailyEntry);
+  assert.equal(memberFinalDailyEntry.tlReviewNote, "Completed as requested.");
+  for (const hiddenField of [
+    "tlPoints", "tlReaction", "adminPoints", "adminReaction", "adminReviewNote",
+    "adminReviewedAt", "verifiedScore", "verifiedAt", "verified",
+  ]) {
+    assert.ok(!(hiddenField in memberFinalDailyEntry), `Employees must not receive ${hiddenField} in the daily log.`);
+  }
+  const memberDashboardAfterReview = await request("/api/dashboard", { jar: memberJar });
+  assert.equal(memberDashboardAfterReview.payload.workScoreSummary, undefined);
   const selfDailyAssignment = await request("/api/team-daily-assignments", {
     jar: dailyLeadJar,
     csrf: dailyLeadLogin.payload.csrfToken,
